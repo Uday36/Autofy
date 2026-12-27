@@ -482,6 +482,11 @@ export default function FillScreen({
     });
   }, [recentApps, pageContext?.url, detection, mpSession]);
 
+  const hasCoverLetterField = useMemo(
+    () => (detection?.fields || []).some((f) => isCoverLetterField(f)),
+    [detection?.fields]
+  );
+
   const recordHistorySnapshot = useCallback(
     async ({ planSnapshot, resultsSnapshot, status }) => {
       if (!userId || !Array.isArray(resultsSnapshot) || resultsSnapshot.length === 0) {
@@ -1228,10 +1233,6 @@ export default function FillScreen({
   const isFillingActive = busy === 'fill' || busy === 'ai';
   const isCompletionState = Boolean(
     lastSummary && !isFillingActive && (filledCount > 0 || skippedCount > 0)
-  );
-  const hasCoverLetterField = useMemo(
-    () => (detection?.fields || []).some((f) => isCoverLetterField(f)),
-    [detection?.fields]
   );
   const totalTracked = Math.max(1, filledCount + needsCount + skippedCount);
   const fillProgressPct = Math.min(100, Math.round((filledCount / totalTracked) * 100));
