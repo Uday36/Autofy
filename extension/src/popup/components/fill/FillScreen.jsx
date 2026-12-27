@@ -7,7 +7,7 @@ import {
   CONFIDENCE_THRESHOLDS,
   MATCH_STATUS,
 } from '../../../content/autofill/autofillConstants.js';
-import { buildAutofillPlan } from '../../../content/autofill/fieldMatcher.js';
+import { buildAutofillPlan, isCoverLetterField } from '../../../content/autofill/fieldMatcher.js';
 import {
   applySessionProgressToPlan,
   createMultiPageSession,
@@ -22,6 +22,7 @@ import {
   generateApplicationAnswers,
 } from '../../../services/api.js';
 import {
+  APPLICATION_STATUS,
   buildApplicationRecord,
   buildReusePreview,
   deleteApplicationRecord,
@@ -29,6 +30,7 @@ import {
   getApplicationHistory,
   getLastApplication,
   saveApplicationRecord,
+  updateApplicationStatus,
 } from '../../../services/applicationHistory.js';
 import {
   executeAutofillOnTab,
@@ -88,6 +90,7 @@ export default function FillScreen({
   onNavigate,
   onUnauthorized,
   onClearGlobalBanners,
+  historyOpenSignal = 0,
 }) {
   const [pageContext, setPageContext] = useState(null);
   const [detection, setDetection] = useState(null);
@@ -96,6 +99,7 @@ export default function FillScreen({
 
   const [initializing, setInitializing] = useState(true);
   const [busy, setBusy] = useState(null); // 'scan' | 'fill' | 'ai' | 'transition' | 'stop' | 'prepare' | null
+  const [automationStage, setAutomationStage] = useState('');
   const [busyFieldId, setBusyFieldId] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
@@ -412,6 +416,12 @@ export default function FillScreen({
     return () => chrome.runtime.onMessage.removeListener(handleMessage);
   }, [persistTabSnapshot, syncScanWithSession, syncWithActiveTab]);
 
+  useEffect(() => {
+    if (historyOpenSignal > 0) {
+      setShowHomeOverview(true);
+    }
+  }, [historyOpenSignal]);
+
   const currentStepKey =
     detection?.stepInfo?.stepFingerprint || mpSession?.currentStepKey || null;
 
@@ -500,6 +510,18 @@ export default function FillScreen({
     setRecentApps(next);
     const previous = await getLastApplication(userId, { excludeUrl: pageContext?.url || '' });
     setLastApp(previous);
+  };
+
+  const handleMarkSubmitted = async (recordId) => {
+    if (!userId) return;
+    const next = await updateApplicationStatus(
+      userId,
+      recordId,
+      APPLICATION_STATUS.SUBMITTED_BY_USER,
+      { userConfirmed: true }
+    );
+    setRecentApps(next);
+    setInfoMessage('Marked as submitted by you.');
   };
 
   const handleRescan = async () => {
@@ -693,6 +715,7 @@ export default function FillScreen({
     }
 
     setBusy('fill');
+    setAutomationStage('Inspecting job...');
     try {
       let activeSession = await syncScanWithSession(
         detection,
@@ -710,9 +733,11 @@ export default function FillScreen({
         await commitSession(activeSession);
       }
 
+      setAutomationStage('Matching resume & profile...');
       let effectivePlan = computedPlan;
       let latestAiAnswers = aiAnswers;
       if (aiAutoFillEnabled && selectEligibleAiQuestions(computedPlan).length > 0) {
+        setAutomationStage('Reading job description & drafting answers...');
         const aiDrafts = await fetchAiDraftsForCurrentPage(computedPlan);
         if (aiDrafts.ok) {
           latestAiAnswers = aiDrafts.answers;
@@ -724,6 +749,7 @@ export default function FillScreen({
         }
       }
 
+      setAutomationStage('Filling application...');
       const payload = buildDirectAutofillPayload(effectivePlan, {
         allowAiAnswers: aiAutoFillEnabled,
       });
@@ -733,6 +759,7 @@ export default function FillScreen({
         return;
       }
 
+      setAutomationStage('Checking completed fields...');
       // Guard against user switching tabs mid-execution.
       if (activeTabIdRef.current !== targetTabId) {
         return;
@@ -766,18 +793,19 @@ export default function FillScreen({
         Boolean(detection?.stepInfo?.hasSubmitControl) &&
         !detection?.stepInfo?.hasNextControl;
       const appStatus = summary?.stoppedEarly
-        ? 'incomplete'
-        : isFinal
-          ? 'ready_to_submit'
-          : results.some((r) => r.verified)
-            ? 'completed'
-            : 'failed';
+        ? APPLICATION_STATUS.PAUSED
+        : results.some((r) => r.outcome === 'failed_verification' || r.outcome === 'manual_action_required')
+          ? APPLICATION_STATUS.NEEDS_ATTENTION
+          : isFinal || results.some((r) => r.verified)
+            ? APPLICATION_STATUS.READY_TO_REVIEW
+            : APPLICATION_STATUS.NEEDS_ATTENTION;
       await recordHistorySnapshot({
         planSnapshot: effectivePlan,
         resultsSnapshot: results,
         status: appStatus,
       });
     } finally {
+      setAutomationStage('');
       setBusy(null);
     }
   };
@@ -1201,6 +1229,10 @@ export default function FillScreen({
   const isCompletionState = Boolean(
     lastSummary && !isFillingActive && (filledCount > 0 || skippedCount > 0)
   );
+  const hasCoverLetterField = useMemo(
+    () => (detection?.fields || []).some((f) => isCoverLetterField(f)),
+    [detection?.fields]
+  );
   const totalTracked = Math.max(1, filledCount + needsCount + skippedCount);
   const fillProgressPct = Math.min(100, Math.round((filledCount / totalTracked) * 100));
 
@@ -1384,9 +1416,10 @@ export default function FillScreen({
                   </div>
                   <p className="mt-1 text-[10px] text-slate-500">
                     {isFillingActive
-                      ? busy === 'ai'
-                        ? 'Drafting grounded answers from your verified profile and resume...'
-                        : 'Filling and verifying supported fields on the active tab...'
+                      ? automationStage ||
+                        (busy === 'ai'
+                          ? 'Drafting grounded answers from your verified profile and resume...'
+                          : 'Filling and verifying supported fields on the active tab...')
                       : isFinalStep
                         ? 'Final review — check every field on the page and click Submit manually.'
                         : `${filledCount} verified, ${skippedCount} skipped. Review remaining items below.`}
@@ -1419,14 +1452,6 @@ export default function FillScreen({
                           ? `Fill Application (${readyCount + eligibleAiQuestions.length})`
                           : `Fill Application (${readyCount})`}
                   </button>
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={() => onNavigate('docs')}
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
-                  >
-                    Analyze &amp; Prepare Docs
-                  </button>
                 </div>
               ) : (
                 <p className="rounded-lg bg-emerald-50/70 px-2.5 py-2 text-[10px] font-medium text-emerald-800">
@@ -1451,6 +1476,19 @@ export default function FillScreen({
                       : `Draft AI answers for review (${eligibleAiQuestions.length})`}
                   </button>
                 )}
+
+              {hasCoverLetterField && !isFillingActive && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50/50 px-2.5 py-1.5 text-[10px] text-indigo-800">
+                  <span>Cover letter field detected (attach manually if file upload).</span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('docs')}
+                    className="shrink-0 font-semibold underline hover:text-indigo-900"
+                  >
+                    Draft
+                  </button>
+                </div>
+              )}
 
               <div className="flex items-center justify-between text-[10px] text-slate-500">
                 <span>
@@ -1517,6 +1555,7 @@ export default function FillScreen({
           recentApplications={recentApps}
           onNavigate={onNavigate}
           onDeleteApplication={handleDeleteHistory}
+          onMarkSubmitted={handleMarkSubmitted}
         />
       )}
     </div>

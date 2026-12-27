@@ -122,13 +122,43 @@ export function classifyFieldForReuse(item = {}) {
  * Builds a clean, secret-free application history record from verified fill outcomes.
  * Never persists sensitive values or company-specific answers in `reusableFields`.
  */
+export const APPLICATION_STATUS = Object.freeze({
+  IN_PROGRESS: 'in_progress',
+  NEEDS_ATTENTION: 'needs_attention',
+  READY_TO_REVIEW: 'ready_to_review',
+  SUBMITTED_BY_USER: 'submitted_by_user',
+  PAUSED: 'paused',
+});
+
+export function normalizeApplicationStatus(rawStatus = '') {
+  switch (String(rawStatus || '').toLowerCase()) {
+    case 'submitted_by_user':
+      return APPLICATION_STATUS.SUBMITTED_BY_USER;
+    case 'paused':
+      return APPLICATION_STATUS.PAUSED;
+    case 'ready_to_review':
+    case 'ready_to_submit':
+    case 'completed':
+      return APPLICATION_STATUS.READY_TO_REVIEW;
+    case 'needs_attention':
+    case 'incomplete':
+    case 'failed':
+      return APPLICATION_STATUS.NEEDS_ATTENTION;
+    default:
+      return APPLICATION_STATUS.IN_PROGRESS;
+  }
+}
+
 export function buildApplicationRecord({
   userId,
   url = '',
   domain = '',
   companyName = '',
   jobTitle = '',
-  status = 'in_progress',
+  location = '',
+  status = APPLICATION_STATUS.IN_PROGRESS,
+  coverLetterStatus = 'none',
+  pendingQuestionsCount = 0,
   resume = null,
   plan = [],
   fillResults = [],
@@ -206,11 +236,15 @@ export function buildApplicationRecord({
     userId: String(userId || ''),
     companyName: String(companyName || '').trim() || null,
     jobTitle: String(jobTitle || '').trim() || null,
+    location: String(location || '').trim() || null,
     url: safeUrl || null,
     origin: origin || null,
     domain: String(domain || '').trim() || null,
     date: now,
-    status,
+    lastActivity: now,
+    status: normalizeApplicationStatus(status),
+    coverLetterStatus,
+    pendingQuestionsCount: Math.max(0, Number(pendingQuestionsCount) || 0),
     resumeRef: resume?.originalFileName
       ? {
           fileName: String(resume.originalFileName).slice(0, 120),
@@ -281,6 +315,47 @@ export async function getLastApplication(userId, { excludeUrl = '', chromeApi = 
       return true;
     }) || null
   );
+}
+
+export async function updateApplicationStatus(
+  userId,
+  recordId,
+  nextStatus,
+  { userConfirmed = false, chromeApi = getChromeApi() } = {}
+) {
+  const key = getStorageKey(userId);
+  if (!key || !recordId) return [];
+
+  // Never allow marking an application submitted without explicit user confirmation.
+  const normalized = normalizeApplicationStatus(nextStatus);
+  if (normalized === APPLICATION_STATUS.SUBMITTED_BY_USER && !userConfirmed) {
+    return getApplicationHistory(userId, { chromeApi });
+  }
+
+  const existing = await getApplicationHistory(userId, { chromeApi });
+  const now = new Date().toISOString();
+  const next = existing.map((entry) =>
+    entry.id === recordId
+      ? {
+          ...entry,
+          status: normalized,
+          lastActivity: now,
+          ...(normalized === APPLICATION_STATUS.SUBMITTED_BY_USER
+            ? { submittedConfirmedAt: now }
+            : {}),
+        }
+      : entry
+  );
+
+  memoryHistoryByUser.set(key, next);
+  if (chromeApi?.storage?.local) {
+    try {
+      await chromeApi.storage.local.set({ [key]: next });
+    } catch {
+      // Ignore storage write errors.
+    }
+  }
+  return next;
 }
 
 export async function deleteApplicationRecord(userId, recordId, { chromeApi = getChromeApi() } = {}) {

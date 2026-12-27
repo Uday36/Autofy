@@ -2,11 +2,15 @@ import InlineConfirmDelete from '../ui/InlineConfirmDelete.jsx';
 import StatusBadge from '../ui/StatusBadge.jsx';
 
 const STATUS_META = {
-  completed: { label: 'Completed', tone: 'emerald' },
-  ready_to_submit: { label: 'Ready to review', tone: 'emerald' },
-  in_progress: { label: 'In progress', tone: 'indigo' },
-  incomplete: { label: 'Incomplete', tone: 'amber' },
-  failed: { label: 'Needs review', tone: 'rose' },
+  in_progress: { label: 'In Progress', tone: 'indigo' },
+  needs_attention: { label: 'Needs Attention', tone: 'amber' },
+  incomplete: { label: 'Needs Attention', tone: 'amber' },
+  failed: { label: 'Needs Attention', tone: 'amber' },
+  ready_to_review: { label: 'Ready to Review', tone: 'emerald' },
+  ready_to_submit: { label: 'Ready to Review', tone: 'emerald' },
+  completed: { label: 'Ready to Review', tone: 'emerald' },
+  paused: { label: 'Paused', tone: 'slate' },
+  submitted_by_user: { label: 'Submitted by You', tone: 'emerald' },
 };
 
 function formatShortDate(iso) {
@@ -29,6 +33,7 @@ export default function HomeOverviewCard({
   recentApplications = [],
   onNavigate,
   onDeleteApplication,
+  onMarkSubmitted,
 }) {
   const readyScore = hasResume
     ? Math.min(100, Math.round(35 + profilePercent * 0.65))
@@ -148,6 +153,15 @@ export default function HomeOverviewCard({
                           >
                             Open
                           </a>
+                        )}
+                        {app.status !== 'submitted_by_user' && onMarkSubmitted && (
+                          <button
+                            type="button"
+                            onClick={() => onMarkSubmitted(app.id)}
+                            className="rounded text-[10px] font-medium text-emerald-700 transition hover:text-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+                          >
+                            Mark submitted
+                          </button>
                         )}
                         {onDeleteApplication && (
                           <InlineConfirmDelete

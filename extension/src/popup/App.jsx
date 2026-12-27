@@ -31,6 +31,7 @@ import FillScreen from './components/fill/FillScreen.jsx';
 import PermissionSelector from './components/fill/PermissionSelector.jsx';
 import AppHeader from './components/layout/AppHeader.jsx';
 import BottomNav from './components/layout/BottomNav.jsx';
+import ProfileMenu from './components/layout/ProfileMenu.jsx';
 import ProfileHubScreen from './components/profile/ProfileHubScreen.jsx';
 import SettingsScreen from './components/settings/SettingsScreen.jsx';
 import Banner from './components/ui/Banner.jsx';
@@ -53,6 +54,7 @@ export default function App() {
 
   const [activeView, setActiveView] = useState('fill'); // 'fill' | 'docs' | 'profile' | 'settings'
   const [profileInitialTab, setProfileInitialTab] = useState('profile');
+  const [historyOpenSignal, setHistoryOpenSignal] = useState(0);
   const inSidePanel = isRunningInSidePanel();
   const [emailStep, setEmailStep] = useState('email'); // 'email' | 'otp'
   const [email, setEmail] = useState('');
@@ -434,11 +436,28 @@ export default function App() {
         onCloseAssistant={inSidePanel ? () => closeAssistantWindow() : null}
         rightSlot={
           isSignedIn ? (
-            <PermissionSelector
-              preferences={preferences}
-              onSelectMode={handleSelectAutofillMode}
-              onEnableAiOptIn={handleEnableAiOptIn}
-            />
+            <div className="flex items-center gap-1">
+              <PermissionSelector
+                preferences={preferences}
+                onSelectMode={handleSelectAutofillMode}
+                onEnableAiOptIn={handleEnableAiOptIn}
+              />
+              <ProfileMenu
+                userEmail={authState.user?.email || ''}
+                onNavigate={navigate}
+                onOpenHistory={() => {
+                  setHistoryOpenSignal((n) => n + 1);
+                  navigate('fill');
+                }}
+                onShowHelp={() => {
+                  setErrorMessage('');
+                  setSuccessMessage(
+                    'Open any job form and click Fill Application. Autofy never clicks Submit, never guesses sensitive fields, and keeps tokens in trusted Chrome storage.'
+                  );
+                }}
+                onLogout={handleLogout}
+              />
+            </div>
           ) : null
         }
       />
@@ -488,6 +507,7 @@ export default function App() {
             onNavigate={navigate}
             onUnauthorized={handleUnauthorized}
             onClearGlobalBanners={clearGlobalBanners}
+            historyOpenSignal={historyOpenSignal}
           />
         ) : activeView === 'docs' ? (
           <DocsScreen

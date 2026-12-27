@@ -50,8 +50,25 @@ function normalizeProbe(field) {
     .toLowerCase();
 }
 
+const THIRD_PARTY_CONTACT_PATTERNS =
+  /\b(?:reference|referee|emergency|manager|supervisor|mentor|parent|father|mother|guardian|spouse|partner|referrer|referral|recruiter|hr\s+contact|hiring\s+manager|employer|company|organization|organisation|school|university|college|institution|witness|contact\s*person)\b/i;
+
 function isCandidateNameProbe(probe) {
   return !NON_CANDIDATE_NAME_PATTERNS.test(probe);
+}
+
+function isCandidateContactProbe(probe) {
+  return !THIRD_PARTY_CONTACT_PATTERNS.test(probe);
+}
+
+/**
+ * Returns true when a detected field requests a cover letter upload or text entry.
+ */
+export function isCoverLetterField(field) {
+  if (!field) return false;
+  if (field.category === FIELD_CATEGORIES.COVER_LETTER) return true;
+  const probe = normalizeProbe(field);
+  return /\bcover[\s_-]*letter\b|\bmotivation\s*letter\b/.test(probe);
 }
 
 function isPrimaryRepeatableProbe(probe, sectionHeading = '') {
@@ -98,33 +115,37 @@ const MATCH_RULES = [
     source: 'personal.email',
     confidence: 0.96,
     test: (probe, field) =>
-      field.type === 'email' || /\be\s*mail\b|\bemail\s*address\b/.test(probe),
+      isCandidateContactProbe(probe) &&
+      (field.type === 'email' || /\be\s*mail\b|\bemail\s*address\b/.test(probe)),
     getValue: (v) => v.email,
   },
   {
     source: 'personal.phone',
     confidence: 0.95,
     test: (probe, field) =>
-      field.type === 'tel' ||
-      /\bphone\b|\bmobile\b|\btelephone\b|\bcontact\s*number\b|\bphone\s*number\b/.test(probe),
+      isCandidateContactProbe(probe) &&
+      (field.type === 'tel' ||
+        /\bphone\b|\bmobile\b|\btelephone\b|\bcontact\s*number\b|\bphone\s*number\b/.test(probe)),
     getValue: (v) => v.phone,
   },
   {
     source: 'links.linkedin',
     confidence: 0.96,
-    test: (probe) => /\blinkedin\b/.test(probe),
+    test: (probe) => isCandidateContactProbe(probe) && /\blinkedin\b/.test(probe),
     getValue: (v) => v.linkedin,
   },
   {
     source: 'links.github',
     confidence: 0.96,
-    test: (probe) => /\bgithub\b/.test(probe),
+    test: (probe) => isCandidateContactProbe(probe) && /\bgithub\b/.test(probe),
     getValue: (v) => v.github,
   },
   {
     source: 'links.portfolio',
     confidence: 0.88,
-    test: (probe) => /\bportfolio\b|\bpersonal\s*website\b|\bwebsite\b/.test(probe),
+    test: (probe) =>
+      isCandidateContactProbe(probe) &&
+      /\bportfolio\b|\bpersonal\s*website\b|\bwebsite\b/.test(probe),
     getValue: (v) => v.portfolio,
   },
   {
@@ -173,6 +194,10 @@ const MATCH_RULES = [
     confidence: 0.86,
     test: (probe, field) =>
       isPrimaryRepeatableProbe(probe, field?.sectionHeading) &&
+      field.type !== 'url' &&
+      field.type !== 'email' &&
+      field.type !== 'tel' &&
+      !/\b(?:website|url|link|email|phone|contact)\b/.test(probe) &&
       /\buniversity\b|\bcollege\b|\bschool\b|\binstitution\b/.test(probe),
     getValue: (v) => v.educationInstitution,
   },
@@ -362,7 +387,12 @@ export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResu
     }
 
     // 3. Hard-block sensitive/ambiguous employment, demographic & sensitive autocomplete tokens.
-    const acMatch = lookupAutocompleteRule(field.autocomplete);
+    const rawAcMatch = lookupAutocompleteRule(field.autocomplete);
+    // Do not apply HTML autocomplete tokens blindly to third-party contacts (e.g., Reference Email).
+    const acMatch =
+      rawAcMatch && !rawAcMatch.sensitive && !isCandidateContactProbe(probe)
+        ? null
+        : rawAcMatch;
     if (
       field.category === FIELD_CATEGORIES.EMPLOYMENT_QUESTIONS ||
       MANUAL_ONLY_PATTERNS.test(probe) ||

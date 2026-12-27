@@ -1,6 +1,9 @@
+import { ashbyAdapter } from './ashbyAdapter.js';
 import { genericAdapter } from './genericAdapter.js';
 import { greenhouseAdapter } from './greenhouseAdapter.js';
+import { icimsAdapter } from './icimsAdapter.js';
 import { leverAdapter } from './leverAdapter.js';
+import { smartRecruitersAdapter } from './smartRecruitersAdapter.js';
 import { workableAdapter } from './workableAdapter.js';
 import { workdayAdapter } from './workdayAdapter.js';
 
@@ -9,6 +12,9 @@ const ADAPTERS = [
   greenhouseAdapter,
   leverAdapter,
   workdayAdapter,
+  ashbyAdapter,
+  icimsAdapter,
+  smartRecruitersAdapter,
   genericAdapter,
 ];
 
