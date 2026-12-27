@@ -1,0 +1,640 @@
+import { API_PATHS } from '../../../shared/constants.js';
+import { extensionConfig } from '../config/env.js';
+import {
+  clearStoredSession,
+  getStoredSession,
+  saveStoredSession,
+  updateStoredUser,
+} from './authStorage.js';
+
+const REQUEST_TIMEOUT_MS = 10000;
+const ACCESS_TOKEN_REFRESH_BUFFER_MS = 30 * 1000;
+
+async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const url = `${extensionConfig.apiBaseUrl}${path}`;
+
+  const headers = {
+    Accept: 'application/json',
+  };
+
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  try {
+    const response = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        ok: false,
+        status: response.status,
+        error: `Unexpected response format (HTTP ${response.status}).`,
+      };
+    }
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      return {
+        ok: false,
+        status: response.status,
+        error: data?.error || `Request failed with HTTP ${response.status}.`,
+        code: data?.code,
+        retryAfterSeconds: data?.retryAfterSeconds,
+      };
+    }
+
+    return {
+      ok: true,
+      status: response.status,
+      data,
+    };
+  } catch (error) {
+    const isTimeout = error?.name === 'AbortError';
+    return {
+      ok: false,
+      status: 0,
+      error: isTimeout
+        ? 'Request timed out while contacting the backend API.'
+        : 'Unable to reach the backend API. Confirm the server is running and permissions allow access.',
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export async function fetchBackendHealth() {
+  const result = await requestJson(API_PATHS.HEALTH, { timeoutMs: 5000 });
+  return {
+    ...result,
+    checkedAt: new Date().toISOString(),
+    apiBaseUrl: extensionConfig.apiBaseUrl,
+  };
+}
+
+export function sendEmailOtp(email) {
+  return requestJson(API_PATHS.AUTH_EMAIL_SEND_OTP, {
+    method: 'POST',
+    body: { email },
+  });
+}
+
+export async function verifyEmailOtp(email, otp) {
+  const result = await requestJson(API_PATHS.AUTH_EMAIL_VERIFY_OTP, {
+    method: 'POST',
+    body: { email, otp },
+  });
+
+  if (result.ok) {
+    await saveStoredSession(result.data);
+  }
+
+  return result;
+}
+
+export async function exchangeGoogleAuthCode({ code, codeVerifier, redirectUri }) {
+  const result = await requestJson(API_PATHS.AUTH_GOOGLE, {
+    method: 'POST',
+    body: { code, codeVerifier, redirectUri },
+  });
+
+  if (result.ok) {
+    await saveStoredSession(result.data);
+  }
+
+  return result;
+}
+
+export function fetchCurrentUser(accessToken) {
+  return requestJson(API_PATHS.AUTH_ME, {
+    method: 'GET',
+    accessToken,
+  });
+}
+
+export function refreshSessionTokens(refreshToken) {
+  return requestJson(API_PATHS.AUTH_REFRESH, {
+    method: 'POST',
+    body: { refreshToken },
+  });
+}
+
+export async function logoutCurrentSession() {
+  const session = await getStoredSession();
+
+  let serverRevoked = true;
+  if (session?.accessToken || session?.refreshToken) {
+    const result = await requestJson(API_PATHS.AUTH_LOGOUT, {
+      method: 'POST',
+      accessToken: session?.accessToken,
+      body: session?.refreshToken ? { refreshToken: session.refreshToken } : {},
+    });
+    serverRevoked = result.ok;
+  }
+
+  await clearStoredSession();
+  return { ok: true, serverRevoked };
+}
+
+/**
+ * Restores and verifies the persisted authentication session.
+ * Automatically rotates tokens using the refresh token when the access token expires.
+ */
+export async function restoreSession() {
+  const session = await getStoredSession();
+  if (!session?.refreshToken) {
+    return { authenticated: false, user: null, error: null };
+  }
+
+  const now = Date.now();
+  const hasUsableAccessToken =
+    Boolean(session.accessToken) &&
+    (!session.accessTokenExpiresAt ||
+      session.accessTokenExpiresAt - now > ACCESS_TOKEN_REFRESH_BUFFER_MS);
+
+  if (hasUsableAccessToken) {
+    const meResult = await fetchCurrentUser(session.accessToken);
+    if (meResult.ok) {
+      await updateStoredUser(meResult.data.user);
+      return { authenticated: true, user: meResult.data.user, error: null };
+    }
+
+    if (meResult.status === 0 || meResult.status >= 500) {
+      return { authenticated: false, user: null, error: meResult.error, unreachable: true };
+    }
+
+    if (meResult.status === 403) {
+      await clearStoredSession();
+      return { authenticated: false, user: null, error: meResult.error };
+    }
+  }
+
+  // Access token is missing, near expiry, or rejected (401) — attempt rotation.
+  const refreshResult = await refreshSessionTokens(session.refreshToken);
+  if (!refreshResult.ok) {
+    if (refreshResult.status === 0 || refreshResult.status >= 500) {
+      return { authenticated: false, user: null, error: refreshResult.error, unreachable: true };
+    }
+
+    await clearStoredSession();
+    return { authenticated: false, user: null, error: null };
+  }
+
+  await saveStoredSession(refreshResult.data);
+  return { authenticated: true, user: refreshResult.data.user, error: null };
+}
+
+async function getValidAccessToken({ forceRefresh = false } = {}) {
+  const session = await getStoredSession();
+  if (!session?.refreshToken) {
+    return { ok: false, error: 'Please sign in to continue.' };
+  }
+
+  const now = Date.now();
+  const hasUsableAccessToken =
+    !forceRefresh &&
+    Boolean(session.accessToken) &&
+    (!session.accessTokenExpiresAt ||
+      session.accessTokenExpiresAt - now > ACCESS_TOKEN_REFRESH_BUFFER_MS);
+
+  if (hasUsableAccessToken) {
+    return { ok: true, accessToken: session.accessToken };
+  }
+
+  const refreshed = await refreshSessionTokens(session.refreshToken);
+  if (!refreshed.ok) {
+    if (refreshed.status === 401 || refreshed.status === 403) {
+      await clearStoredSession();
+      return { ok: false, status: refreshed.status, error: 'Your session expired. Please sign in again.' };
+    }
+    return { ok: false, status: refreshed.status, error: refreshed.error || 'Unable to refresh session.' };
+  }
+
+  await saveStoredSession(refreshed.data);
+  return { ok: true, accessToken: refreshed.data.accessToken };
+}
+
+async function authenticatedRequestJson(path, options = {}) {
+  const tokenResult = await getValidAccessToken();
+  if (!tokenResult.ok) {
+    return { ok: false, status: tokenResult.status || 401, error: tokenResult.error };
+  }
+
+  let result = await requestJson(path, {
+    ...options,
+    accessToken: tokenResult.accessToken,
+  });
+
+  if (!result.ok && result.status === 401) {
+    const retryToken = await getValidAccessToken({ forceRefresh: true });
+    if (!retryToken.ok) {
+      return { ok: false, status: 401, error: retryToken.error };
+    }
+    result = await requestJson(path, {
+      ...options,
+      accessToken: retryToken.accessToken,
+    });
+  }
+
+  return result;
+}
+
+export function fetchCurrentResume() {
+  return authenticatedRequestJson(API_PATHS.RESUME_CURRENT, { method: 'GET' });
+}
+
+export function fetchParsedResume() {
+  return authenticatedRequestJson(API_PATHS.RESUME_PARSED, { method: 'GET' });
+}
+
+export function deleteCurrentResume() {
+  return authenticatedRequestJson(API_PATHS.RESUME_CURRENT, { method: 'DELETE' });
+}
+
+function sendResumeXhr(file, accessToken, { onProgress, onStageChange } = {}) {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    const url = `${extensionConfig.apiBaseUrl}${API_PATHS.RESUME_UPLOAD}`;
+    const formData = new FormData();
+    formData.append('resume', file, file.name);
+
+    xhr.open('POST', url, true);
+    xhr.timeout = 45000;
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+
+    if (onStageChange) {
+      onStageChange('uploading');
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && typeof onProgress === 'function') {
+        const percent = Math.min(100, Math.round((event.loaded / event.total) * 100));
+        onProgress(percent);
+      }
+    };
+
+    xhr.upload.onload = () => {
+      if (typeof onProgress === 'function') {
+        onProgress(100);
+      }
+      if (onStageChange) {
+        onStageChange('parsing');
+      }
+    };
+
+    xhr.onload = () => {
+      let data = null;
+      try {
+        data = JSON.parse(xhr.responseText || '{}');
+      } catch {
+        resolve({
+          ok: false,
+          status: xhr.status,
+          error: `Unexpected server response (HTTP ${xhr.status}).`,
+        });
+        return;
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve({ ok: true, status: xhr.status, data });
+      } else {
+        resolve({
+          ok: false,
+          status: xhr.status,
+          error: data?.error || `Upload failed with HTTP ${xhr.status}.`,
+          code: data?.code,
+        });
+      }
+    };
+
+    xhr.onerror = () => {
+      resolve({
+        ok: false,
+        status: 0,
+        error: 'Network error while uploading resume. Confirm the backend server is running.',
+      });
+    };
+
+    xhr.ontimeout = () => {
+      resolve({
+        ok: false,
+        status: 0,
+        error: 'Resume upload or parsing timed out. Please try again.',
+      });
+    };
+
+    xhr.send(formData);
+  });
+}
+
+export async function uploadResumeFile(file, callbacks = {}) {
+  const tokenResult = await getValidAccessToken();
+  if (!tokenResult.ok) {
+    return { ok: false, status: tokenResult.status || 401, error: tokenResult.error };
+  }
+
+  let result = await sendResumeXhr(file, tokenResult.accessToken, callbacks);
+
+  if (!result.ok && result.status === 401) {
+    const retryToken = await getValidAccessToken({ forceRefresh: true });
+    if (!retryToken.ok) {
+      return { ok: false, status: 401, error: retryToken.error };
+    }
+    result = await sendResumeXhr(file, retryToken.accessToken, callbacks);
+  }
+
+  return result;
+}
+
+async function authenticatedDownloadBlob(path, defaultFileName = 'resume.pdf') {
+  const execute = async (accessToken) => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    const url = `${extensionConfig.apiBaseUrl}${path}`;
+
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        let errorMessage = `Download failed (HTTP ${response.status}).`;
+        const contentType = response.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          const data = await response.json();
+          errorMessage = data?.error || errorMessage;
+        }
+        return { ok: false, status: response.status, error: errorMessage };
+      }
+
+      const blob = await response.blob();
+      const disposition = response.headers.get('content-disposition') || '';
+      const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+      const basicMatch = /filename="([^"]+)"/i.exec(disposition);
+      let fileName = defaultFileName;
+      if (utf8Match?.[1]) {
+        try {
+          fileName = decodeURIComponent(utf8Match[1]);
+        } catch {
+          fileName = utf8Match[1];
+        }
+      } else if (basicMatch?.[1]) {
+        fileName = basicMatch[1];
+      }
+
+      return { ok: true, status: response.status, blob, fileName };
+    } catch (error) {
+      const isTimeout = error?.name === 'AbortError';
+      return {
+        ok: false,
+        status: 0,
+        error: isTimeout
+          ? 'Download timed out. Please try again.'
+          : 'Unable to download file. Confirm the backend server is running.',
+      };
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  };
+
+  const tokenResult = await getValidAccessToken();
+  if (!tokenResult.ok) {
+    return { ok: false, status: tokenResult.status || 401, error: tokenResult.error };
+  }
+
+  let result = await execute(tokenResult.accessToken);
+  if (!result.ok && result.status === 401) {
+    const retryToken = await getValidAccessToken({ forceRefresh: true });
+    if (!retryToken.ok) {
+      return { ok: false, status: 401, error: retryToken.error };
+    }
+    result = await execute(retryToken.accessToken);
+  }
+
+  return result;
+}
+
+export function downloadResumeFile() {
+  return authenticatedDownloadBlob(API_PATHS.RESUME_DOWNLOAD, 'resume');
+}
+
+export function fetchProfile() {
+  return authenticatedRequestJson(API_PATHS.PROFILE, { method: 'GET' });
+}
+
+export function updateProfileSection(patch) {
+  return authenticatedRequestJson(API_PATHS.PROFILE, {
+    method: 'PUT',
+    body: patch,
+  });
+}
+
+export function fetchResumeProfileComparison() {
+  return authenticatedRequestJson(API_PATHS.PROFILE_RESUME_COMPARISON, {
+    method: 'GET',
+  });
+}
+
+export function syncProfileFromResume(decisions) {
+  return authenticatedRequestJson(API_PATHS.PROFILE_RESUME_SYNC, {
+    method: 'POST',
+    body: { decisions },
+  });
+}
+
+export function analyzeJobDescription(payload) {
+  return authenticatedRequestJson(API_PATHS.JOB_ANALYSIS, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 30000,
+  });
+}
+
+export function fetchJobAnalyses(limit = 20) {
+  return authenticatedRequestJson(`${API_PATHS.JOB_ANALYSIS}?limit=${encodeURIComponent(limit)}`, {
+    method: 'GET',
+  });
+}
+
+export function fetchJobAnalysisById(analysisId) {
+  return authenticatedRequestJson(
+    `${API_PATHS.JOB_ANALYSIS}/${encodeURIComponent(analysisId)}`,
+    { method: 'GET' }
+  );
+}
+
+export function deleteJobAnalysis(analysisId) {
+  return authenticatedRequestJson(
+    `${API_PATHS.JOB_ANALYSIS}/${encodeURIComponent(analysisId)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export function generateOptimizedResume(jobAnalysisId) {
+  return authenticatedRequestJson(API_PATHS.OPTIMIZED_RESUMES, {
+    method: 'POST',
+    body: { jobAnalysisId },
+    timeoutMs: 35000,
+  });
+}
+
+export function fetchOptimizedResumes({ jobAnalysisId = null, limit = 20 } = {}) {
+  const params = new URLSearchParams();
+  params.set('limit', String(limit));
+  if (jobAnalysisId) {
+    params.set('jobAnalysisId', jobAnalysisId);
+  }
+  return authenticatedRequestJson(`${API_PATHS.OPTIMIZED_RESUMES}?${params.toString()}`, {
+    method: 'GET',
+  });
+}
+
+export function fetchOptimizedResumeById(id) {
+  return authenticatedRequestJson(`${API_PATHS.OPTIMIZED_RESUMES}/${encodeURIComponent(id)}`, {
+    method: 'GET',
+  });
+}
+
+export function updateOptimizedResume(id, patch) {
+  return authenticatedRequestJson(`${API_PATHS.OPTIMIZED_RESUMES}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: patch,
+  });
+}
+
+export function downloadOptimizedResumePdf(id) {
+  return authenticatedDownloadBlob(
+    `${API_PATHS.OPTIMIZED_RESUMES}/${encodeURIComponent(id)}/download`,
+    'Autofy_Optimized_Resume.pdf'
+  );
+}
+
+export function deleteOptimizedResume(id) {
+  return authenticatedRequestJson(`${API_PATHS.OPTIMIZED_RESUMES}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function generateCoverLetter(payload) {
+  return authenticatedRequestJson(API_PATHS.COVER_LETTERS, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 35000,
+  });
+}
+
+export function regenerateCoverLetter(id, { tone } = {}) {
+  return authenticatedRequestJson(
+    `${API_PATHS.COVER_LETTERS}/${encodeURIComponent(id)}/regenerate`,
+    {
+      method: 'POST',
+      body: tone ? { tone } : {},
+      timeoutMs: 35000,
+    }
+  );
+}
+
+export function fetchCoverLetters({ jobAnalysisId = null, limit = 20 } = {}) {
+  const params = new URLSearchParams();
+  params.set('limit', String(limit));
+  if (jobAnalysisId) {
+    params.set('jobAnalysisId', jobAnalysisId);
+  }
+  return authenticatedRequestJson(`${API_PATHS.COVER_LETTERS}?${params.toString()}`, {
+    method: 'GET',
+  });
+}
+
+export function fetchCoverLetterById(id) {
+  return authenticatedRequestJson(`${API_PATHS.COVER_LETTERS}/${encodeURIComponent(id)}`, {
+    method: 'GET',
+  });
+}
+
+export function updateCoverLetter(id, patch) {
+  return authenticatedRequestJson(`${API_PATHS.COVER_LETTERS}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: patch,
+  });
+}
+
+export function downloadCoverLetterPdf(id) {
+  return authenticatedDownloadBlob(
+    `${API_PATHS.COVER_LETTERS}/${encodeURIComponent(id)}/download`,
+    'Autofy_Cover_Letter.pdf'
+  );
+}
+
+export function deleteCoverLetter(id) {
+  return authenticatedRequestJson(`${API_PATHS.COVER_LETTERS}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function generateApplicationAnswers(payload) {
+  return authenticatedRequestJson(API_PATHS.APPLICATION_ANSWERS_GENERATE, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 35000,
+  });
+}
+
+export function fetchAnswerMemories(limit = 50) {
+  const params = new URLSearchParams();
+  params.set('limit', String(limit));
+  return authenticatedRequestJson(`${API_PATHS.ANSWER_MEMORY}?${params.toString()}`, {
+    method: 'GET',
+  });
+}
+
+export function createAnswerMemory(payload) {
+  return authenticatedRequestJson(API_PATHS.ANSWER_MEMORY, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateAnswerMemory(id, patch) {
+  return authenticatedRequestJson(`${API_PATHS.ANSWER_MEMORY}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: patch,
+  });
+}
+
+export function deleteAnswerMemory(id) {
+  return authenticatedRequestJson(`${API_PATHS.ANSWER_MEMORY}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export function exportUserData() {
+  return authenticatedDownloadBlob(API_PATHS.ACCOUNT_EXPORT, 'autofy-data-export.json');
+}
+
+export async function deleteUserAccount(confirmText) {
+  const result = await authenticatedRequestJson(API_PATHS.ACCOUNT, {
+    method: 'DELETE',
+    body: { confirm: confirmText },
+  });
+  if (result.ok) {
+    await clearStoredSession();
+  }
+  return result;
+}

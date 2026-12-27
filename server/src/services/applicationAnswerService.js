@@ -1,0 +1,228 @@
+import mongoose from 'mongoose';
+import { ANSWER_SOURCES, ANSWER_STATUS } from '../../../shared/constants.js';
+import { AnswerMemory, toPublicAnswerMemory } from '../models/AnswerMemory.js';
+import { JobAnalysis } from '../models/JobAnalysis.js';
+import { ProfessionalProfile } from '../models/ProfessionalProfile.js';
+import { Resume } from '../models/Resume.js';
+import { AppError } from '../utils/appError.js';
+import { runGeminiApplicationAnswers } from './aiProviderService.js';
+import {
+  buildVerifiedCandidateSnapshot,
+  classifyQuestionTopic,
+  findRelevantMemoryEntries,
+  guardApplicationAnswer,
+  isSensitiveQuestion,
+} from './applicationAnswerGuardService.js';
+
+function assertDatabaseConnected() {
+  if (mongoose.connection.readyState !== 1) {
+    throw new AppError(503, 'Database is currently unavailable. Please try again shortly.', {
+      code: 'DATABASE_UNAVAILABLE',
+    });
+  }
+}
+
+/**
+ * Generates grounded, job-specific answers for a batch of open-ended application questions.
+ * - Never sends sensitive questions to AI.
+ * - Never calls AI when the user has zero verified profile/resume evidence.
+ * - Always re-evaluates relevant saved AnswerMemory entries against the active job context.
+ */
+export async function generateApplicationAnswers(
+  { userId, questions = [], jobContext = {}, jobAnalysisId = null },
+  {
+    ProfileModel = ProfessionalProfile,
+    ResumeModel = Resume,
+    AnalysisModel = JobAnalysis,
+    MemoryModel = AnswerMemory,
+    aiRunner = runGeminiApplicationAnswers,
+  } = {}
+) {
+  assertDatabaseConnected();
+
+  const [profileDoc, resumeDoc, analysisDoc, memoryDocs] = await Promise.all([
+    ProfileModel.findOne({ userId }).lean(),
+    ResumeModel.findOne({ userId }).lean(),
+    jobAnalysisId ? AnalysisModel.findOne({ _id: jobAnalysisId, userId }).lean() : Promise.resolve(null),
+    MemoryModel.find({ userId }).sort({ updatedAt: -1 }).limit(100).lean(),
+  ]);
+
+  if (jobAnalysisId && !analysisDoc) {
+    throw new AppError(404, 'Referenced job analysis not found.', {
+      code: 'JOB_ANALYSIS_NOT_FOUND',
+    });
+  }
+
+  const effectiveJobContext = {
+    jobTitle: jobContext.jobTitle || analysisDoc?.jobInfo?.jobTitle || '',
+    companyName: jobContext.companyName || analysisDoc?.jobInfo?.companyName || '',
+    location: jobContext.location || analysisDoc?.jobInfo?.location || '',
+    jobDescription: jobContext.jobDescription || analysisDoc?.jobDescriptionExcerpt || '',
+  };
+
+  const snapshot = buildVerifiedCandidateSnapshot(
+    profileDoc,
+    resumeDoc?.parsedData || null
+  );
+
+  const sensitiveItems = [];
+  const eligibleQuestions = [];
+  const relevantMemoriesByField = {};
+
+  for (const question of questions) {
+    if (isSensitiveQuestion(question.label)) {
+      sensitiveItems.push(question);
+      continue;
+    }
+    eligibleQuestions.push(question);
+    const matches = findRelevantMemoryEntries(question.label, memoryDocs || []);
+    if (matches.length > 0) {
+      relevantMemoriesByField[question.fieldId] = matches;
+    }
+  }
+
+  let aiAnswerMap = new Map();
+  let providerMeta = null;
+
+  if (eligibleQuestions.length > 0 && snapshot.hasEvidence) {
+    const aiResult = await aiRunner({
+      questions: eligibleQuestions,
+      snapshot,
+      jobContext: effectiveJobContext,
+      relevantMemoriesByField,
+    });
+    providerMeta = {
+      provider: aiResult.provider || 'gemini',
+      model: aiResult.model || null,
+    };
+    for (const item of aiResult.answers || []) {
+      if (item?.fieldId) {
+        aiAnswerMap.set(item.fieldId, item);
+      }
+    }
+  }
+
+  const results = [];
+  const usedMemoryIds = new Set();
+
+  for (const question of questions) {
+    const guarded = guardApplicationAnswer({
+      questionItem: question,
+      aiAnswer: aiAnswerMap.get(question.fieldId) || null,
+      snapshot,
+      jobContext: effectiveJobContext,
+      jobAnalysis: analysisDoc,
+      relevantMemories: relevantMemoriesByField[question.fieldId] || [],
+    });
+
+    if (guarded.status === ANSWER_STATUS.READY && guarded.usedMemoryId) {
+      usedMemoryIds.add(guarded.usedMemoryId);
+    }
+
+    results.push(guarded);
+  }
+
+  if (usedMemoryIds.size > 0 && typeof MemoryModel.updateMany === 'function') {
+    await MemoryModel.updateMany(
+      { _id: { $in: Array.from(usedMemoryIds) }, userId },
+      { $inc: { usageCount: 1 }, $set: { lastUsedAt: new Date() } }
+    );
+  }
+
+  return {
+    answers: results,
+    meta: {
+      total: questions.length,
+      sensitiveBlocked: sensitiveItems.length,
+      hasVerifiedEvidence: snapshot.hasEvidence,
+      provider: providerMeta?.provider || null,
+      model: providerMeta?.model || null,
+    },
+  };
+}
+
+export async function listAnswerMemories(
+  { userId, limit = 50 },
+  { MemoryModel = AnswerMemory } = {}
+) {
+  assertDatabaseConnected();
+  const docs = await MemoryModel.find({ userId })
+    .sort({ updatedAt: -1 })
+    .limit(limit)
+    .lean();
+  return docs.map(toPublicAnswerMemory);
+}
+
+export async function createAnswerMemory(
+  { userId, questionText, answerText, source = ANSWER_SOURCES.USER_CUSTOM, jobContextHint = '' },
+  { MemoryModel = AnswerMemory } = {}
+) {
+  assertDatabaseConnected();
+
+  if (isSensitiveQuestion(questionText)) {
+    throw new AppError(
+      400,
+      'Sensitive or personal answers (salary, notice period, work authorization, demographics, legal) cannot be saved to reusable answer memory.',
+      { code: 'SENSITIVE_ANSWER_NOT_ALLOWED' }
+    );
+  }
+
+  const normalizedTopic = classifyQuestionTopic(questionText);
+  const created = await MemoryModel.create({
+    userId,
+    questionText: questionText.trim(),
+    normalizedTopic,
+    answerText: answerText.trim(),
+    source,
+    jobContextHint: String(jobContextHint || '').trim(),
+  });
+
+  return toPublicAnswerMemory(created);
+}
+
+export async function updateAnswerMemory(
+  { userId, id, patch },
+  { MemoryModel = AnswerMemory } = {}
+) {
+  assertDatabaseConnected();
+
+  if (patch.questionText !== undefined && isSensitiveQuestion(patch.questionText)) {
+    throw new AppError(
+      400,
+      'Sensitive or personal questions cannot be stored in reusable answer memory.',
+      { code: 'SENSITIVE_ANSWER_NOT_ALLOWED' }
+    );
+  }
+
+  const existing = await MemoryModel.findOne({ _id: id, userId });
+  if (!existing) {
+    throw new AppError(404, 'Saved answer not found.', { code: 'ANSWER_MEMORY_NOT_FOUND' });
+  }
+
+  if (patch.questionText !== undefined) {
+    existing.questionText = patch.questionText.trim();
+    existing.normalizedTopic = classifyQuestionTopic(existing.questionText);
+  }
+  if (patch.answerText !== undefined) {
+    existing.answerText = patch.answerText.trim();
+    existing.source = ANSWER_SOURCES.USER_EDITED;
+  }
+  if (patch.jobContextHint !== undefined) {
+    existing.jobContextHint = patch.jobContextHint.trim();
+  }
+
+  await existing.save();
+  return toPublicAnswerMemory(existing);
+}
+
+export async function deleteAnswerMemory(
+  { userId, id },
+  { MemoryModel = AnswerMemory } = {}
+) {
+  assertDatabaseConnected();
+  const deleted = await MemoryModel.findOneAndDelete({ _id: id, userId }).lean();
+  if (!deleted) {
+    throw new AppError(404, 'Saved answer not found.', { code: 'ANSWER_MEMORY_NOT_FOUND' });
+  }
+  return { deleted: true, id: String(id) };
+}

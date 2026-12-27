@@ -1,0 +1,35 @@
+{
+  "name": "autofy-server",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Express + MongoDB Atlas backend for Autofy",
+  "main": "src/server.js",
+  "scripts": {
+    "dev": "nodemon src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test tests/*.test.js",
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/config/env.js && node --check src/config/db.js && node --check src/controllers/healthController.js && node --check src/controllers/authController.js && node --check src/controllers/resumeController.js && node --check src/controllers/profileController.js && node --check src/controllers/jobAnalysisController.js && node --check src/controllers/optimizedResumeController.js && node --check src/controllers/coverLetterController.js && node --check src/controllers/applicationAnswerController.js && node --check src/controllers/accountController.js && node --check src/middleware/errorHandler.js && node --check src/middleware/notFound.js && node --check src/middleware/rateLimiter.js && node --check src/middleware/validate.js && node --check src/middleware/auth.js && node --check src/middleware/upload.js && node --check src/models/User.js && node --check src/models/EmailOtp.js && node --check src/models/Session.js && node --check src/models/Resume.js && node --check src/models/ProfessionalProfile.js && node --check src/models/JobAnalysis.js && node --check src/models/OptimizedResume.js && node --check src/models/CoverLetter.js && node --check src/models/AnswerMemory.js && node --check src/routes/healthRoutes.js && node --check src/routes/authRoutes.js && node --check src/routes/resumeRoutes.js && node --check src/routes/profileRoutes.js && node --check src/routes/jobAnalysisRoutes.js && node --check src/routes/optimizedResumeRoutes.js && node --check src/routes/coverLetterRoutes.js && node --check src/routes/applicationAnswerRoutes.js && node --check src/routes/accountRoutes.js && node --check src/routes/index.js && node --check src/services/tokenService.js && node --check src/services/otpService.js && node --check src/services/emailService.js && node --check src/services/googleAuthService.js && node --check src/services/authService.js && node --check src/services/storageService.js && node --check src/services/documentExtractorService.js && node --check src/services/resumeParserService.js && node --check src/services/resumeService.js && node --check src/services/profileSyncService.js && node --check src/services/profileService.js && node --check src/services/jobDescriptionParser.js && node --check src/services/aiProviderService.js && node --check src/services/jobMatchingService.js && node --check src/services/jobAnalysisService.js && node --check src/services/resumeOptimizationGuardService.js && node --check src/services/pdfGeneratorService.js && node --check src/services/optimizedResumeService.js && node --check src/services/coverLetterGuardService.js && node --check src/services/coverLetterService.js && node --check src/services/applicationAnswerGuardService.js && node --check src/services/applicationAnswerService.js && node --check src/services/accountService.js && node --check src/validators/authValidators.js && node --check src/validators/profileValidators.js && node --check src/validators/jobAnalysisValidators.js && node --check src/validators/optimizedResumeValidators.js && node --check src/validators/coverLetterValidators.js && node --check src/validators/applicationAnswerValidators.js && node --check src/utils/duration.js && node --check src/utils/appError.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "google-auth-library": "^11.4.1",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "mammoth": "^1.9.0",
+    "mongoose": "^9.13.6",
+    "multer": "^2.0.2",
+    "pdfjs-dist": "^4.10.38",
+    "resend": "^6.51.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

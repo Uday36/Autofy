@@ -1,0 +1,110 @@
+import { EXTENSION_MESSAGES } from '../../../shared/constants.js';
+import { buildAutofillPlan } from '../content/autofill/fieldMatcher.js';
+import { fetchProfile } from './api.js';
+import { ensureContentScript } from './formDetection.js';
+
+function getChromeApi() {
+  return typeof globalThis.chrome !== 'undefined' ? globalThis.chrome : undefined;
+}
+
+/**
+ * Loads the authenticated user's latest saved profile from GET /api/profile
+ * and builds an autofill review plan against the Phase 6 detected fields.
+ */
+export async function prepareAutofillPlan({ fields = [], hasUploadedResume = false }) {
+  const profileResult = await fetchProfile();
+  if (!profileResult.ok) {
+    return {
+      ok: false,
+      status: profileResult.status,
+      error: profileResult.error || 'Unable to load your saved professional profile.',
+    };
+  }
+
+  const profile = profileResult.data?.profile || null;
+  const plan = buildAutofillPlan({
+    fields,
+    profile,
+    hasUploadedResume,
+  });
+
+  return {
+    ok: true,
+    profile,
+    plan,
+  };
+}
+
+export async function executeAutofillOnTab(tabId, approvedItems) {
+  const chromeApi = getChromeApi();
+  if (!chromeApi?.tabs || !tabId) {
+    return {
+      ok: false,
+      error: 'Active browser tab is unavailable for autofill.',
+    };
+  }
+
+  const injected = await ensureContentScript(tabId, { chromeApi });
+  if (!injected.ok) {
+    return injected;
+  }
+
+  try {
+    const response = await chromeApi.tabs.sendMessage(tabId, {
+      type: EXTENSION_MESSAGES.AUTOFILL_EXECUTE,
+      items: approvedItems,
+    });
+
+    if (!response?.ok) {
+      return {
+        ok: false,
+        error: response?.error || 'Autofill could not be completed.',
+      };
+    }
+
+    return {
+      ok: true,
+      summary: response.summary,
+      results: response.results || [],
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Lost connection to the page. Rescan the page and try again.',
+    };
+  }
+}
+
+export async function stopAutofillOnTab(tabId) {
+  const chromeApi = getChromeApi();
+  if (!chromeApi?.tabs || !tabId) {
+    return { ok: true };
+  }
+
+  try {
+    await chromeApi.tabs.sendMessage(tabId, {
+      type: EXTENSION_MESSAGES.AUTOFILL_STOP,
+    });
+  } catch {
+    // Ignore if tab closed or script unloaded.
+  }
+
+  return { ok: true };
+}
+
+export async function focusFieldOnTab(tabId, fieldId) {
+  const chromeApi = getChromeApi();
+  if (!chromeApi?.tabs || !tabId || !fieldId) {
+    return { ok: false };
+  }
+
+  try {
+    const response = await chromeApi.tabs.sendMessage(tabId, {
+      type: EXTENSION_MESSAGES.AUTOFILL_FOCUS_FIELD,
+      fieldId,
+    });
+    return { ok: Boolean(response?.ok) };
+  } catch {
+    return { ok: false };
+  }
+}

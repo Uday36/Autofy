@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Autofy — AI Job Application Assistant",
+  "version": "1.0.0",
+  "description": "AI-powered job application assistant with authentication, resume parsing, professional profile, form detection, single/multi-page autofill, AI job analysis, resume optimization, and cover letter generation.",
+  "action": {
+    "default_popup": "index.html",
+    "default_title": "Autofy",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "background": {
+    "service_worker": "background/serviceWorker.js",
+    "type": "module"
+  },
+  "permissions": [
+    "activeTab",
+    "identity",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://localhost:5000/*"
+  ]
+}

@@ -1,0 +1,161 @@
+export const APP_NAME = 'Autofy';
+export const APP_SUBTITLE = 'AI Job Application Assistant';
+
+export const API_PATHS = {
+  HEALTH: '/api/health',
+  AUTH_GOOGLE: '/api/auth/google',
+  AUTH_EMAIL_SEND_OTP: '/api/auth/email/send-otp',
+  AUTH_EMAIL_VERIFY_OTP: '/api/auth/email/verify-otp',
+  AUTH_REFRESH: '/api/auth/refresh',
+  AUTH_LOGOUT: '/api/auth/logout',
+  AUTH_ME: '/api/auth/me',
+  RESUME_UPLOAD: '/api/resumes/upload',
+  RESUME_CURRENT: '/api/resumes/current',
+  RESUME_PARSED: '/api/resumes/current/parsed',
+  RESUME_DOWNLOAD: '/api/resumes/current/download',
+  PROFILE: '/api/profile',
+  PROFILE_RESUME_COMPARISON: '/api/profile/resume-comparison',
+  PROFILE_RESUME_SYNC: '/api/profile/resume-sync',
+  JOB_ANALYSIS: '/api/job-analysis',
+  OPTIMIZED_RESUMES: '/api/optimized-resumes',
+  COVER_LETTERS: '/api/cover-letters',
+  APPLICATION_ANSWERS_GENERATE: '/api/application-answers/generate',
+  ANSWER_MEMORY: '/api/answer-memory',
+  ACCOUNT: '/api/account',
+  ACCOUNT_EXPORT: '/api/account/export',
+};
+
+export const HEALTH_STATUS = {
+  OK: 'ok',
+  DEGRADED: 'degraded',
+};
+
+export const DB_STATUS = {
+  NOT_CONFIGURED: 'not_configured',
+  DISCONNECTED: 'disconnected',
+  CONNECTED: 'connected',
+  CONNECTING: 'connecting',
+  DISCONNECTING: 'disconnecting',
+};
+
+export const AUTH_PROVIDERS = {
+  GOOGLE: 'google',
+  EMAIL: 'email',
+};
+
+export const ACCOUNT_STATUS = {
+  ACTIVE: 'active',
+  SUSPENDED: 'suspended',
+  DISABLED: 'disabled',
+};
+
+export const RESUME_STATUS = {
+  PROCESSING: 'processing',
+  PARSED: 'parsed',
+  FAILED: 'failed',
+};
+
+export const RESUME_MIME_TYPES = {
+  PDF: 'application/pdf',
+  DOCX: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+
+export const RESUME_ALLOWED_EXTENSIONS = ['pdf', 'docx'];
+export const RESUME_MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+
+export const DATA_ORIGINS = {
+  RESUME: 'resume',
+  MANUAL: 'manual',
+  USER_CONFIRMED: 'user_confirmed',
+};
+
+export const SKILL_CATEGORIES = [
+  'technical',
+  'programming',
+  'frameworks',
+  'tools',
+  'databases',
+];
+
+export const EXTENSION_MESSAGES = {
+  PING: 'FILLO_PING',
+  GOOGLE_SIGN_IN: 'FILLO_GOOGLE_SIGN_IN',
+  GET_AUTH_STATE: 'FILLO_GET_AUTH_STATE',
+  AUTH_STATE_CHANGED: 'FILLO_AUTH_STATE_CHANGED',
+  SIGN_OUT: 'FILLO_SIGN_OUT',
+  DETECTION_PING: 'AUTOFY_DETECTION_PING',
+  DETECTION_SCAN: 'AUTOFY_DETECTION_SCAN',
+  DETECTION_RESCAN: 'AUTOFY_DETECTION_RESCAN',
+  DETECTION_GET_RESULTS: 'AUTOFY_DETECTION_GET_RESULTS',
+  DETECTION_STOP: 'AUTOFY_DETECTION_STOP',
+  DETECTION_UPDATED: 'AUTOFY_DETECTION_UPDATED',
+  DETECTION_INJECT: 'AUTOFY_DETECTION_INJECT',
+  AUTOFILL_PREPARE: 'AUTOFY_AUTOFILL_PREPARE',
+  AUTOFILL_EXECUTE: 'AUTOFY_AUTOFILL_EXECUTE',
+  AUTOFILL_STOP: 'AUTOFY_AUTOFILL_STOP',
+  AUTOFILL_FOCUS_FIELD: 'AUTOFY_AUTOFILL_FOCUS_FIELD',
+  MULTIPAGE_FOCUS_CONTROL: 'AUTOFY_MULTIPAGE_FOCUS_CONTROL',
+  MULTIPAGE_WAIT_TRANSITION: 'AUTOFY_MULTIPAGE_WAIT_TRANSITION',
+  JOB_EXTRACT_DETAILS: 'AUTOFY_JOB_EXTRACT_DETAILS',
+};
+
+export const JOB_FIT_LEVELS = {
+  STRONG_EVIDENCE: 'strong_evidence',
+  MODERATE_EVIDENCE: 'moderate_evidence',
+  PARTIAL_EVIDENCE: 'partial_evidence',
+  LIMITED_EVIDENCE: 'limited_evidence',
+  INSUFFICIENT_PROFILE_DATA: 'insufficient_profile_data',
+};
+
+export const STEP_STATUS = {
+  PENDING: 'pending',
+  PARTIAL: 'partial',
+  NEEDS_MANUAL: 'needs_manual',
+  COMPLETED: 'completed',
+  PAUSED: 'paused',
+};
+
+export const MULTIPAGE_SESSION_STATUS = {
+  IDLE: 'idle',
+  IN_PROGRESS: 'in_progress',
+  PAUSED: 'paused',
+  STOPPED: 'stopped',
+  READY_TO_SUBMIT: 'ready_to_submit',
+};
+
+export const AUTOFILL_MODES = {
+  ASK_FIRST: 'ask_first',
+  AUTO_HIGH_CONFIDENCE: 'auto_high_confidence',
+  AUTO_WITH_AI_ANSWERS: 'auto_with_ai_answers',
+};
+
+export const ANSWER_STATUS = {
+  READY: 'ready',
+  NEEDS_INPUT: 'needs_input',
+  SENSITIVE: 'sensitive',
+};
+
+export const ANSWER_SOURCES = {
+  AI_GENERATED: 'ai_generated',
+  USER_APPROVED: 'user_approved',
+  USER_EDITED: 'user_edited',
+  USER_CUSTOM: 'user_custom',
+};
+
+export const FIELD_CATEGORIES = {
+  PERSONAL: 'personal',
+  CONTACT: 'contact',
+  LOCATION: 'location',
+  SUMMARY: 'summary',
+  SKILLS: 'skills',
+  EDUCATION: 'education',
+  EXPERIENCE: 'experience',
+  INTERNSHIP: 'internship',
+  PROJECTS: 'projects',
+  CERTIFICATIONS: 'certifications',
+  RESUME_UPLOAD: 'resume_upload',
+  COVER_LETTER: 'cover_letter',
+  EMPLOYMENT_QUESTIONS: 'employment_questions',
+  OPEN_ENDED_QUESTION: 'open_ended_question',
+  UNKNOWN: 'unknown',
+};

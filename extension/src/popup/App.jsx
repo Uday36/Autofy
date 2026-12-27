@@ -1,0 +1,499 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  APP_NAME,
+  APP_SUBTITLE,
+  AUTOFILL_MODES,
+  EXTENSION_MESSAGES,
+} from '../../../shared/constants.js';
+import {
+  fetchBackendHealth,
+  fetchCurrentResume,
+  fetchProfile,
+  logoutCurrentSession,
+  restoreSession,
+  sendEmailOtp,
+  verifyEmailOtp,
+} from '../services/api.js';
+import { AUTH_STORAGE_KEY } from '../services/authStorage.js';
+import {
+  DEFAULT_PREFERENCES,
+  getPreferences,
+  savePreferences,
+} from '../services/preferences.js';
+import AuthScreen from './components/auth/AuthScreen.jsx';
+import DocsScreen from './components/docs/DocsScreen.jsx';
+import FillScreen from './components/fill/FillScreen.jsx';
+import PermissionSelector from './components/fill/PermissionSelector.jsx';
+import AppHeader from './components/layout/AppHeader.jsx';
+import BottomNav from './components/layout/BottomNav.jsx';
+import ProfileHubScreen from './components/profile/ProfileHubScreen.jsx';
+import SettingsScreen from './components/settings/SettingsScreen.jsx';
+import Banner from './components/ui/Banner.jsx';
+import LoadingState from './components/ui/LoadingState.jsx';
+import { AI_ANSWERS_AVAILABLE } from './utils/fillWorkflow.js';
+
+const VIEW_META = {
+  fill: { title: APP_NAME, subtitle: 'Auto-fill job applications', showBack: false },
+  docs: { title: 'Docs', subtitle: 'Analysis, optimized resume & cover letter', showBack: false },
+  profile: { title: 'Profile', subtitle: 'Details, resume & saved answers', showBack: false },
+  settings: { title: 'Settings', subtitle: 'Permissions, account & privacy', showBack: false },
+};
+
+export default function App() {
+  const [authState, setAuthState] = useState({
+    loading: true,
+    authenticated: false,
+    user: null,
+  });
+
+  const [activeView, setActiveView] = useState('fill'); // 'fill' | 'docs' | 'profile' | 'settings'
+  const [emailStep, setEmailStep] = useState('email'); // 'email' | 'otp'
+  const [email, setEmail] = useState('');
+  const [otp, setOtp] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+
+  const [busyAction, setBusyAction] = useState(null); // 'google' | 'send-otp' | 'verify-otp' | 'logout' | null
+  const [errorMessage, setErrorMessage] = useState('');
+  const [successMessage, setSuccessMessage] = useState('');
+
+  const [summaryData, setSummaryData] = useState({
+    loading: false,
+    resume: null,
+    profile: null,
+  });
+
+  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+  const [health, setHealth] = useState({
+    loading: true,
+    ok: false,
+    data: null,
+  });
+
+  const checkHealth = useCallback(async () => {
+    setHealth((prev) => ({ ...prev, loading: true }));
+    const result = await fetchBackendHealth();
+    setHealth({
+      loading: false,
+      ok: result.ok,
+      data: result.data || null,
+    });
+  }, []);
+
+  const handleUnauthorized = useCallback((message) => {
+    setAuthState({ loading: false, authenticated: false, user: null });
+    setActiveView('fill');
+    setSummaryData({ loading: false, resume: null, profile: null });
+    setErrorMessage(message || 'Your session expired. Please sign in again.');
+  }, []);
+
+  const loadWorkspaceSummary = useCallback(async () => {
+    setSummaryData((prev) => ({ ...prev, loading: true }));
+    const [resumeRes, profileRes] = await Promise.all([
+      fetchCurrentResume(),
+      fetchProfile(),
+    ]);
+
+    if (
+      (!resumeRes.ok && resumeRes.status === 401) ||
+      (!profileRes.ok && profileRes.status === 401)
+    ) {
+      handleUnauthorized(resumeRes.error || profileRes.error);
+      return;
+    }
+
+    setSummaryData({
+      loading: false,
+      resume: resumeRes.ok ? resumeRes.data?.resume || null : null,
+      profile: profileRes.ok ? profileRes.data?.profile || null : null,
+    });
+  }, [handleUnauthorized]);
+
+  const loadSession = useCallback(async () => {
+    setAuthState((prev) => ({ ...prev, loading: true }));
+    const result = await restoreSession();
+    setAuthState({
+      loading: false,
+      authenticated: result.authenticated,
+      user: result.user,
+    });
+    if (result.error) {
+      setErrorMessage(result.error);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSession();
+    checkHealth();
+    getPreferences().then(setPreferences);
+  }, [loadSession, checkHealth]);
+
+  useEffect(() => {
+    if (authState.authenticated && (activeView === 'fill' || activeView === 'docs')) {
+      loadWorkspaceSummary();
+    }
+  }, [authState.authenticated, activeView, loadWorkspaceSummary]);
+
+  useEffect(() => {
+    if (cooldown <= 0) {
+      return undefined;
+    }
+
+    const timer = setInterval(() => {
+      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [cooldown]);
+
+  useEffect(() => {
+    if (
+      typeof chrome === 'undefined' ||
+      !chrome.storage ||
+      !chrome.storage.onChanged
+    ) {
+      return undefined;
+    }
+
+    const handleStorageChange = (changes, areaName) => {
+      if (areaName !== 'local' || !changes[AUTH_STORAGE_KEY]) {
+        return;
+      }
+
+      const nextSession = changes[AUTH_STORAGE_KEY].newValue;
+      if (nextSession?.user) {
+        setAuthState({
+          loading: false,
+          authenticated: true,
+          user: nextSession.user,
+        });
+        setErrorMessage('');
+        setBusyAction(null);
+      } else {
+        setAuthState({
+          loading: false,
+          authenticated: false,
+          user: null,
+        });
+        setSummaryData({ loading: false, resume: null, profile: null });
+      }
+    };
+
+    chrome.storage.onChanged.addListener(handleStorageChange);
+    return () => chrome.storage.onChanged.removeListener(handleStorageChange);
+  }, []);
+
+  const clearGlobalBanners = useCallback(() => {
+    setErrorMessage('');
+    setSuccessMessage('');
+  }, []);
+
+  const navigate = useCallback((nextView) => {
+    clearGlobalBanners();
+    setActiveView(nextView);
+  }, [clearGlobalBanners]);
+
+  const handleUpdatePreference = async (partial) => {
+    const safePartial = { ...partial };
+    const nextAiOptIn =
+      safePartial.aiAnswersOptIn !== undefined
+        ? Boolean(safePartial.aiAnswersOptIn)
+        : Boolean(preferences.aiAnswersOptIn);
+
+    if (
+      safePartial.autofillMode === AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS &&
+      (!AI_ANSWERS_AVAILABLE || !nextAiOptIn)
+    ) {
+      safePartial.autofillMode = AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE;
+    }
+
+    const updated = await savePreferences(safePartial);
+    setPreferences(updated);
+  };
+
+  const handleAcceptConsent = async (chosenMode) => {
+    const safeMode =
+      chosenMode === AUTOFILL_MODES.ASK_FIRST
+        ? AUTOFILL_MODES.ASK_FIRST
+        : AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE;
+    const updated = await savePreferences({
+      autofillConsentGranted: true,
+      autofillMode: safeMode,
+      aiAnswersOptIn: false,
+    });
+    setPreferences(updated);
+    setSuccessMessage(
+      safeMode === AUTOFILL_MODES.ASK_FIRST
+        ? 'Consent saved. Autofy will ask before filling.'
+        : 'Consent saved. High-confidence autofill is ready.'
+    );
+  };
+
+  const handleSelectAutofillMode = async (mode) => {
+    if (mode === AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS) {
+      if (!AI_ANSWERS_AVAILABLE || !preferences.aiAnswersOptIn) {
+        return;
+      }
+    }
+    await handleUpdatePreference({ autofillMode: mode });
+  };
+
+  const handleEnableAiOptIn = async () => {
+    if (!AI_ANSWERS_AVAILABLE) return;
+    const updated = await savePreferences({
+      aiAnswersOptIn: true,
+      autofillMode: AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS,
+    });
+    setPreferences(updated);
+    setSuccessMessage('AI application answers enabled (>= 85% confidence, opt-in active).');
+  };
+
+  const handleGoogleSignIn = async () => {
+    setErrorMessage('');
+    setSuccessMessage('');
+
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+      setErrorMessage('Google Sign-In requires running Autofy as an unpacked Chrome extension.');
+      return;
+    }
+
+    setBusyAction('google');
+    try {
+      const response = await chrome.runtime.sendMessage({
+        type: EXTENSION_MESSAGES.GOOGLE_SIGN_IN,
+      });
+
+      if (!response) {
+        setErrorMessage(
+          'Background service worker did not return a response. Reload the extension and try again.'
+        );
+        return;
+      }
+
+      if (!response.ok) {
+        setErrorMessage(response.error || 'Google sign-in could not be completed.');
+        return;
+      }
+
+      setAuthState({
+        loading: false,
+        authenticated: true,
+        user: response.user,
+      });
+      setActiveView('fill');
+      setSuccessMessage('Signed in with Google.');
+    } catch (error) {
+      const safeDetail = String(error?.message || '').trim();
+      setErrorMessage(
+        safeDetail
+          ? `Unable to start Google sign-in: ${safeDetail}`
+          : 'Unable to start Google sign-in. Please reload the extension and try again.'
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSendOtp = async (event) => {
+    if (event) {
+      event.preventDefault();
+    }
+
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) {
+      setErrorMessage('Please enter your email address.');
+      return;
+    }
+
+    setErrorMessage('');
+    setSuccessMessage('');
+    setBusyAction('send-otp');
+
+    try {
+      const result = await sendEmailOtp(normalized);
+      if (!result.ok) {
+        setErrorMessage(result.error || 'Unable to send verification code.');
+        if (result.retryAfterSeconds) {
+          setCooldown(result.retryAfterSeconds);
+        }
+        return;
+      }
+
+      setEmail(normalized);
+      setOtp('');
+      setEmailStep('otp');
+      setCooldown(result.data?.cooldownSeconds || 60);
+      setSuccessMessage(result.data?.message || 'Verification code sent.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleVerifyOtp = async (event) => {
+    event.preventDefault();
+
+    const cleanedOtp = otp.trim();
+    if (!/^\d{6}$/.test(cleanedOtp)) {
+      setErrorMessage('Enter the 6-digit verification code from your email.');
+      return;
+    }
+
+    setErrorMessage('');
+    setSuccessMessage('');
+    setBusyAction('verify-otp');
+
+    try {
+      const result = await verifyEmailOtp(email, cleanedOtp);
+      if (!result.ok) {
+        setErrorMessage(result.error || 'Invalid or expired verification code.');
+        return;
+      }
+
+      setAuthState({
+        loading: false,
+        authenticated: true,
+        user: result.data.user,
+      });
+      setOtp('');
+      setEmailStep('email');
+      setActiveView('fill');
+      setSuccessMessage('Signed in successfully.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleLogout = async () => {
+    setErrorMessage('');
+    setSuccessMessage('');
+    setBusyAction('logout');
+
+    try {
+      await logoutCurrentSession();
+      setAuthState({
+        loading: false,
+        authenticated: false,
+        user: null,
+      });
+      setSummaryData({ loading: false, resume: null, profile: null });
+      setEmail('');
+      setOtp('');
+      setEmailStep('email');
+      setActiveView('fill');
+      setCooldown(0);
+      setSuccessMessage('You have been signed out.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const isSignedIn = authState.authenticated && Boolean(authState.user);
+  const currentMeta = isSignedIn
+    ? VIEW_META[activeView] || VIEW_META.fill
+    : { title: APP_NAME, subtitle: APP_SUBTITLE, showBack: false };
+
+  const headerBadge = authState.loading
+    ? { label: 'Checking', tone: 'slate' }
+    : isSignedIn
+      ? null
+      : { label: 'Sign in', tone: 'slate' };
+
+  return (
+    <div className="flex h-[560px] w-[390px] flex-col bg-slate-50 text-slate-900">
+      <AppHeader
+        title={currentMeta.title}
+        subtitle={currentMeta.subtitle}
+        showBack={currentMeta.showBack}
+        onBack={() => navigate('fill')}
+        badgeLabel={headerBadge?.label}
+        badgeTone={headerBadge?.tone}
+        rightSlot={
+          isSignedIn ? (
+            <PermissionSelector
+              preferences={preferences}
+              onSelectMode={handleSelectAutofillMode}
+              onEnableAiOptIn={handleEnableAiOptIn}
+            />
+          ) : null
+        }
+      />
+
+      <main className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
+        <Banner
+          tone="error"
+          message={errorMessage}
+          onDismiss={() => setErrorMessage('')}
+        />
+        {!errorMessage && (
+          <Banner
+            tone="success"
+            message={successMessage}
+            onDismiss={() => setSuccessMessage('')}
+          />
+        )}
+
+        {authState.loading ? (
+          <LoadingState message="Restoring your session..." />
+        ) : !isSignedIn ? (
+          <AuthScreen
+            emailStep={emailStep}
+            email={email}
+            otp={otp}
+            cooldown={cooldown}
+            busyAction={busyAction}
+            onChangeEmail={setEmail}
+            onChangeOtp={setOtp}
+            onChangeEmailStep={() => {
+              setEmailStep('email');
+              setOtp('');
+              setErrorMessage('');
+              setSuccessMessage('');
+            }}
+            onGoogleSignIn={handleGoogleSignIn}
+            onSendOtp={handleSendOtp}
+            onVerifyOtp={handleVerifyOtp}
+          />
+        ) : activeView === 'fill' ? (
+          <FillScreen
+            resume={summaryData.resume}
+            profile={summaryData.profile}
+            preferences={preferences}
+            onAcceptConsent={handleAcceptConsent}
+            onNavigate={navigate}
+            onUnauthorized={handleUnauthorized}
+            onClearGlobalBanners={clearGlobalBanners}
+          />
+        ) : activeView === 'docs' ? (
+          <DocsScreen
+            resume={summaryData.resume}
+            profile={summaryData.profile}
+            onBack={() => navigate('fill')}
+            onUnauthorized={handleUnauthorized}
+            onClearGlobalBanners={clearGlobalBanners}
+          />
+        ) : activeView === 'profile' ? (
+          <ProfileHubScreen
+            onBack={() => navigate('fill')}
+            onUnauthorized={handleUnauthorized}
+            onClearGlobalBanners={clearGlobalBanners}
+          />
+        ) : (
+          <SettingsScreen
+            user={authState.user}
+            preferences={preferences}
+            onUpdatePreference={handleUpdatePreference}
+            health={health}
+            onRefreshHealth={checkHealth}
+            busyAction={busyAction}
+            onLogout={handleLogout}
+            onUnauthorized={handleUnauthorized}
+            onClearGlobalBanners={clearGlobalBanners}
+          />
+        )}
+      </main>
+
+      {isSignedIn && (
+        <BottomNav activeView={activeView} onNavigate={navigate} />
+      )}
+    </div>
+  );
+}

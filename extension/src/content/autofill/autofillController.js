@@ -1,0 +1,567 @@
+import { resolveFieldLabel } from '../engine/labelResolver.js';
+import {
+  collectElementsAcrossRoots,
+  extractCheckboxLegalContext,
+  inspectCountryCodeSibling,
+} from '../engine/scanner.js';
+import { getNormalizedInputType, isSensitiveField } from '../engine/sensitivityFilter.js';
+import { FILL_OUTCOME, LEGAL_CHECKBOX_PATTERNS } from './autofillConstants.js';
+import { applyValueToElement } from './fieldFiller.js';
+import { verifyFilledElement } from './fillVerifier.js';
+import {
+  arePhoneValuesEquivalent,
+  checkPhoneCountryCodeMatch,
+  isPhoneField,
+} from './phoneHelper.js';
+
+function normalizeOptionMatchText(value) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function escapeAttrValue(value) {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return String(value).replace(/["\\]/g, '\\$&');
+}
+
+function safeDecodeComponent(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function normalizeIdentityText(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s*\*+\s*$/g, '')
+    .replace(/[:\s]+$/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+/**
+ * Parses a field locator strictly without corrupting colons in `name` or `value`.
+ * Returns `null` for unsafe/unstable locators (`pos:`, `manual:`).
+ */
+export function parseFieldLocator(fieldId) {
+  if (typeof fieldId !== 'string' || !fieldId) {
+    return null;
+  }
+  if (fieldId.startsWith('pos:') || fieldId.startsWith('manual:')) {
+    return null;
+  }
+  if (fieldId.startsWith('id:')) {
+    const id = fieldId.slice(3);
+    return id ? { kind: 'id', id } : null;
+  }
+  if (fieldId.startsWith('tid:')) {
+    const tid = fieldId.slice(4);
+    return tid ? { kind: 'tid', tid } : null;
+  }
+  if (fieldId.startsWith('nameval:')) {
+    const body = fieldId.slice(8);
+    const sepIndex = body.indexOf('|');
+    if (sepIndex <= 0) return null;
+    const name = safeDecodeComponent(body.slice(0, sepIndex));
+    const value = safeDecodeComponent(body.slice(sepIndex + 1));
+    if (!name || !value) return null;
+    return { kind: 'nameval', name, value };
+  }
+  if (fieldId.startsWith('name:')) {
+    // Preserve ALL colons inside name (e.g., Workday/Rails identifiers like `wd:form:0:phone`).
+    const rawName = fieldId.slice(5);
+    const name = safeDecodeComponent(rawName);
+    return name ? { kind: 'name', name } : null;
+  }
+  return null;
+}
+
+export function isUnstableLocatorId(fieldId) {
+  return (
+    typeof fieldId === 'string' &&
+    (fieldId.startsWith('pos:') || fieldId.startsWith('manual:'))
+  );
+}
+
+/**
+ * Resolves a live DOM element from a stable field identifier.
+ * Never resolves index-only `pos:` / `manual:` locators and never falls back
+ * silently to an unrelated option when `nameval:` does not match exactly.
+ */
+export function findElementByFieldId(fieldId, doc = globalThis.document) {
+  const parsed = parseFieldLocator(fieldId);
+  if (!doc || !parsed) {
+    return null;
+  }
+
+  const lookupInRoot = (root) => {
+    if (!root) return null;
+
+    if (parsed.kind === 'id') {
+      if (typeof root.getElementById === 'function') {
+        const found = root.getElementById(parsed.id);
+        if (found) return found;
+      }
+      return root.querySelector?.(`[id="${escapeAttrValue(parsed.id)}"]`) || null;
+    }
+
+    if (parsed.kind === 'tid') {
+      return root.querySelector?.(`[data-testid="${escapeAttrValue(parsed.tid)}"]`) || null;
+    }
+
+    if (parsed.kind === 'nameval') {
+      if (root.querySelectorAll) {
+        const candidates = root.querySelectorAll(`[name="${escapeAttrValue(parsed.name)}"]`);
+        for (const el of candidates) {
+          const elVal = String(el.getAttribute?.('value') ?? el.value ?? '');
+          if (elVal === parsed.value) {
+            return el;
+          }
+        }
+      }
+      // Never fall back to the first element sharing `name` if exact value is missing.
+      return null;
+    }
+
+    if (parsed.kind === 'name') {
+      return root.querySelector?.(`[name="${escapeAttrValue(parsed.name)}"]`) || null;
+    }
+
+    return null;
+  };
+
+  const direct = lookupInRoot(doc);
+  if (direct) return direct;
+
+  // Fallback across open Shadow DOM and same-origin iframes (using the SAME stable locator).
+  const all = collectElementsAcrossRoots(doc, 'input, textarea, select');
+  const seenRoots = new Set([doc]);
+  for (const entry of all) {
+    const root = entry?.root;
+    if (!root || seenRoots.has(root)) continue;
+    seenRoots.add(root);
+    const found = lookupInRoot(root);
+    if (found) return found;
+  }
+
+  return null;
+}
+
+/**
+ * Verifies that a resolved element still matches the scanned field's identity
+ * evidence (type, name, label) before writing any user value.
+ */
+function verifyElementIdentity(el, item, liveInputType, liveLabel) {
+  if (item.expectedType && liveInputType !== String(item.expectedType).toLowerCase()) {
+    return {
+      ok: false,
+      reason: 'Resolved element type no longer matches the scanned field. Rescan the page before filling.',
+    };
+  }
+
+  if (item.expectedName) {
+    const liveName = String(el.getAttribute?.('name') || el.name || '').trim();
+    if (liveName !== String(item.expectedName).trim()) {
+      return {
+        ok: false,
+        reason: 'Resolved field identifier changed since scan. Rescan the page before filling.',
+      };
+    }
+  }
+
+  if (item.expectedLabel && liveLabel) {
+    const expectedNorm = normalizeIdentityText(item.expectedLabel);
+    const liveNorm = normalizeIdentityText(liveLabel);
+    if (expectedNorm && liveNorm && expectedNorm !== liveNorm) {
+      return {
+        ok: false,
+        reason: 'Resolved field label changed since scan. Rescan the page before filling.',
+      };
+    }
+  }
+
+  return { ok: true };
+}
+
+function isEditableLiveElement(el) {
+  if (!el) return false;
+  if (el.hidden || el.getAttribute?.('aria-hidden') === 'true') return false;
+  if (el.disabled || el.hasAttribute?.('disabled')) return false;
+  if (el.readOnly || el.hasAttribute?.('readonly')) return false;
+  if (el.getAttribute?.('aria-disabled') === 'true') return false;
+  if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return false;
+  return true;
+}
+
+/**
+ * Stateful controller ensuring no overlapping fills, safe Stop interruption,
+ * strict sensitivity/readonly re-validation, and zero application submission.
+ */
+export function createAutofillController({
+  doc = globalThis.document,
+  resolveElement = findElementByFieldId,
+  EventImpl = globalThis.Event,
+  settleMs = 20,
+  confirmDelayMs,
+  waitFn,
+} = {}) {
+  let running = false;
+  let stopRequested = false;
+
+  return {
+    isRunning() {
+      return running;
+    },
+
+    requestStop() {
+      stopRequested = true;
+    },
+
+    async execute(approvedItems = []) {
+      if (running) {
+        return {
+          ok: false,
+          error: 'An autofill operation is already in progress.',
+        };
+      }
+
+      running = true;
+      stopRequested = false;
+
+      const results = [];
+      const seenFieldIds = new Set();
+      const summary = {
+        filled: 0,
+        alreadyPopulated: 0,
+        skipped: 0,
+        manualActionRequired: 0,
+        failedVerification: 0,
+        stoppedEarly: false,
+      };
+
+      try {
+        for (const item of approvedItems) {
+          if (stopRequested) {
+            summary.stoppedEarly = true;
+            summary.skipped += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: item.label || item.fieldId,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.SKIPPED,
+              verified: false,
+              reason: 'Stopped by user.',
+            });
+            continue;
+          }
+
+          if (!item?.fieldId || seenFieldIds.has(item.fieldId)) {
+            continue;
+          }
+          seenFieldIds.add(item.fieldId);
+
+          if (!item.approved) {
+            summary.skipped += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: item.label || item.fieldId,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.SKIPPED,
+              verified: false,
+              reason: item.reason || 'Not approved by user.',
+            });
+            continue;
+          }
+
+          if (isUnstableLocatorId(item.fieldId)) {
+            summary.manualActionRequired += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: item.label || item.fieldId,
+              matchSource: item.matchSource || 'unstable_locator',
+              outcome: FILL_OUTCOME.MANUAL_ACTION_REQUIRED,
+              verified: false,
+              reason: 'Field has no stable identifier and must be filled manually to avoid targeting the wrong input.',
+            });
+            continue;
+          }
+
+          const el = resolveElement(item.fieldId, doc);
+          if (!el) {
+            summary.failedVerification += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: item.label || item.fieldId,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.FAILED_VERIFICATION,
+              verified: false,
+              reason: 'Field could not be found on the page.',
+            });
+            continue;
+          }
+
+          const inputType = getNormalizedInputType(el);
+          const { label } = resolveFieldLabel(el, doc);
+
+          const identityCheck = verifyElementIdentity(el, item, inputType, label);
+          if (!identityCheck.ok) {
+            summary.failedVerification += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: label || item.label,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.FAILED_VERIFICATION,
+              verified: false,
+              reason: identityCheck.reason,
+            });
+            continue;
+          }
+
+          if (inputType === 'file') {
+            summary.manualActionRequired += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: label || item.label,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.MANUAL_ACTION_REQUIRED,
+              verified: false,
+              reason: 'Select your resume file manually.',
+            });
+            continue;
+          }
+
+          // Re-check sensitivity & editability immediately before writing.
+          if (isSensitiveField(el, label) || !isEditableLiveElement(el)) {
+            summary.skipped += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: label || item.label,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.SKIPPED,
+              verified: false,
+              reason: 'Field is sensitive, hidden, disabled, or read-only.',
+            });
+            continue;
+          }
+
+          if (
+            inputType === 'checkbox' &&
+            LEGAL_CHECKBOX_PATTERNS.test(
+              `${label} ${el.getAttribute?.('name') || ''} ${extractCheckboxLegalContext(el)}`
+            )
+          ) {
+            summary.manualActionRequired += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: label || item.label,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.MANUAL_ACTION_REQUIRED,
+              verified: false,
+              reason: 'Legal agreements and declarations must be checked manually.',
+            });
+            continue;
+          }
+
+          const desiredValue = String(item.value ?? '').trim();
+          if (!desiredValue) {
+            summary.skipped += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: label || item.label,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.SKIPPED,
+              verified: false,
+              reason: 'No value provided.',
+            });
+            continue;
+          }
+
+          const countryCodeInfo = inspectCountryCodeSibling(el);
+          const hasCountryCodeSibling = countryCodeInfo.hasSibling;
+          const phoneField = isPhoneField(el, label || item.label);
+
+          // Preserve Priority 8A country-code safety BEFORE any duplicate check or write.
+          if (phoneField && hasCountryCodeSibling) {
+            const countryCheck = checkPhoneCountryCodeMatch(desiredValue, countryCodeInfo);
+            if (!countryCheck.ok) {
+              summary.manualActionRequired += 1;
+              results.push({
+                fieldId: item.fieldId,
+                label: label || item.label,
+                matchSource: item.matchSource || null,
+                outcome: FILL_OUTCOME.MANUAL_ACTION_REQUIRED,
+                verified: false,
+                reason: countryCheck.reason,
+              });
+              continue;
+            }
+          }
+
+          // Check existing value to avoid duplicate filling or silent overwrites.
+          if (inputType !== 'checkbox' && inputType !== 'radio') {
+            const existingVal = typeof el.value === 'string' ? el.value.trim() : '';
+            if (existingVal) {
+              const phoneEq = phoneField
+                ? arePhoneValuesEquivalent(existingVal, desiredValue, countryCodeInfo)
+                : null;
+              const isExactMatch =
+                existingVal.toLowerCase() === desiredValue.toLowerCase() ||
+                Boolean(phoneEq?.match);
+
+              if (isExactMatch) {
+                summary.alreadyPopulated += 1;
+                results.push({
+                  fieldId: item.fieldId,
+                  label: label || item.label,
+                  matchSource: item.matchSource || null,
+                  outcome: FILL_OUTCOME.ALREADY_POPULATED,
+                  verified: true,
+                  reason: phoneEq?.normalizedMatch
+                    ? 'Phone number already matches your profile (normalized format).'
+                    : 'Field already has this value.',
+                });
+                continue;
+              }
+              if (!item.allowOverwrite) {
+                summary.skipped += 1;
+                results.push({
+                  fieldId: item.fieldId,
+                  label: label || item.label,
+                  matchSource: item.matchSource || null,
+                  outcome: FILL_OUTCOME.SKIPPED,
+                  verified: false,
+                  reason: 'Skipped to preserve existing user-entered value.',
+                });
+                continue;
+              }
+            }
+          } else if (el.checked) {
+            const desiredNorm = normalizeOptionMatchText(desiredValue);
+            const valueNorm = normalizeOptionMatchText(el.getAttribute?.('value') ?? el.value);
+            const labelNorm = normalizeOptionMatchText(label);
+            const matchesIntended =
+              Boolean(desiredNorm) &&
+              ((valueNorm && valueNorm === desiredNorm) ||
+                (labelNorm && labelNorm === desiredNorm));
+
+            if (matchesIntended) {
+              summary.alreadyPopulated += 1;
+              results.push({
+                fieldId: item.fieldId,
+                label: label || item.label,
+                matchSource: item.matchSource || null,
+                outcome: FILL_OUTCOME.ALREADY_POPULATED,
+                verified: true,
+                reason: 'Option is already selected and matches your profile value.',
+              });
+            } else {
+              summary.manualActionRequired += 1;
+              results.push({
+                fieldId: item.fieldId,
+                label: label || item.label,
+                matchSource: item.matchSource || null,
+                outcome: FILL_OUTCOME.MANUAL_ACTION_REQUIRED,
+                verified: false,
+                reason:
+                  'Existing selection differs from or cannot be verified against the intended value. Review manually.',
+              });
+            }
+            continue;
+          }
+
+          const fillAttempt = applyValueToElement(el, desiredValue, {
+            label,
+            EventImpl,
+            hasCountryCodeSibling,
+          });
+
+          if (!fillAttempt.applied) {
+            if (fillAttempt.manualRequired) {
+              summary.manualActionRequired += 1;
+              results.push({
+                fieldId: item.fieldId,
+                label: label || item.label,
+                matchSource: item.matchSource || null,
+                outcome: FILL_OUTCOME.MANUAL_ACTION_REQUIRED,
+                verified: false,
+                reason: fillAttempt.reason,
+              });
+            } else {
+              summary.failedVerification += 1;
+              results.push({
+                fieldId: item.fieldId,
+                label: label || item.label,
+                matchSource: item.matchSource || null,
+                outcome: FILL_OUTCOME.FAILED_VERIFICATION,
+                verified: false,
+                reason: fillAttempt.reason,
+              });
+            }
+            continue;
+          }
+
+          const verification = await verifyFilledElement(el, fillAttempt.expectedValue, {
+            isBoolean: Boolean(fillAttempt.isBoolean),
+            isPhone: Boolean(fillAttempt.isPhone),
+            rawExpected: fillAttempt.rawExpected || desiredValue,
+            hasCountryCodeSibling,
+            detectedCountryCode: countryCodeInfo.dialCode,
+            recheckCountryCode: hasCountryCodeSibling
+              ? () => inspectCountryCodeSibling(el).dialCode
+              : null,
+            settleMs,
+            confirmDelayMs,
+            shouldStop: () => stopRequested,
+            waitFn,
+          });
+
+          if (verification.stoppedEarly) {
+            summary.stoppedEarly = true;
+            summary.failedVerification += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: label || item.label,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.FAILED_VERIFICATION,
+              verified: false,
+              reason: verification.reason,
+            });
+          } else if (verification.verified) {
+            summary.filled += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: label || item.label,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.FILLED,
+              verified: true,
+              reason: verification.normalizedMatch
+                ? 'Filled and verified (normalized phone format).'
+                : 'Filled and verified.',
+            });
+          } else {
+            summary.failedVerification += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: label || item.label,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.FAILED_VERIFICATION,
+              verified: false,
+              reason: verification.reason,
+            });
+          }
+        }
+
+        return { ok: true, summary, results };
+      } finally {
+        running = false;
+        stopRequested = false;
+      }
+    },
+  };
+}

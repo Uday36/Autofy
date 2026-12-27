@@ -1,0 +1,22 @@
+{
+  "name": "autofy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Autofy — AI-powered Job Application Assistant Chrome Extension",
+  "scripts": {
+    "install:all": "npm install --prefix server && npm install --prefix extension",
+    "dev:server": "npm run dev --prefix server",
+    "start:server": "npm run start --prefix server",
+    "dev:extension": "npm run dev --prefix extension",
+    "build:extension": "npm run build --prefix extension",
+    "build:extension:release": "node extension/scripts/build.js --release",
+    "check:server": "npm run check --prefix server",
+    "check:extension": "npm run check --prefix extension",
+    "test:server": "npm test --prefix server",
+    "test:extension": "npm test --prefix extension",
+    "check": "npm run check:server && npm run check:extension"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

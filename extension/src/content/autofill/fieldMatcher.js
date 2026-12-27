@@ -1,0 +1,586 @@
+import { FIELD_CATEGORIES } from '../../../../shared/constants.js';
+import {
+  CONFIDENCE_THRESHOLDS,
+  LEGAL_CHECKBOX_PATTERNS,
+  MANUAL_ONLY_PATTERNS,
+  MATCH_STATUS,
+  NON_CANDIDATE_NAME_PATTERNS,
+  OPEN_ENDED_QUESTION_PATTERNS,
+  REPEATABLE_SECONDARY_INDEX_PATTERN,
+} from './autofillConstants.js';
+import { buildProfileValueMap } from './valueResolver.js';
+import { arePhoneValuesEquivalent } from './phoneHelper.js';
+
+function normalizeProbe(field) {
+  return [field.label, field.name, field.id]
+    .filter(Boolean)
+    .join(' ')
+    .replace(/[_-]+/g, ' ')
+    .toLowerCase();
+}
+
+function isCandidateNameProbe(probe) {
+  return !NON_CANDIDATE_NAME_PATTERNS.test(probe);
+}
+
+function isPrimaryRepeatableProbe(probe, sectionHeading = '') {
+  const combined = sectionHeading ? `${probe} ${sectionHeading}` : probe;
+  return !REPEATABLE_SECONDARY_INDEX_PATTERN.test(combined);
+}
+
+const MATCH_RULES = [
+  {
+    source: 'personal.firstName',
+    confidence: 0.94,
+    test: (probe) =>
+      isCandidateNameProbe(probe) &&
+      /\bfirst\s*name\b|\bgiven\s*name\b|\bfname\b/.test(probe),
+    getValue: (v) => v.firstName,
+  },
+  {
+    source: 'personal.middleName',
+    confidence: 0.92,
+    test: (probe) =>
+      isCandidateNameProbe(probe) &&
+      /\bmiddle\s*name\b|\bmname\b/.test(probe),
+    getValue: (v) => v.middleName,
+  },
+  {
+    source: 'personal.lastName',
+    confidence: 0.94,
+    test: (probe) =>
+      isCandidateNameProbe(probe) &&
+      /\blast\s*name\b|\bsurname\b|\bfamily\s*name\b|\blname\b/.test(probe),
+    getValue: (v) => v.lastName,
+  },
+  {
+    source: 'personal.fullName',
+    confidence: 0.93,
+    test: (probe) =>
+      isCandidateNameProbe(probe) &&
+      /\bfull\s*name\b|\byour\s*name\b|\bcandidate\s*name\b|\bapplicant\s*name\b|^name\b|\bid\s*name\b/.test(
+        probe
+      ),
+    getValue: (v) => v.fullName,
+  },
+  {
+    source: 'personal.email',
+    confidence: 0.96,
+    test: (probe, field) =>
+      field.type === 'email' || /\be\s*mail\b|\bemail\s*address\b/.test(probe),
+    getValue: (v) => v.email,
+  },
+  {
+    source: 'personal.phone',
+    confidence: 0.95,
+    test: (probe, field) =>
+      field.type === 'tel' ||
+      /\bphone\b|\bmobile\b|\btelephone\b|\bcontact\s*number\b|\bphone\s*number\b/.test(probe),
+    getValue: (v) => v.phone,
+  },
+  {
+    source: 'links.linkedin',
+    confidence: 0.96,
+    test: (probe) => /\blinkedin\b/.test(probe),
+    getValue: (v) => v.linkedin,
+  },
+  {
+    source: 'links.github',
+    confidence: 0.96,
+    test: (probe) => /\bgithub\b/.test(probe),
+    getValue: (v) => v.github,
+  },
+  {
+    source: 'links.portfolio',
+    confidence: 0.88,
+    test: (probe) => /\bportfolio\b|\bpersonal\s*website\b|\bwebsite\b/.test(probe),
+    getValue: (v) => v.portfolio,
+  },
+  {
+    source: 'personal.location.city',
+    confidence: 0.86,
+    test: (probe) => /\bcity\b/.test(probe),
+    getValue: (v) => v.city,
+  },
+  {
+    source: 'personal.location.state',
+    confidence: 0.82,
+    test: (probe) => /\bstate\b|\bprovince\b/.test(probe) && !/\bstatement\b/.test(probe),
+    getValue: (v) => v.state,
+  },
+  {
+    source: 'personal.location.country',
+    confidence: 0.84,
+    test: (probe) => /\bcountry\b/.test(probe),
+    getValue: (v) => v.country,
+  },
+  {
+    source: 'personal.location',
+    confidence: 0.86,
+    test: (probe) => /\blocation\b|\bcurrent\s*address\b|\baddress\b/.test(probe),
+    getValue: (v) => v.location,
+  },
+  {
+    source: 'summary',
+    confidence: 0.8,
+    test: (probe, field) =>
+      field.type === 'textarea' &&
+      !OPEN_ENDED_QUESTION_PATTERNS.test(probe) &&
+      /\bsummary\b|\bprofessional\s*summary\b|\bobjective\b|\bbio\b/.test(probe),
+    getValue: (v) => v.summary,
+  },
+  {
+    source: 'skills',
+    confidence: 0.82,
+    test: (probe, field) =>
+      (field.type === 'text' || field.type === 'textarea') &&
+      /\bskills?\b|\btech\s*stack\b|\btechnologies\b/.test(probe),
+    getValue: (v) => v.skillsText,
+  },
+  {
+    source: 'education.institution',
+    confidence: 0.86,
+    test: (probe, field) =>
+      isPrimaryRepeatableProbe(probe, field?.sectionHeading) &&
+      /\buniversity\b|\bcollege\b|\bschool\b|\binstitution\b/.test(probe),
+    getValue: (v) => v.educationInstitution,
+  },
+  {
+    source: 'education.degree',
+    confidence: 0.86,
+    test: (probe, field) =>
+      isPrimaryRepeatableProbe(probe, field?.sectionHeading) && /\bdegree\b/.test(probe),
+    getValue: (v) => v.educationDegree,
+  },
+  {
+    source: 'education.field',
+    confidence: 0.84,
+    test: (probe, field) =>
+      isPrimaryRepeatableProbe(probe, field?.sectionHeading) &&
+      /\bfield\s*of\s*study\b|\bmajor\b|\bdiscipline\b/.test(probe),
+    getValue: (v) => v.educationField,
+  },
+  {
+    source: 'education.grade',
+    confidence: 0.78,
+    test: (probe, field) =>
+      isPrimaryRepeatableProbe(probe, field?.sectionHeading) && /\bgpa\b|\bcgpa\b|\bgrade\b/.test(probe),
+    getValue: (v) => v.educationGrade,
+  },
+  {
+    source: 'education.endYear',
+    confidence: 0.78,
+    test: (probe, field) =>
+      isPrimaryRepeatableProbe(probe, field?.sectionHeading) &&
+      (field.type === 'text' || field.type === 'number' || field.type === 'select') &&
+      /\bgraduation\s*year\b|\bend\s*year\b/.test(probe),
+    getValue: (v) => v.educationEndYear,
+  },
+  {
+    source: 'education',
+    confidence: 0.72,
+    test: (probe, field) =>
+      field.type === 'textarea' && /\beducation\b/.test(probe),
+    getValue: (v) => v.educationAll,
+  },
+  {
+    source: 'internships.company',
+    confidence: 0.74,
+    test: (probe, field) =>
+      isPrimaryRepeatableProbe(probe, field?.sectionHeading) && /\binternship\s*company\b/.test(probe),
+    getValue: (v) => v.internshipCompany,
+  },
+  {
+    source: 'experience',
+    confidence: 0.7,
+    test: (probe, field) =>
+      field.type === 'textarea' && /\bwork\s*experience\b|\bexperience\s*summary\b/.test(probe),
+    getValue: (v) => v.experienceAll,
+  },
+  {
+    source: 'projects',
+    confidence: 0.72,
+    test: (probe, field) => field.type === 'textarea' && /\bprojects?\b/.test(probe),
+    getValue: (v) => v.projectsAll,
+  },
+  {
+    source: 'certifications',
+    confidence: 0.72,
+    test: (probe, field) => field.type === 'textarea' && /\bcertificat(?:e|ion|ions)\b/.test(probe),
+    getValue: (v) => v.certificationsAll,
+  },
+  {
+    source: 'achievements',
+    confidence: 0.72,
+    test: (probe, field) => field.type === 'textarea' && /\bachievements?\b|\bawards?\b/.test(probe),
+    getValue: (v) => v.achievementsAll,
+  },
+  {
+    source: 'languages',
+    confidence: 0.78,
+    test: (probe, field) =>
+      (field.type === 'text' || field.type === 'textarea') && /\blanguages?\b/.test(probe),
+    getValue: (v) => v.languagesText,
+  },
+];
+
+/**
+ * Matches Phase 6 detected fields to the authenticated user's real saved profile.
+ * Strictly blocks sensitive, demographic, legal, and ambiguous employment questions.
+ */
+export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResume = false }) {
+  const valueMap = buildProfileValueMap(profile);
+  const items = [];
+
+  for (const field of fields) {
+    const probe = normalizeProbe(field);
+    const identityMeta = {
+      expectedType: field.type || '',
+      expectedName: field.name || '',
+      expectedLabel: field.label || '',
+    };
+
+    // 0. Refuse automatic fill for fields without a stable DOM identifier (never rely on index).
+    if (
+      field.locatorUnstable ||
+      String(field.id || '').startsWith('manual:') ||
+      String(field.id || '').startsWith('pos:')
+    ) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        ...identityMeta,
+        status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: 'unstable_locator',
+        confidence: 0,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Field has no stable identifier and must be filled manually to avoid targeting the wrong input.',
+      });
+      continue;
+    }
+
+    // 1. Resume upload file inputs are ALWAYS manual_action_required.
+    if (field.type === 'file' || field.category === FIELD_CATEGORIES.RESUME_UPLOAD) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: 'resume_upload',
+        confidence: 0.96,
+        approved: false,
+        allowOverwrite: false,
+        reason: hasUploadedResume
+          ? 'Your resume is saved in Autofy, but browsers require selecting local files manually.'
+          : 'Upload a resume in Autofy, then select the file manually on this form.',
+      });
+      continue;
+    }
+
+    // 1b. Native <input role="combobox"> / aria-autocomplete dropdowns must be selected manually.
+    if (field.isCombobox) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: 'custom_combobox',
+        confidence: 0,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Autocomplete dropdown — select the matching option manually on the page so the site accepts it.',
+      });
+      continue;
+    }
+
+    // 2. Never auto-answer legal/terms/consent/declaration checkboxes (including surrounding legend/context).
+    if (
+      field.type === 'checkbox' &&
+      LEGAL_CHECKBOX_PATTERNS.test(`${probe} ${field.legalContext || ''}`)
+    ) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: 'legal_declaration',
+        confidence: 0,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Legal agreements and declarations must be reviewed and checked by you.',
+      });
+      continue;
+    }
+
+    // 3. Hard-block sensitive/ambiguous employment & demographic questions.
+    if (
+      field.category === FIELD_CATEGORIES.EMPLOYMENT_QUESTIONS ||
+      MANUAL_ONLY_PATTERNS.test(probe)
+    ) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: 'manual_only_question',
+        confidence: 0,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Autofy does not guess employment, salary, work-auth, or demographic answers.',
+      });
+      continue;
+    }
+
+    // 3b. Keep open-ended application questions strictly manual until AI Q&A opt-in is enabled.
+    if (
+      field.category === FIELD_CATEGORIES.OPEN_ENDED_QUESTION ||
+      ((field.type === 'textarea' || field.type === 'text') && OPEN_ENDED_QUESTION_PATTERNS.test(probe))
+    ) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: FIELD_CATEGORIES.OPEN_ENDED_QUESTION,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+        ...identityMeta,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: 'open_ended_question',
+        confidence: 0,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Open-ended application question — answer manually (AI answers require separate opt-in).',
+      });
+      continue;
+    }
+
+    // 4. Find best safe profile rule.
+    let matchedRule = null;
+    for (const rule of MATCH_RULES) {
+      if (rule.test(probe, field)) {
+        matchedRule = rule;
+        break;
+      }
+    }
+
+    if (!matchedRule) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.SKIPPED,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: null,
+        confidence: 0,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'No confident profile match found.',
+      });
+      continue;
+    }
+
+    const rawValue = matchedRule.getValue(valueMap);
+    const proposedValue = typeof rawValue === 'string' ? rawValue.trim() : '';
+
+    // Never invent values when profile field is empty.
+    if (!proposedValue) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: matchedRule.source,
+        confidence: matchedRule.confidence,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Matching profile field is empty. Add it to your profile or fill manually.',
+      });
+      continue;
+    }
+
+    // Number input safety: only allow exact numeric values.
+    if (field.type === 'number' && !/^-?\d+(?:\.\d+)?$/.test(proposedValue)) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.SKIPPED,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: matchedRule.source,
+        confidence: 0,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Saved profile value is not an exact number.',
+      });
+      continue;
+    }
+
+    const confidence = matchedRule.confidence;
+    const currentValue = String(field.currentValue || '').trim();
+    const phoneEq =
+      currentValue && matchedRule.source === 'personal.phone'
+        ? arePhoneValuesEquivalent(
+            currentValue,
+            proposedValue,
+            field.hasCountryCodeSibling
+              ? { hasSibling: true, dialCode: field.detectedCountryCode || '' }
+              : null
+          )
+        : null;
+
+    if (phoneEq?.countryMismatch) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        ...identityMeta,
+        status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+        proposedValue: '',
+        currentValue,
+        matchSource: matchedRule.source,
+        confidence: 0,
+        approved: false,
+        allowOverwrite: false,
+        reason: phoneEq.reason,
+      });
+      continue;
+    }
+
+    if (
+      currentValue &&
+      (currentValue.toLowerCase() === proposedValue.toLowerCase() || Boolean(phoneEq?.match))
+    ) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.ALREADY_POPULATED,
+        proposedValue,
+        currentValue,
+        matchSource: matchedRule.source,
+        confidence,
+        approved: false,
+        allowOverwrite: false,
+        reason: phoneEq?.normalizedMatch
+          ? 'Phone number already matches your profile (normalized format).'
+          : 'Field already matches your profile.',
+      });
+      continue;
+    }
+
+    if (currentValue && currentValue.toLowerCase() !== proposedValue.toLowerCase()) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.CONFLICT_EXISTING,
+        ...identityMeta,
+        proposedValue,
+        currentValue,
+        matchSource: matchedRule.source,
+        confidence,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Already contains a different value. Approve explicitly to overwrite.',
+      });
+      continue;
+    }
+
+    if (confidence >= CONFIDENCE_THRESHOLDS.HIGH) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.READY,
+        ...identityMeta,
+        proposedValue,
+        currentValue: '',
+        matchSource: matchedRule.source,
+        confidence,
+        approved: true,
+        allowOverwrite: false,
+        reason: 'High-confidence match from saved profile.',
+      });
+      continue;
+    }
+
+    if (confidence >= CONFIDENCE_THRESHOLDS.MEDIUM) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        status: MATCH_STATUS.NEEDS_REVIEW,
+        ...identityMeta,
+        proposedValue,
+        currentValue: '',
+        matchSource: matchedRule.source,
+        confidence,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Medium-confidence match — review before approving.',
+      });
+      continue;
+    }
+
+    items.push({
+      fieldId: field.id,
+      label: field.label,
+      type: field.type,
+      category: field.category,
+      required: Boolean(field.required),
+      status: MATCH_STATUS.SKIPPED,
+      proposedValue: '',
+      currentValue: '',
+      matchSource: matchedRule.source,
+      confidence,
+      approved: false,
+      allowOverwrite: false,
+      reason: 'Confidence too low for autofill.',
+    });
+  }
+
+  return items;
+}

@@ -1,0 +1,162 @@
+export const CONFIDENCE_THRESHOLDS = Object.freeze({
+  HIGH: 0.85,
+  MEDIUM: 0.6,
+});
+
+export const MATCH_STATUS = Object.freeze({
+  READY: 'ready',
+  NEEDS_REVIEW: 'needs_review',
+  ALREADY_POPULATED: 'already_populated',
+  CONFLICT_EXISTING: 'conflict_existing',
+  MANUAL_ACTION_REQUIRED: 'manual_action_required',
+  SKIPPED: 'skipped',
+});
+
+export const FILL_OUTCOME = Object.freeze({
+  FILLED: 'filled',
+  ALREADY_POPULATED: 'already_populated',
+  SKIPPED: 'skipped',
+  MANUAL_ACTION_REQUIRED: 'manual_action_required',
+  FAILED_VERIFICATION: 'failed_verification',
+});
+
+export const MANUAL_ONLY_PATTERNS = new RegExp(
+  [
+    '\\bcurrent\\s*company\\b',
+    '\\bcurrent\\s*employer\\b',
+    '\\bexpected\\s*(?:salary|ctc|compensation|pay)\\b',
+    '\\bdesired\\s*(?:salary|ctc|compensation|pay)\\b',
+    '\\bsalary\\s*expectation',
+    '\\bcurrent\\s*(?:salary|ctc|compensation)\\b',
+    '\\bnotice\\s*period\\b',
+    '\\byears?\\s*of\\s*experience\\b',
+    '\\btotal\\s*experience\\b',
+    '\\bwork\\s*authori[sz]ation\\b',
+    '\\bauthori[sz]ed\\s*to\\s*work\\b',
+    '\\bright\\s*to\\s*work\\b',
+    '\\bsponsorship\\b',
+    '\\bvisa\\b',
+    '\\beligible\\s*to\\s*work\\b',
+    '\\bcitizenship\\b',
+    '\\brelocat',
+    '\\bavailable\\s*to\\s*start\\b',
+    '\\bstart\\s*date\\b',
+    '\\bhear\\s*about\\s*(?:us|this|the)\\b',
+    '\\breferr(?:ed|al)\\b',
+    '\\bgender\\b',
+    '\\bsex\\b',
+    '\\bsexual\\s*orientation\\b',
+    '\\blgbtq\\+?\\b',
+    '\\btransgender\\b',
+    '\\bmarital\\s*status\\b',
+    '\\bcivil\\s*status\\b',
+    '\\brace\\b',
+    '\\bethnicity\\b',
+    '\\bhispanic\\b',
+    '\\blatin[oax]\\b',
+    '\\bveteran\\b',
+    '\\bdisability\\b',
+    '\\beeo\\b',
+    '\\bdemographic\\b',
+    '\\bpronouns\\b',
+    '\\bdate\\s*of\\s*birth\\b',
+    '\\bdob\\b',
+    '\\bbirth\\s*date\\b',
+    '\\bbirthdate\\b',
+    '\\bbirthday\\b',
+    '\\bnationality\\b',
+    '\\bnational\\s*(?:id|identifier|insurance|number)\\b',
+    '\\btax\\s*(?:id|identification|number)\\b',
+    '\\btin\\b',
+    '\\bein\\b',
+    '\\bsin\\b',
+    '\\bsocial\\s*insurance\\b',
+    '\\bbvn\\b',
+    '\\bnin\\b',
+    '\\bcriminal\\b',
+    '\\bfelony\\b',
+    '\\bmisdemeanor\\b',
+    '\\bconviction\\b',
+    '\\barrest\\s*(?:history|record)\\b',
+  ].join('|'),
+  'i'
+);
+
+export const LEGAL_CHECKBOX_PATTERNS = new RegExp(
+  [
+    '\\bagree\\b',
+    '\\bconsent\\b',
+    '\\bterms\\b',
+    '\\bprivacy\\b',
+    '\\bpolicy\\b',
+    '\\bcertify\\b',
+    '\\bdeclare\\b',
+    '\\bdeclaration\\b',
+    '\\backnowledge\\b',
+    '\\bauthori[sz]e\\b',
+    '\\bbackground\\s*check\\b',
+    '\\bcriminal\\b',
+    '\\btruthful\\b',
+    '\\baccurate\\b',
+    '\\baffirm\\b',
+    '\\bconfirm\\b',
+    '\\baccept\\b',
+    '\\bgdpr\\b',
+    '\\bdata\\s*processing\\b',
+    '\\bconfidentiality\\b',
+    '\\bnon[\\s-]*disclosure\\b',
+  ].join('|'),
+  'i'
+);
+
+export const OPEN_ENDED_QUESTION_PATTERNS = new RegExp(
+  [
+    '\\bwhy\\s+(?:should\\s+we\\s+hire|are\\s+you\\s+(?:a\\s+good\\s+fit|interested|applying|the\\s+right)|do\\s+you\\s+want\\s+to\\s+(?:join|work)|this\\s+(?:role|company|position|job))\\b',
+    '\\btell\\s+(?:me|us)\\s+about\\s+(?:yourself|your\\s+(?:background|experience|projects?|work))\\b',
+    '\\bwhat\\s+makes\\s+you\\s+(?:suitable|unique|stand\\s+out|a\\s+good\\s+fit|a\\s+great\\s+candidate|the\\s+best)\\b',
+    '\\bdescribe\\s+(?:your\\s+)?(?:relevant\\s+experience|a\\s+project|a\\s+challenge|your\\s+contribution|a\\s+time\\s+when)\\b',
+    '\\bwalk\\s+(?:me|us)\\s+through\\s+(?:your|a)\\b',
+    '\\bwhat\\s+are\\s+your\\s+(?:strengths?|weaknesses?|greatest\\s+strength)\\b',
+    '\\bexplain\\s+(?:your\\s+)?(?:projects?|contributions?|experience|approach)\\b',
+    '\\bwhat\\s+excites\\s+you\\s+about\\b',
+    '\\bwhat\\s+interests\\s+you\\s+about\\b',
+    '\\badditional\\s+(?:information|comments?|notes?)\\b',
+    '\\banything\\s+else\\s+(?:you(?:\'d|\\s+would)\\s+like|we\\s+should\\s+know)\\b',
+  ].join('|'),
+  'i'
+);
+
+export const NON_CANDIDATE_NAME_PATTERNS = new RegExp(
+  [
+    '\\bcompany\\b',
+    '\\bemployer\\b',
+    '\\borgani[sz]ation\\b',
+    '\\buniversity\\b',
+    '\\bschool\\b',
+    '\\bcollege\\b',
+    '\\binstitution\\b',
+    '\\bproject\\b',
+    '\\bfile\\b',
+    '\\breference\\b',
+    '\\breferee\\b',
+    '\\bemergency\\b',
+    '\\bmanager\\b',
+    '\\bsupervisor\\b',
+    '\\bmentor\\b',
+    '\\bparent\\b',
+    '\\bfather\\b',
+    '\\bmother\\b',
+    '\\bguardian\\b',
+    '\\bspouse\\b',
+    '\\bpartner\\b',
+    '\\breferr(?:er|al)\\b',
+    '\\brecruiter\\b',
+    '\\bwitness\\b',
+    '\\bendorser\\b',
+    '\\bcontact\\s*person\\b',
+  ].join('|'),
+  'i'
+);
+
+export const REPEATABLE_SECONDARY_INDEX_PATTERN =
+  /\b(?:second|third|fourth|previous|prior|other|additional)\b|(?:[\s_#\-\[(]+(?:[2-9]|1\d)(?:[\s_\])]|$))/i;
