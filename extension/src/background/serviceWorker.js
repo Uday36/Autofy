@@ -2,16 +2,89 @@ import { APP_NAME, EXTENSION_MESSAGES } from '../../../shared/constants.js';
 import { logoutCurrentSession } from '../services/api.js';
 import { configureTrustedStorageAccess } from '../services/authStorage.js';
 import { startGoogleSignIn } from '../services/googleAuth.js';
+import {
+  configureSidePanelBehavior,
+  openSidePanel,
+} from '../services/sidePanel.js';
+import { clearTabState, saveTabState } from '../services/tabStateStore.js';
 
-configureTrustedStorageAccess();
+function initializeServiceWorker() {
+  configureTrustedStorageAccess();
+  configureSidePanelBehavior();
+}
+
+initializeServiceWorker();
 
 chrome.runtime.onInstalled.addListener((details) => {
-  configureTrustedStorageAccess();
+  initializeServiceWorker();
   console.info(`[${APP_NAME}] Service worker installed (reason: ${details.reason}).`);
 });
 
+if (chrome.runtime.onStartup?.addListener) {
+  chrome.runtime.onStartup.addListener(() => {
+    initializeServiceWorker();
+  });
+}
+
 function isTrustedExtensionSender(sender) {
   return sender?.id === chrome.runtime.id && !sender?.tab;
+}
+
+function broadcastTabContextChanged(payload) {
+  try {
+    const maybePromise = chrome.runtime.sendMessage({
+      type: EXTENSION_MESSAGES.TAB_CONTEXT_CHANGED,
+      ...payload,
+    });
+    if (maybePromise && typeof maybePromise.catch === 'function') {
+      maybePromise.catch(() => {
+        // Side panel may be closed — safe to ignore.
+      });
+    }
+  } catch {
+    // No receiving extension view is currently open.
+  }
+}
+
+// Track tab switching, reloads, and URL navigation persistently without in-memory globals.
+if (chrome.tabs?.onActivated?.addListener) {
+  chrome.tabs.onActivated.addListener((activeInfo) => {
+    if (!Number.isInteger(activeInfo?.tabId)) return;
+    broadcastTabContextChanged({
+      changeKind: 'activated',
+      tabId: activeInfo.tabId,
+      windowId: activeInfo.windowId ?? null,
+    });
+  });
+}
+
+if (chrome.tabs?.onUpdated?.addListener) {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (!Number.isInteger(tabId)) return;
+    if (changeInfo.url || changeInfo.status === 'complete') {
+      const nextUrl = changeInfo.url || tab?.url || '';
+      if (changeInfo.url) {
+        saveTabState(tabId, { url: nextUrl }).catch(() => {});
+      }
+      broadcastTabContextChanged({
+        changeKind: changeInfo.url ? 'url_changed' : 'reloaded',
+        tabId,
+        windowId: tab?.windowId ?? null,
+        url: nextUrl || undefined,
+        status: changeInfo.status || undefined,
+      });
+    }
+  });
+}
+
+if (chrome.tabs?.onRemoved?.addListener) {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    clearTabState(tabId).catch(() => {});
+    broadcastTabContextChanged({
+      changeKind: 'removed',
+      tabId,
+    });
+  });
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -40,6 +113,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  // Content script notifying SPA navigation inside its own tab.
+  if (
+    message?.type === EXTENSION_MESSAGES.CONTENT_NAV_CHANGED &&
+    sender?.id === chrome.runtime.id &&
+    Number.isInteger(sender?.tab?.id)
+  ) {
+    const tabId = sender.tab.id;
+    const url = typeof message.url === 'string' ? message.url : sender.tab.url || '';
+    saveTabState(tabId, { url }).catch(() => {});
+    broadcastTabContextChanged({
+      changeKind: 'spa_nav',
+      tabId,
+      windowId: sender.tab.windowId ?? null,
+      url: url || undefined,
+    });
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (!isTrustedExtensionSender(sender)) {
     return false;
   }
@@ -47,6 +139,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === EXTENSION_MESSAGES.PING) {
     sendResponse({ ok: true, source: 'background' });
     return false;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.SIDE_PANEL_OPEN) {
+    openSidePanel({ windowId: message?.windowId ?? null })
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false, error: 'Unable to open side panel.' }));
+    return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.SIGN_OUT) {

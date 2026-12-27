@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AUTOFILL_MODES, AUTH_PROVIDERS, DB_STATUS } from '../../../../../shared/constants.js';
 import { deleteUserAccount, exportUserData } from '../../../services/api.js';
+import { clearApplicationHistory } from '../../../services/applicationHistory.js';
 import {
   PERMISSION_MODE_OPTIONS,
   getEffectiveAutofillMode,
@@ -99,6 +100,7 @@ export default function SettingsScreen({
         setDataError(res.error || 'Unable to delete your account.');
         return;
       }
+      await clearApplicationHistory(user?.id);
       setShowDeleteConfirm(false);
       setDeleteConfirmInput('');
       // Trigger existing logout flow so App resets cleanly to signed-out screen.

@@ -12,11 +12,12 @@ pnpm-debug.log*
 server/.env
 extension/.env
 
-# Build outputs
+# Build outputs & release archives
 extension/dist/
 dist/
 build/
 coverage/
+Autofy-Personal-Release-*.zip
 
 # Private uploaded resume files (never commit user files)
 server/storage/

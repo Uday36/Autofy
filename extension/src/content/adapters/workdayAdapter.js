@@ -12,8 +12,13 @@ export const workdayAdapter = Object.freeze({
   genericVerified: true,
   adapterVerified: false,
   matches(url = '') {
-    return /(?:^|\.)myworkdayjobs\.com$/i.test(extractHost(url));
+    return /(?:^|\.)(?:myworkdayjobs|myworkdaysite)\.com$/i.test(extractHost(url));
   },
+  atsHints: Object.freeze({
+    multiStep: true,
+    customComboboxes: true,
+    note: 'Workday uses multi-step wizards and custom dropdown menus; select dropdown items manually.',
+  }),
   scan(context) {
     return scanDocumentForms({ ...context, adapterId: 'workday-generic' });
   },

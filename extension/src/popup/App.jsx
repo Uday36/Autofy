@@ -20,6 +20,11 @@ import {
   getPreferences,
   savePreferences,
 } from '../services/preferences.js';
+import {
+  closeAssistantWindow,
+  isRunningInSidePanel,
+  openSidePanel,
+} from '../services/sidePanel.js';
 import AuthScreen from './components/auth/AuthScreen.jsx';
 import DocsScreen from './components/docs/DocsScreen.jsx';
 import FillScreen from './components/fill/FillScreen.jsx';
@@ -33,7 +38,7 @@ import LoadingState from './components/ui/LoadingState.jsx';
 import { AI_ANSWERS_AVAILABLE } from './utils/fillWorkflow.js';
 
 const VIEW_META = {
-  fill: { title: APP_NAME, subtitle: 'Auto-fill job applications', showBack: false },
+  fill: { title: APP_NAME, subtitle: 'Job application assistant', showBack: false },
   docs: { title: 'Docs', subtitle: 'Analysis, optimized resume & cover letter', showBack: false },
   profile: { title: 'Profile', subtitle: 'Details, resume & saved answers', showBack: false },
   settings: { title: 'Settings', subtitle: 'Permissions, account & privacy', showBack: false },
@@ -47,6 +52,8 @@ export default function App() {
   });
 
   const [activeView, setActiveView] = useState('fill'); // 'fill' | 'docs' | 'profile' | 'settings'
+  const [profileInitialTab, setProfileInitialTab] = useState('profile');
+  const inSidePanel = isRunningInSidePanel();
   const [emailStep, setEmailStep] = useState('email'); // 'email' | 'otp'
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
@@ -187,8 +194,11 @@ export default function App() {
     setSuccessMessage('');
   }, []);
 
-  const navigate = useCallback((nextView) => {
+  const navigate = useCallback((nextView, options = {}) => {
     clearGlobalBanners();
+    if (nextView === 'profile' && options?.profileTab) {
+      setProfileInitialTab(options.profileTab);
+    }
     setActiveView(nextView);
   }, [clearGlobalBanners]);
 
@@ -397,8 +407,21 @@ export default function App() {
       ? null
       : { label: 'Sign in', tone: 'slate' };
 
+  const containerClass = inSidePanel
+    ? 'flex h-screen w-full min-w-[300px] flex-col bg-slate-50 text-slate-900'
+    : 'flex h-[560px] w-[390px] flex-col bg-slate-50 text-slate-900';
+
+  const handleOpenSidePanel = async () => {
+    const res = await openSidePanel();
+    if (res.ok) {
+      closeAssistantWindow();
+    } else {
+      setErrorMessage(res.error || 'Side panel is not supported in this browser version.');
+    }
+  };
+
   return (
-    <div className="flex h-[560px] w-[390px] flex-col bg-slate-50 text-slate-900">
+    <div className={containerClass}>
       <AppHeader
         title={currentMeta.title}
         subtitle={currentMeta.subtitle}
@@ -406,6 +429,9 @@ export default function App() {
         onBack={() => navigate('fill')}
         badgeLabel={headerBadge?.label}
         badgeTone={headerBadge?.tone}
+        inSidePanel={inSidePanel}
+        onOpenSidePanel={!inSidePanel ? handleOpenSidePanel : null}
+        onCloseAssistant={inSidePanel ? () => closeAssistantWindow() : null}
         rightSlot={
           isSignedIn ? (
             <PermissionSelector
@@ -454,6 +480,7 @@ export default function App() {
           />
         ) : activeView === 'fill' ? (
           <FillScreen
+            user={authState.user}
             resume={summaryData.resume}
             profile={summaryData.profile}
             preferences={preferences}
@@ -472,6 +499,7 @@ export default function App() {
           />
         ) : activeView === 'profile' ? (
           <ProfileHubScreen
+            initialTab={profileInitialTab}
             onBack={() => navigate('fill')}
             onUnauthorized={handleUnauthorized}
             onClearGlobalBanners={clearGlobalBanners}

@@ -7,8 +7,15 @@ import {
   updateStoredUser,
 } from './authStorage.js';
 
-const REQUEST_TIMEOUT_MS = 10000;
+const REQUEST_TIMEOUT_MS = 25000;
+const HEALTH_CHECK_TIMEOUT_MS = 15000;
+const DOWNLOAD_TIMEOUT_MS = 45000;
+const AI_REQUEST_TIMEOUT_MS = 45000;
 const ACCESS_TOKEN_REFRESH_BUFFER_MS = 30 * 1000;
+
+// Deduplicates concurrent refresh-token rotations so parallel requests never trigger
+// false refresh-token reuse detection on the backend.
+let inFlightRefreshPromise = null;
 
 async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
   const controller = new AbortController();
@@ -67,8 +74,8 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
       ok: false,
       status: 0,
       error: isTimeout
-        ? 'Request timed out while contacting the backend API.'
-        : 'Unable to reach the backend API. Confirm the server is running and permissions allow access.',
+        ? 'Request timed out while contacting the server. Free hosting may be waking up—please retry in a few seconds.'
+        : 'Unable to reach the server. Check your internet connection and try again.',
     };
   } finally {
     clearTimeout(timeoutId);
@@ -76,7 +83,7 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
 }
 
 export async function fetchBackendHealth() {
-  const result = await requestJson(API_PATHS.HEALTH, { timeoutMs: 5000 });
+  const result = await requestJson(API_PATHS.HEALTH, { timeoutMs: HEALTH_CHECK_TIMEOUT_MS });
   return {
     ...result,
     checkedAt: new Date().toISOString(),
@@ -196,6 +203,34 @@ export async function restoreSession() {
   return { authenticated: true, user: refreshResult.data.user, error: null };
 }
 
+async function refreshTokensSingleFlight(refreshToken) {
+  if (!inFlightRefreshPromise) {
+    inFlightRefreshPromise = (async () => {
+      const refreshed = await refreshSessionTokens(refreshToken);
+      if (!refreshed.ok) {
+        if (refreshed.status === 401 || refreshed.status === 403) {
+          await clearStoredSession();
+          return {
+            ok: false,
+            status: refreshed.status,
+            error: 'Your session expired. Please sign in again.',
+          };
+        }
+        return {
+          ok: false,
+          status: refreshed.status,
+          error: refreshed.error || 'Unable to refresh session.',
+        };
+      }
+      await saveStoredSession(refreshed.data);
+      return { ok: true, accessToken: refreshed.data.accessToken };
+    })().finally(() => {
+      inFlightRefreshPromise = null;
+    });
+  }
+  return inFlightRefreshPromise;
+}
+
 async function getValidAccessToken({ forceRefresh = false } = {}) {
   const session = await getStoredSession();
   if (!session?.refreshToken) {
@@ -213,17 +248,7 @@ async function getValidAccessToken({ forceRefresh = false } = {}) {
     return { ok: true, accessToken: session.accessToken };
   }
 
-  const refreshed = await refreshSessionTokens(session.refreshToken);
-  if (!refreshed.ok) {
-    if (refreshed.status === 401 || refreshed.status === 403) {
-      await clearStoredSession();
-      return { ok: false, status: refreshed.status, error: 'Your session expired. Please sign in again.' };
-    }
-    return { ok: false, status: refreshed.status, error: refreshed.error || 'Unable to refresh session.' };
-  }
-
-  await saveStoredSession(refreshed.data);
-  return { ok: true, accessToken: refreshed.data.accessToken };
+  return refreshTokensSingleFlight(session.refreshToken);
 }
 
 async function authenticatedRequestJson(path, options = {}) {
@@ -324,7 +349,7 @@ function sendResumeXhr(file, accessToken, { onProgress, onStageChange } = {}) {
       resolve({
         ok: false,
         status: 0,
-        error: 'Network error while uploading resume. Confirm the backend server is running.',
+        error: 'Network error while uploading resume. Check your connection and try again.',
       });
     };
 
@@ -332,7 +357,7 @@ function sendResumeXhr(file, accessToken, { onProgress, onStageChange } = {}) {
       resolve({
         ok: false,
         status: 0,
-        error: 'Resume upload or parsing timed out. Please try again.',
+        error: 'Resume upload or parsing timed out. Free hosting may be waking up—please try again.',
       });
     };
 
@@ -362,7 +387,7 @@ export async function uploadResumeFile(file, callbacks = {}) {
 async function authenticatedDownloadBlob(path, defaultFileName = 'resume.pdf') {
   const execute = async (accessToken) => {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    const timeoutId = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
     const url = `${extensionConfig.apiBaseUrl}${path}`;
 
     try {
@@ -406,8 +431,8 @@ async function authenticatedDownloadBlob(path, defaultFileName = 'resume.pdf') {
         ok: false,
         status: 0,
         error: isTimeout
-          ? 'Download timed out. Please try again.'
-          : 'Unable to download file. Confirm the backend server is running.',
+          ? 'Download timed out. Free hosting may be waking up—please try again.'
+          : 'Unable to download file. Check your internet connection and try again.',
       };
     } finally {
       clearTimeout(timeoutId);
@@ -463,7 +488,7 @@ export function analyzeJobDescription(payload) {
   return authenticatedRequestJson(API_PATHS.JOB_ANALYSIS, {
     method: 'POST',
     body: payload,
-    timeoutMs: 30000,
+    timeoutMs: AI_REQUEST_TIMEOUT_MS,
   });
 }
 
@@ -491,7 +516,7 @@ export function generateOptimizedResume(jobAnalysisId) {
   return authenticatedRequestJson(API_PATHS.OPTIMIZED_RESUMES, {
     method: 'POST',
     body: { jobAnalysisId },
-    timeoutMs: 35000,
+    timeoutMs: AI_REQUEST_TIMEOUT_MS,
   });
 }
 
@@ -536,7 +561,7 @@ export function generateCoverLetter(payload) {
   return authenticatedRequestJson(API_PATHS.COVER_LETTERS, {
     method: 'POST',
     body: payload,
-    timeoutMs: 35000,
+    timeoutMs: AI_REQUEST_TIMEOUT_MS,
   });
 }
 
@@ -546,7 +571,7 @@ export function regenerateCoverLetter(id, { tone } = {}) {
     {
       method: 'POST',
       body: tone ? { tone } : {},
-      timeoutMs: 35000,
+      timeoutMs: AI_REQUEST_TIMEOUT_MS,
     }
   );
 }
@@ -592,7 +617,7 @@ export function generateApplicationAnswers(payload) {
   return authenticatedRequestJson(API_PATHS.APPLICATION_ANSWERS_GENERATE, {
     method: 'POST',
     body: payload,
-    timeoutMs: 35000,
+    timeoutMs: AI_REQUEST_TIMEOUT_MS,
   });
 }
 

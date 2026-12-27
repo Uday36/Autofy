@@ -29,6 +29,7 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
 
   let lastResult = null;
   let lastStepFingerprint = null;
+  let lastKnownHref = globalThis.location?.href || '';
   let observer = null;
   let navListenersBound = false;
   let transitionCancelRequested = false;
@@ -62,21 +63,41 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
   };
 
   const notifyDetectionUpdate = () => {
+    lastKnownHref = globalThis.location?.href || '';
     const { result, transitionDetected, previousStepFingerprint } = runScan();
     try {
-      chrome.runtime?.sendMessage?.({
+      const p = chrome.runtime?.sendMessage?.({
         type: EXTENSION_MESSAGES.DETECTION_UPDATED,
+        tabUrl: lastKnownHref,
         result,
         transitionDetected,
         previousStepFingerprint,
       });
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
     } catch {
-      // Popup may be closed; results stay cached in lastResult for Refresh.
+      // Side panel may be closed; results stay cached in lastResult for Refresh.
     }
   };
 
   let navTimer = null;
   const handleNavigationEvent = () => {
+    const currentHref = globalThis.location?.href || '';
+    if (currentHref && currentHref !== lastKnownHref) {
+      lastKnownHref = currentHref;
+      try {
+        const p = chrome.runtime?.sendMessage?.({
+          type: EXTENSION_MESSAGES.CONTENT_NAV_CHANGED,
+          url: currentHref,
+        });
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {});
+        }
+      } catch {
+        // Side panel / SW may be inactive.
+      }
+    }
     if (navTimer !== null) {
       clearTimeout(navTimer);
     }
@@ -84,6 +105,26 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
       navTimer = null;
       notifyDetectionUpdate();
     }, 300);
+  };
+
+  const patchSpaHistoryOnce = () => {
+    const HISTORY_MARKER = 'autofy-history-patched';
+    const hist = globalThis.history;
+    if (!hist || globalThis[HISTORY_MARKER]) {
+      return;
+    }
+    globalThis[HISTORY_MARKER] = true;
+
+    for (const method of ['pushState', 'replaceState']) {
+      if (typeof hist[method] === 'function') {
+        const original = hist[method];
+        hist[method] = function patchedHistoryMethod(...args) {
+          const ret = original.apply(this, args);
+          handleNavigationEvent();
+          return ret;
+        };
+      }
+    }
   };
 
   // Watch document.body so SPA wizards that replace the entire <form> node are detected.
@@ -102,6 +143,8 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
     if (root) {
       observer.start(root);
     }
+
+    patchSpaHistoryOnce();
 
     if (!navListenersBound) {
       globalThis.addEventListener?.('popstate', handleNavigationEvent);
@@ -129,6 +172,8 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
     transitionCancelRequested = true;
     stopWatching();
     autofillController.requestStop();
+    lastResult = null;
+    lastStepFingerprint = null;
   };
 
   globalThis.addEventListener?.('pagehide', handlePageUnload);

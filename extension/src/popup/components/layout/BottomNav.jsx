@@ -1,12 +1,12 @@
 import {
   IconFile,
+  IconHome,
   IconSettings,
-  IconSparkles,
   IconUser,
 } from '../ui/Icons.jsx';
 
 export const NAV_ITEMS = [
-  { id: 'fill', label: 'Fill', Icon: IconSparkles },
+  { id: 'fill', label: 'Home', Icon: IconHome },
   { id: 'docs', label: 'Docs', Icon: IconFile },
   { id: 'profile', label: 'Profile', Icon: IconUser },
   { id: 'settings', label: 'Settings', Icon: IconSettings },

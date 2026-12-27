@@ -12,8 +12,12 @@ export const workableAdapter = Object.freeze({
   genericVerified: true,
   adapterVerified: false,
   matches(url = '') {
-    return /(?:^|\.)workable\.com$|^careers\.apna\.co$/i.test(extractHost(url));
+    return /(?:^|\.)workable\.com$|^(?:careers|jobs)\.apna\.co$/i.test(extractHost(url));
   },
+  atsHints: Object.freeze({
+    phoneCountryDialog: true,
+    note: 'Workable/Apna often use a separate country dial-code dialog next to phone inputs.',
+  }),
   scan(context) {
     return scanDocumentForms({ ...context, adapterId: 'workable-generic' });
   },

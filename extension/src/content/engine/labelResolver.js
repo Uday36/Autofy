@@ -61,20 +61,36 @@ function findAriaLabelledBy(el, rootDoc) {
   return cleanText(parts.join(' '));
 }
 
+function findAriaDescribedBy(el, rootDoc) {
+  const idsRaw = el.getAttribute?.('aria-describedby') || '';
+  if (!idsRaw.trim() || !rootDoc?.getElementById) {
+    return '';
+  }
+
+  const parts = [];
+  for (const id of idsRaw.trim().split(/\s+/)) {
+    const target = rootDoc.getElementById(id);
+    const text = getLabelTextFromElement(target);
+    if (text) parts.push(text);
+  }
+  return cleanText(parts.join(' '), 200);
+}
+
 function findNearbyText(el) {
   // Check immediate previous sibling (common in React/Tailwind form rows).
   const prev = el.previousElementSibling;
   if (prev) {
     const tag = String(prev.tagName || '').toLowerCase();
     if (['label', 'span', 'div', 'p', 'strong', 'legend'].includes(tag)) {
-      const text = getLabelTextFromElement(prev);
+      const nestedLabel = tag !== 'label' ? prev.querySelector?.('label') : null;
+      const text = getLabelTextFromElement(nestedLabel || prev);
       if (text && text.length <= 100) {
         return text;
       }
     }
   }
 
-  // Check parent's preceding sibling or fieldset legend (for radio/checkbox groups).
+  // Check parent's preceding sibling, direct label child, or fieldset legend.
   const parent = el.parentElement;
   if (parent) {
     const legend = parent.querySelector?.(':scope > legend');
@@ -83,11 +99,18 @@ function findNearbyText(el) {
       if (text) return text;
     }
 
+    const directLabel = parent.querySelector?.(':scope > label');
+    if (directLabel) {
+      const text = getLabelTextFromElement(directLabel);
+      if (text && text.length <= 100) return text;
+    }
+
     const parentPrev = parent.previousElementSibling;
     if (parentPrev) {
       const tag = String(parentPrev.tagName || '').toLowerCase();
       if (['label', 'span', 'div', 'p', 'h3', 'h4', 'legend'].includes(tag)) {
-        const text = getLabelTextFromElement(parentPrev);
+        const nestedLabel = tag !== 'label' ? parentPrev.querySelector?.('label') : null;
+        const text = getLabelTextFromElement(nestedLabel || parentPrev);
         if (text && text.length <= 100) {
           return text;
         }
@@ -99,51 +122,60 @@ function findNearbyText(el) {
 }
 
 /**
- * Resolves the best human-readable label for a form field, recording the method used.
+ * Resolves the best human-readable label and optional aria-describedby description
+ * for a form field, recording the method used.
  */
 export function resolveFieldLabel(el, rootDoc) {
+  const description = findAriaDescribedBy(el, rootDoc);
+  const withDesc = (label, method, labelConfidence) => ({
+    label,
+    method,
+    labelConfidence,
+    ...(description ? { description } : {}),
+  });
+
   const associated = findAssociatedLabelFor(el, rootDoc);
   if (associated) {
-    return { label: associated, method: 'label[for]', labelConfidence: 0.98 };
+    return withDesc(associated, 'label[for]', 0.98);
   }
 
   const wrapping = findWrappingLabel(el);
   if (wrapping) {
-    return { label: wrapping, method: 'wrapping_label', labelConfidence: 0.94 };
+    return withDesc(wrapping, 'wrapping_label', 0.94);
   }
 
   const ariaLabel = cleanText(el.getAttribute?.('aria-label') || '');
   if (ariaLabel) {
-    return { label: ariaLabel, method: 'aria-label', labelConfidence: 0.9 };
+    return withDesc(ariaLabel, 'aria-label', 0.9);
   }
 
   const ariaLabelledBy = findAriaLabelledBy(el, rootDoc);
   if (ariaLabelledBy) {
-    return { label: ariaLabelledBy, method: 'aria-labelledby', labelConfidence: 0.9 };
+    return withDesc(ariaLabelledBy, 'aria-labelledby', 0.9);
   }
 
   const placeholder = cleanText(el.getAttribute?.('placeholder') || '');
   if (placeholder) {
-    return { label: placeholder, method: 'placeholder', labelConfidence: 0.72 };
+    return withDesc(placeholder, 'placeholder', 0.72);
   }
 
   const nearby = findNearbyText(el);
   if (nearby) {
-    return { label: nearby, method: 'nearby_text', labelConfidence: 0.6 };
+    return withDesc(nearby, 'nearby_text', 0.6);
   }
 
   const titleAttr = cleanText(el.getAttribute?.('title') || '');
   if (titleAttr) {
-    return { label: titleAttr, method: 'title', labelConfidence: 0.55 };
+    return withDesc(titleAttr, 'title', 0.55);
   }
 
   const fallbackName = cleanText(el.getAttribute?.('name') || el.getAttribute?.('id') || '')
     .replace(/[_-]+/g, ' ');
   if (fallbackName) {
-    return { label: fallbackName, method: 'name_or_id', labelConfidence: 0.4 };
+    return withDesc(fallbackName, 'name_or_id', 0.4);
   }
 
-  return { label: 'Unlabeled field', method: 'none', labelConfidence: 0.1 };
+  return withDesc('Unlabeled field', 'none', 0.1);
 }
 
 export function cleanSafeText(raw, maxLength = 200) {

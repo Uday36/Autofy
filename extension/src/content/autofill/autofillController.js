@@ -506,7 +506,7 @@ export function createAutofillController({
             continue;
           }
 
-          const verification = await verifyFilledElement(el, fillAttempt.expectedValue, {
+          let verification = await verifyFilledElement(el, fillAttempt.expectedValue, {
             isBoolean: Boolean(fillAttempt.isBoolean),
             isPhone: Boolean(fillAttempt.isPhone),
             rawExpected: fillAttempt.rawExpected || desiredValue,
@@ -520,6 +520,40 @@ export function createAutofillController({
             shouldStop: () => stopRequested,
             waitFn,
           });
+
+          // Safe single retry when an input is silently cleared immediately (e.g., React hydration),
+          // NEVER retrying validation errors or after Stop is requested.
+          if (
+            !verification.verified &&
+            !verification.stoppedEarly &&
+            !verification.validationError &&
+            !fillAttempt.isBoolean &&
+            !stopRequested &&
+            verification.stage === 1 &&
+            String(verification.actualValue ?? '').trim() === ''
+          ) {
+            const retryAttempt = applyValueToElement(el, desiredValue, {
+              label,
+              EventImpl,
+              hasCountryCodeSibling,
+            });
+            if (retryAttempt.applied) {
+              verification = await verifyFilledElement(el, retryAttempt.expectedValue, {
+                isBoolean: Boolean(retryAttempt.isBoolean),
+                isPhone: Boolean(retryAttempt.isPhone),
+                rawExpected: retryAttempt.rawExpected || desiredValue,
+                hasCountryCodeSibling,
+                detectedCountryCode: countryCodeInfo.dialCode,
+                recheckCountryCode: hasCountryCodeSibling
+                  ? () => inspectCountryCodeSibling(el).dialCode
+                  : null,
+                settleMs,
+                confirmDelayMs,
+                shouldStop: () => stopRequested,
+                waitFn,
+              });
+            }
+          }
 
           if (verification.stoppedEarly) {
             summary.stoppedEarly = true;

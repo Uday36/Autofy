@@ -618,7 +618,7 @@ export function scanDocumentForms({
   }
 
   const seenElements = new WeakSet();
-  const seenIds = new Set();
+  const seenById = new Map();
   const fields = [];
   let ignoredSensitiveCount = 0;
 
@@ -652,7 +652,7 @@ export function scanDocumentForms({
     if (!isElementVisible(el, win)) continue;
     if (!isFieldEditable(el)) continue;
 
-    const { label, method, labelConfidence } = resolveFieldLabel(el, ownerDoc);
+    const { label, method, labelConfidence, description = '' } = resolveFieldLabel(el, ownerDoc);
 
     if (isSensitiveField(el, label)) {
       ignoredSensitiveCount += 1;
@@ -661,8 +661,8 @@ export function scanDocumentForms({
 
     let { key: id, unstable: locatorUnstable } = buildStableFieldKey(el, inputType, index);
     const sectionHeading = getNearestSectionHeading(el);
-    if (seenIds.has(id)) {
-      const existingField = fields.find((f) => f.id === id);
+    if (seenById.has(id)) {
+      const existingField = seenById.get(id);
       const isDistinctRepeatingEntry =
         existingField &&
         ((existingField.sectionHeading || '') !== sectionHeading || existingField.label !== label);
@@ -673,10 +673,10 @@ export function scanDocumentForms({
       id = `manual:${inputType}:${index}`;
       locatorUnstable = true;
     }
-    seenIds.add(id);
 
     const name = cleanSafeText(el.getAttribute?.('name') || '', 160);
     const placeholder = cleanSafeText(el.getAttribute?.('placeholder') || '', 120);
+    const autocomplete = cleanSafeText(el.getAttribute?.('autocomplete') || '', 60).toLowerCase();
     const required = isFieldRequired(el);
     const currentValue = readSafeCurrentValue(el, inputType);
     const isCombobox = isNativeComboboxInput(el, inputType);
@@ -686,6 +686,15 @@ export function scanDocumentForms({
         ? inspectCountryCodeSibling(el)
         : { hasSibling: false, dialCode: '', source: null };
     const hasCountryCodeSibling = countryCodeInfo.hasSibling;
+    const sectionKind = /\beducation|school|university|academic\b/i.test(sectionHeading)
+      ? 'education'
+      : /\bexperience|employment|work\s*history|job\b/i.test(sectionHeading)
+        ? 'experience'
+        : /\bproject/i.test(sectionHeading)
+          ? 'projects'
+          : /\bcertificat|license/i.test(sectionHeading)
+            ? 'certifications'
+            : null;
 
     const { category, confidence } = classifyField({
       type: inputType,
@@ -697,7 +706,7 @@ export function scanDocumentForms({
       labelConfidence,
     });
 
-    fields.push({
+    const fieldEntry = {
       id,
       label,
       name,
@@ -708,13 +717,18 @@ export function scanDocumentForms({
       confidence,
       detectionMethod: method,
       editable: true,
+      ...(description ? { description } : {}),
+      ...(autocomplete && autocomplete !== 'off' && autocomplete !== 'on' ? { autocomplete } : {}),
       ...(sectionHeading ? { sectionHeading } : {}),
+      ...(sectionKind ? { sectionKind } : {}),
       ...(legalContext ? { legalContext } : {}),
       ...(locatorUnstable ? { locatorUnstable: true } : {}),
       ...(isCombobox ? { isCombobox: true } : {}),
       ...(hasCountryCodeSibling ? { hasCountryCodeSibling: true } : {}),
       ...(countryCodeInfo.dialCode ? { detectedCountryCode: countryCodeInfo.dialCode } : {}),
-    });
+    };
+    seenById.set(id, fieldEntry);
+    fields.push(fieldEntry);
   }
 
   const headings = collectHeadings(doc);

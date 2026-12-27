@@ -755,4 +755,69 @@ describe('Gemini provider error preservation & sanitized dev diagnostics', () =>
       console.error = origError;
     }
   });
+
+  it('reads rawDescriptionExcerpt from saved JobAnalysis when inline jobDescription is omitted', async () => {
+    const prevReadyState = mongoose.connection.readyState;
+    Object.defineProperty(mongoose.connection, 'readyState', { value: 1, configurable: true });
+    let capturedContext = null;
+    try {
+      await generateApplicationAnswers(
+        {
+          userId: '507f1f77bcf86cd799439011',
+          jobAnalysisId: '507f1f77bcf86cd799439099',
+          questions: [{ fieldId: 'q1', label: 'Why are you a good fit?', fieldType: 'textarea' }],
+          jobContext: {},
+        },
+        {
+          ProfileModel: {
+            findOne: () => ({
+              lean: async () => ({
+                skills: { technical: ['Node.js', 'MongoDB'] },
+              }),
+            }),
+          },
+          ResumeModel: { findOne: () => ({ lean: async () => null }) },
+          AnalysisModel: {
+            findOne: () => ({
+              lean: async () => ({
+                jobInfo: { jobTitle: 'Backend Engineer', companyName: 'Acme' },
+                rawDescriptionExcerpt: 'Build reliable Node.js and MongoDB APIs.',
+              }),
+            }),
+          },
+          MemoryModel: {
+            find: () => ({
+              sort: () => ({
+                limit: () => ({
+                  lean: async () => [],
+                }),
+              }),
+            }),
+          },
+          aiRunner: async ({ jobContext }) => {
+            capturedContext = jobContext;
+            return {
+              provider: 'gemini',
+              model: 'gemini-3.5-flash-lite',
+              answers: [
+                {
+                  fieldId: 'q1',
+                  status: 'ready',
+                  answer: 'My Node.js and MongoDB experience matches this role.',
+                  confidence: 0.9,
+                  evidenceSources: ['profile.skills'],
+                },
+              ],
+            };
+          },
+        }
+      );
+      assert.equal(capturedContext.jobDescription, 'Build reliable Node.js and MongoDB APIs.');
+    } finally {
+      Object.defineProperty(mongoose.connection, 'readyState', {
+        value: prevReadyState,
+        configurable: true,
+      });
+    }
+  });
 });

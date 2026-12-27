@@ -16,22 +16,32 @@ import {
   recordStepScan,
   setSessionStatus,
 } from '../../../content/multipage/progressStore.js';
+import { sanitizeStepUrl } from '../../../content/multipage/stepDetector.js';
 import {
   createAnswerMemory,
   generateApplicationAnswers,
 } from '../../../services/api.js';
+import {
+  buildApplicationRecord,
+  buildReusePreview,
+  deleteApplicationRecord,
+  findExistingApplication,
+  getApplicationHistory,
+  getLastApplication,
+  saveApplicationRecord,
+} from '../../../services/applicationHistory.js';
 import {
   executeAutofillOnTab,
   focusFieldOnTab,
   prepareAutofillPlan,
   stopAutofillOnTab,
 } from '../../../services/autofill.js';
-import { extractJobFromActiveTab } from '../../../services/jobAnalysis.js';
 import {
   getActivePageDetectionResults,
   runActivePageScan,
   stopActivePageDetection,
 } from '../../../services/formDetection.js';
+import { extractJobFromActiveTab } from '../../../services/jobAnalysis.js';
 import {
   clearMultiPageSession,
   focusNavigationControlOnTab,
@@ -41,6 +51,10 @@ import {
   waitForStepTransitionOnTab,
 } from '../../../services/multipageSession.js';
 import { getActivePageContext } from '../../../services/pageContext.js';
+import {
+  loadTabState,
+  saveTabState,
+} from '../../../services/tabStateStore.js';
 import {
   buildDirectAutofillPayload,
   canAutoFillAiAnswers,
@@ -61,9 +75,12 @@ import LoadingState from '../ui/LoadingState.jsx';
 import StatusBadge from '../ui/StatusBadge.jsx';
 import FilledFieldsDrawer from './FilledFieldsDrawer.jsx';
 import FirstRunConsentCard from './FirstRunConsentCard.jsx';
+import HomeOverviewCard from './HomeOverviewCard.jsx';
+import LastApplicationReuseCard from './LastApplicationReuseCard.jsx';
 import NeedsInputList from './NeedsInputList.jsx';
 
 export default function FillScreen({
+  user,
   resume,
   profile,
   preferences,
@@ -78,7 +95,7 @@ export default function FillScreen({
   const [activeTabId, setActiveTabId] = useState(null);
 
   const [initializing, setInitializing] = useState(true);
-  const [busy, setBusy] = useState(null); // 'scan' | 'fill' | 'transition' | 'stop' | 'prepare' | null
+  const [busy, setBusy] = useState(null); // 'scan' | 'fill' | 'ai' | 'transition' | 'stop' | 'prepare' | null
   const [busyFieldId, setBusyFieldId] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
@@ -90,10 +107,21 @@ export default function FillScreen({
   const [reviewStepKey, setReviewStepKey] = useState(null);
 
   const [mpSession, setMpSession] = useState(null);
+  const [recentApps, setRecentApps] = useState([]);
+  const [lastApp, setLastApp] = useState(null);
+  const [showHomeOverview, setShowHomeOverview] = useState(false);
+
   const mpSessionRef = useRef(null);
   mpSessionRef.current = mpSession;
-  const didAutoScanRef = useRef(false);
+  const activeTabIdRef = useRef(null);
+  activeTabIdRef.current = activeTabId;
+  const activeOriginRef = useRef(null);
+  activeOriginRef.current = pageContext?.origin || null;
+  const syncRequestIdRef = useRef(0);
+  const tabEventTimerRef = useRef(null);
+  const aiDraftCacheRef = useRef({ key: '', answers: [] });
 
+  const userId = user?.id || user?._id || '';
   const hasResume = Boolean(resume);
   const completion = computeProfileCompletion(profile);
   const consentGranted = Boolean(preferences?.autofillConsentGranted);
@@ -101,6 +129,31 @@ export default function FillScreen({
   const directAutofillEnabled = canRunDirectAutofill(preferences);
   const aiAutoFillEnabled = canAutoFillAiAnswers(preferences);
   const aiOptedIn = Boolean(preferences?.aiAnswersOptIn);
+
+  const refreshHistory = useCallback(
+    async (currentUrl = '') => {
+      if (!userId) {
+        setRecentApps([]);
+        setLastApp(null);
+        return;
+      }
+      const [history, previous] = await Promise.all([
+        getApplicationHistory(userId),
+        getLastApplication(userId, { excludeUrl: currentUrl }),
+      ]);
+      setRecentApps(history);
+      setLastApp(previous);
+    },
+    [userId]
+  );
+
+  const persistTabSnapshot = useCallback(
+    async (tabId, patch = {}) => {
+      if (!Number.isInteger(tabId) || tabId <= 0) return;
+      await saveTabState(tabId, patch);
+    },
+    []
+  );
 
   const commitSession = useCallback(async (nextSession) => {
     mpSessionRef.current = nextSession;
@@ -141,100 +194,148 @@ export default function FillScreen({
     [commitSession]
   );
 
-  // Automatic active-tab detection on popup open (uses existing activeTab + scripting permissions).
-  useEffect(() => {
-    if (didAutoScanRef.current) return;
-    didAutoScanRef.current = true;
+  const syncWithActiveTab = useCallback(
+    async ({ forceRescan = false, silent = false } = {}) => {
+      const requestId = ++syncRequestIdRef.current;
+      if (!silent) {
+        setInitializing(true);
+      }
 
-    let cancelled = false;
-
-    const initialize = async () => {
-      setInitializing(true);
       try {
-        const [ctx, cached] = await Promise.all([
-          getActivePageContext(),
-          getActivePageDetectionResults(),
-        ]);
-        if (cancelled) return;
+        const ctx = await getActivePageContext();
+        if (requestId !== syncRequestIdRef.current) return;
+
+        const nextTabId = Number.isInteger(ctx?.tabId) ? ctx.tabId : null;
+        const tabChanged = Boolean(activeTabIdRef.current && nextTabId !== activeTabIdRef.current);
 
         setPageContext(ctx);
-        const resolvedTabId = cached.ok
-          ? cached.tabId || ctx?.tabId || null
-          : ctx?.tabId || null;
-        if (resolvedTabId) {
-          setActiveTabId(resolvedTabId);
+        setActiveTabId(nextTabId);
+        activeTabIdRef.current = nextTabId;
+        activeOriginRef.current = ctx?.origin || null;
+
+        // Immediately clear previous tab UI state when switching tabs or origins
+        // so one tab's job/application state can NEVER bleed into another.
+        if (tabChanged || ctx?.pageType !== 'web') {
+          setDetection(null);
+          setObserving(false);
+          setFillResults([]);
+          setAiAnswers([]);
+          setLastSummary(null);
+          setReviewPlan(null);
+          setReviewStepKey(null);
+          setMpSession(null);
+          mpSessionRef.current = null;
+          setErrorMessage('');
+          setInfoMessage('');
+          setShowHomeOverview(false);
         }
 
-        let restored = null;
-        if (resolvedTabId && ctx?.url) {
-          restored = await loadMultiPageSession(resolvedTabId, ctx.url);
-          if (!cancelled && restored) {
-            mpSessionRef.current = restored;
-            setMpSession(restored);
-          }
+        await refreshHistory(ctx?.url || '');
+        if (requestId !== syncRequestIdRef.current) return;
+
+        if (!nextTabId || ctx?.pageType !== 'web') {
+          return;
         }
+
+        const [cached, restoredSession, savedTab] = await Promise.all([
+          getActivePageDetectionResults(),
+          loadMultiPageSession(nextTabId, ctx.url),
+          loadTabState(nextTabId, ctx.url),
+        ]);
+        if (requestId !== syncRequestIdRef.current) return;
+
+        setMpSession(restoredSession);
+        mpSessionRef.current = restoredSession;
 
         const cachedResult = cached.ok ? cached.result : null;
-        if (cachedResult && !cancelled) {
-          setDetection(cachedResult);
+        const bestDetection = cachedResult || savedTab?.detection || null;
+        if (bestDetection) {
+          setDetection(bestDetection);
           setObserving(Boolean(cached.observing));
-          await syncScanWithSession(cachedResult, resolvedTabId, ctx?.url);
+          if (savedTab && !forceRescan && (!cachedResult || savedTab.lastSummary)) {
+            setFillResults(Array.isArray(savedTab.fillResults) ? savedTab.fillResults : []);
+            setAiAnswers(Array.isArray(savedTab.aiAnswers) ? savedTab.aiAnswers : []);
+            setLastSummary(savedTab.lastSummary || null);
+          }
+          await syncScanWithSession(bestDetection, nextTabId, ctx.url);
         }
 
         if (
+          forceRescan ||
           shouldAutoScanOnOpen({
             pageContext: ctx,
-            restoredSession: restored,
+            restoredSession,
             cachedDetection: cachedResult,
           })
         ) {
           const scanRes = await runActivePageScan({
-            rescan: Boolean(cachedResult),
+            rescan: Boolean(forceRescan || cachedResult),
           });
-          if (cancelled) return;
+          if (requestId !== syncRequestIdRef.current) return;
 
           if (scanRes.ok) {
-            const nextTabId = scanRes.tabId || resolvedTabId || null;
-            const prevStepKey = restored?.currentStepKey || cachedResult?.stepInfo?.stepFingerprint || null;
+            const resolvedTabId = scanRes.tabId || nextTabId;
+            const prevStepKey =
+              restoredSession?.currentStepKey ||
+              bestDetection?.stepInfo?.stepFingerprint ||
+              null;
             const nextStepKey = scanRes.result?.stepInfo?.stepFingerprint || null;
             const stepChanged = Boolean(
               scanRes.result?.transitionDetected ||
                 (prevStepKey && nextStepKey && prevStepKey !== nextStepKey)
             );
 
-            setActiveTabId(nextTabId);
+            setActiveTabId(resolvedTabId);
             setDetection(scanRes.result);
             setObserving(Boolean(scanRes.observing));
+
             const updatedSession = await syncScanWithSession(
               scanRes.result,
-              nextTabId,
-              ctx?.url
+              resolvedTabId,
+              ctx.url
             );
-            if (stepChanged && updatedSession) {
+
+            if (stepChanged) {
               setFillResults([]);
               setAiAnswers([]);
               setLastSummary(null);
               setReviewPlan(null);
-              setInfoMessage('New application step detected automatically.');
+              if (updatedSession) {
+                setInfoMessage('New application step detected automatically.');
+              }
             }
-          } else if (ctx?.pageType === 'web') {
+
+            await persistTabSnapshot(resolvedTabId, {
+              url: ctx.url,
+              origin: ctx.origin,
+              detection: scanRes.result,
+              ...(stepChanged ? { fillResults: [], aiAnswers: [], lastSummary: null } : {}),
+            });
+          } else if (!silent && ctx.pageType === 'web') {
             setErrorMessage(scanRes.error || '');
           }
         }
       } finally {
-        if (!cancelled) {
+        if (requestId === syncRequestIdRef.current) {
           setInitializing(false);
         }
       }
-    };
+    },
+    [persistTabSnapshot, refreshHistory, syncScanWithSession]
+  );
 
-    initialize();
+  // Initial sync when panel opens or authenticated user changes.
+  useEffect(() => {
+    syncWithActiveTab({ forceRescan: false, silent: false });
     return () => {
-      cancelled = true;
+      syncRequestIdRef.current += 1;
+      if (tabEventTimerRef.current !== null) {
+        clearTimeout(tabEventTimerRef.current);
+      }
     };
-  }, [syncScanWithSession]);
+  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Listen for live SPA step changes pushed from the content script observer.
+  // Listen for tab switching, reloads, URL changes, and SPA route transitions.
   useEffect(() => {
     if (
       typeof chrome === 'undefined' ||
@@ -244,11 +345,40 @@ export default function FillScreen({
       return undefined;
     }
 
+    const scheduleTabSync = (forceRescan = false) => {
+      if (tabEventTimerRef.current !== null) {
+        clearTimeout(tabEventTimerRef.current);
+      }
+      tabEventTimerRef.current = setTimeout(() => {
+        tabEventTimerRef.current = null;
+        syncWithActiveTab({ forceRescan, silent: true });
+      }, 180);
+    };
+
     const handleMessage = (message, sender) => {
+      if (message?.type === EXTENSION_MESSAGES.TAB_CONTEXT_CHANGED) {
+        const kind = message.changeKind;
+        if (kind === 'activated') {
+          scheduleTabSync(false);
+          return;
+        }
+        if (
+          (kind === 'url_changed' || kind === 'reloaded' || kind === 'spa_nav') &&
+          (!activeTabIdRef.current || message.tabId === activeTabIdRef.current)
+        ) {
+          scheduleTabSync(kind !== 'activated');
+          return;
+        }
+        if (kind === 'removed' && message.tabId === activeTabIdRef.current) {
+          scheduleTabSync(false);
+        }
+        return;
+      }
+
       if (message?.type !== EXTENSION_MESSAGES.DETECTION_UPDATED) {
         return;
       }
-      if (activeTabId && sender?.tab?.id && sender.tab.id !== activeTabId) {
+      if (activeTabIdRef.current && sender?.tab?.id && sender.tab.id !== activeTabIdRef.current) {
         return;
       }
       if (!message.result?.ok) {
@@ -256,7 +386,14 @@ export default function FillScreen({
       }
 
       setDetection(message.result);
-      syncScanWithSession(message.result, activeTabId, pageContext?.url);
+      syncScanWithSession(message.result, activeTabIdRef.current, message.tabUrl || pageContext?.url);
+      if (activeTabIdRef.current) {
+        persistTabSnapshot(activeTabIdRef.current, {
+          url: message.tabUrl || pageContext?.url || '',
+          detection: message.result,
+          ...(message.transitionDetected ? { fillResults: [], aiAnswers: [], lastSummary: null } : {}),
+        });
+      }
 
       if (message.transitionDetected) {
         setReviewPlan(null);
@@ -270,7 +407,7 @@ export default function FillScreen({
 
     chrome.runtime.onMessage.addListener(handleMessage);
     return () => chrome.runtime.onMessage.removeListener(handleMessage);
-  }, [activeTabId, pageContext?.url, syncScanWithSession]);
+  }, [pageContext?.url, persistTabSnapshot, syncScanWithSession, syncWithActiveTab]);
 
   const currentStepKey =
     detection?.stepInfo?.stepFingerprint || mpSession?.currentStepKey || null;
@@ -314,25 +451,86 @@ export default function FillScreen({
     [computedPlan, fillResults, detection?.unsupportedFields]
   );
 
+  const reusePreview = useMemo(() => {
+    if (!lastApp || !computedPlan.length) return null;
+    return buildReusePreview({
+      lastApp,
+      currentPlan: computedPlan,
+      profile,
+    });
+  }, [lastApp, computedPlan, profile]);
+
+  const existingAppMatch = useMemo(() => {
+    if (!recentApps.length) return null;
+    return findExistingApplication(recentApps, {
+      url: pageContext?.url || detection?.stepInfo?.sanitizedUrl || '',
+      companyName: detection?.companyName || mpSession?.companyName || '',
+      jobTitle: detection?.jobTitle || mpSession?.jobTitle || '',
+    });
+  }, [recentApps, pageContext?.url, detection, mpSession]);
+
+  const recordHistorySnapshot = useCallback(
+    async ({ planSnapshot, resultsSnapshot, status }) => {
+      if (!userId || !Array.isArray(resultsSnapshot) || resultsSnapshot.length === 0) {
+        return;
+      }
+      const record = buildApplicationRecord({
+        userId,
+        url: pageContext?.url || detection?.stepInfo?.sanitizedUrl || '',
+        domain: detection?.domain || pageContext?.domain || '',
+        companyName: detection?.companyName || mpSessionRef.current?.companyName || '',
+        jobTitle: detection?.jobTitle || mpSessionRef.current?.jobTitle || '',
+        status,
+        resume,
+        plan: planSnapshot,
+        fillResults: resultsSnapshot,
+      });
+      await saveApplicationRecord(userId, record);
+      await refreshHistory(pageContext?.url || '');
+    },
+    [detection, pageContext, refreshHistory, resume, userId]
+  );
+
+  const handleDeleteHistory = async (recordId) => {
+    if (!userId) return;
+    const next = await deleteApplicationRecord(userId, recordId);
+    setRecentApps(next);
+    const previous = await getLastApplication(userId, { excludeUrl: pageContext?.url || '' });
+    setLastApp(previous);
+  };
+
   const handleRescan = async () => {
     if (onClearGlobalBanners) onClearGlobalBanners();
     setErrorMessage('');
     setInfoMessage('');
     setBusy('scan');
     try {
+      const ctx = await getActivePageContext();
+      setPageContext(ctx);
       const response = await runActivePageScan({ rescan: true });
       if (!response.ok) {
         setErrorMessage(response.error || 'Unable to scan this page.');
         return;
       }
-      const nextTabId = response.tabId || activeTabId || null;
+      const nextTabId = response.tabId || ctx?.tabId || activeTabId || null;
       setActiveTabId(nextTabId);
       setDetection(response.result);
       setObserving(Boolean(response.observing));
       setFillResults([]);
       setAiAnswers([]);
       setLastSummary(null);
-      await syncScanWithSession(response.result, nextTabId, pageContext?.url);
+      await syncScanWithSession(response.result, nextTabId, ctx?.url);
+      if (nextTabId) {
+        await persistTabSnapshot(nextTabId, {
+          url: ctx?.url || '',
+          origin: ctx?.origin || null,
+          detection: response.result,
+          fillResults: [],
+          aiAnswers: [],
+          lastSummary: null,
+        });
+      }
+      await refreshHistory(ctx?.url || '');
     } finally {
       setBusy(null);
     }
@@ -388,6 +586,21 @@ export default function FillScreen({
       return { ok: true, answers: [] };
     }
 
+    const cleanPageKey = sanitizeStepUrl(pageContext?.url || detection?.stepInfo?.sanitizedUrl || '');
+    const questionSig = questions
+      .map((q) => `${q.fieldId}:${q.label}`)
+      .sort()
+      .join('|');
+    const cacheKey = `${userId}::${cleanPageKey}::${questionSig}`;
+    if (
+      aiDraftCacheRef.current.key === cacheKey &&
+      Array.isArray(aiDraftCacheRef.current.answers) &&
+      aiDraftCacheRef.current.answers.length > 0
+    ) {
+      setAiAnswers(aiDraftCacheRef.current.answers);
+      return { ok: true, answers: aiDraftCacheRef.current.answers, cached: true };
+    }
+
     let jobContext = {
       jobTitle: detection?.jobTitle || mpSessionRef.current?.jobTitle || '',
       companyName: detection?.companyName || mpSessionRef.current?.companyName || '',
@@ -422,6 +635,7 @@ export default function FillScreen({
     }
 
     const answers = aiRes.data?.answers || [];
+    aiDraftCacheRef.current = { key: cacheKey, answers };
     setAiAnswers(answers);
     return { ok: true, answers };
   };
@@ -434,9 +648,7 @@ export default function FillScreen({
     try {
       const res = await fetchAiDraftsForCurrentPage(computedPlan);
       if (!res.ok) {
-        if (res.status === 401) {
-          return;
-        }
+        if (res.status === 401) return;
         setErrorMessage(res.error);
         return;
       }
@@ -456,7 +668,6 @@ export default function FillScreen({
     setErrorMessage('');
     setInfoMessage('');
 
-    // Hard safety gate: never autofill before explicit first-run consent.
     if (!consentGranted) {
       setErrorMessage('Please accept autofill consent before filling fields.');
       return;
@@ -472,7 +683,8 @@ export default function FillScreen({
       return;
     }
 
-    if (!activeTabId) {
+    const targetTabId = activeTabIdRef.current;
+    if (!targetTabId) {
       setErrorMessage('Active browser tab is unavailable.');
       return;
     }
@@ -481,7 +693,7 @@ export default function FillScreen({
     try {
       let activeSession = await syncScanWithSession(
         detection,
-        activeTabId,
+        targetTabId,
         pageContext?.url
       );
       if (
@@ -496,40 +708,128 @@ export default function FillScreen({
       }
 
       let effectivePlan = computedPlan;
+      let latestAiAnswers = aiAnswers;
       if (aiAutoFillEnabled && selectEligibleAiQuestions(computedPlan).length > 0) {
         const aiDrafts = await fetchAiDraftsForCurrentPage(computedPlan);
         if (aiDrafts.ok) {
+          latestAiAnswers = aiDrafts.answers;
           effectivePlan = mergeAiAnswersIntoPlan(computedPlan, aiDrafts.answers);
         } else if (aiDrafts.status === 401) {
           return;
         } else {
-          setInfoMessage(
-            `${aiDrafts.error} Standard profile fields were still filled.`
-          );
+          setInfoMessage(`${aiDrafts.error} Standard profile fields were still filled.`);
         }
       }
 
       const payload = buildDirectAutofillPayload(effectivePlan, {
         allowAiAnswers: aiAutoFillEnabled,
       });
-      const res = await executeAutofillOnTab(activeTabId, payload);
+      const res = await executeAutofillOnTab(targetTabId, payload);
       if (!res.ok) {
         setErrorMessage(res.error || 'Autofill failed.');
         return;
       }
 
+      // Guard against user switching tabs mid-execution.
+      if (activeTabIdRef.current !== targetTabId) {
+        return;
+      }
+
+      const results = res.results || [];
+      const summary = res.summary || null;
+
       if (mpSessionRef.current && currentStepKey) {
         const updatedSession = recordStepFillOutcome(
           mpSessionRef.current,
           currentStepKey,
-          res.results || [],
+          results,
+          { stoppedEarly: Boolean(summary?.stoppedEarly) }
+        );
+        await commitSession(updatedSession);
+      }
+
+      setFillResults(results);
+      setLastSummary(summary);
+      await persistTabSnapshot(targetTabId, {
+        url: pageContext?.url || '',
+        origin: pageContext?.origin || null,
+        detection,
+        fillResults: results,
+        aiAnswers: latestAiAnswers,
+        lastSummary: summary,
+      });
+
+      const isFinal =
+        Boolean(detection?.stepInfo?.hasSubmitControl) &&
+        !detection?.stepInfo?.hasNextControl;
+      const appStatus = summary?.stoppedEarly
+        ? 'incomplete'
+        : isFinal
+          ? 'ready_to_submit'
+          : results.some((r) => r.verified)
+            ? 'completed'
+            : 'failed';
+      await recordHistorySnapshot({
+        planSnapshot: effectivePlan,
+        resultsSnapshot: results,
+        status: appStatus,
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleApplyLastApplication = async (selectedItems) => {
+    const targetTabId = activeTabIdRef.current;
+    if (!targetTabId || !consentGranted || !Array.isArray(selectedItems) || selectedItems.length === 0) {
+      return;
+    }
+
+    setErrorMessage('');
+    setInfoMessage('');
+    setBusy('fill');
+    try {
+      const payload = selectedItems.map((item) => ({
+        fieldId: item.fieldId,
+        label: item.label,
+        expectedType: item.expectedType || '',
+        expectedName: item.expectedName || '',
+        expectedLabel: item.expectedLabel || item.label || '',
+        matchSource: item.matchSource || null,
+        approved: true,
+        value: item.value,
+        allowOverwrite: false,
+        reason: 'Reused from your previous application (user confirmed).',
+      }));
+      const res = await executeAutofillOnTab(targetTabId, payload);
+      if (!res.ok) {
+        setErrorMessage(res.error || 'Could not apply reusable fields.');
+        return;
+      }
+
+      const incoming = res.results || [];
+      setFillResults((prev) => {
+        const ids = new Set(incoming.map((r) => r.fieldId));
+        return [...prev.filter((r) => !ids.has(r.fieldId)), ...incoming];
+      });
+      setLastSummary(res.summary || null);
+      setInfoMessage(`Applied ${res.summary?.filled || 0} reusable field(s) from your last application.`);
+
+      if (mpSessionRef.current && currentStepKey) {
+        const updatedSession = recordStepFillOutcome(
+          mpSessionRef.current,
+          currentStepKey,
+          incoming,
           { stoppedEarly: Boolean(res.summary?.stoppedEarly) }
         );
         await commitSession(updatedSession);
       }
 
-      setFillResults(res.results || []);
-      setLastSummary(res.summary || null);
+      await recordHistorySnapshot({
+        planSnapshot: computedPlan,
+        resultsSnapshot: incoming,
+        status: 'in_progress',
+      });
     } finally {
       setBusy(null);
     }
@@ -540,9 +840,10 @@ export default function FillScreen({
       detection?.jobTitle || mpSessionRef.current?.jobTitle || '',
       detection?.companyName || mpSessionRef.current?.companyName || '',
     ].filter(Boolean);
-    const jobContextHint = contextParts.length === 2
-      ? `${contextParts[0]} @ ${contextParts[1]}`
-      : contextParts[0] || '';
+    const jobContextHint =
+      contextParts.length === 2
+        ? `${contextParts[0]} @ ${contextParts[1]}`
+        : contextParts[0] || '';
 
     const res = await createAnswerMemory({
       questionText,
@@ -563,12 +864,13 @@ export default function FillScreen({
   };
 
   const handleInlineFill = async (item, value, { saveToMemory = false } = {}) => {
-    if (!activeTabId) return;
+    const targetTabId = activeTabIdRef.current;
+    if (!targetTabId) return;
     if (onClearGlobalBanners) onClearGlobalBanners();
     setErrorMessage('');
     setBusyFieldId(item.fieldId);
     try {
-      const res = await executeAutofillOnTab(activeTabId, [
+      const res = await executeAutofillOnTab(targetTabId, [
         {
           fieldId: item.fieldId,
           label: item.label,
@@ -617,7 +919,8 @@ export default function FillScreen({
   };
 
   const handleExecutePreview = async () => {
-    if (!reviewPlan || !activeTabId || !consentGranted) {
+    const targetTabId = activeTabIdRef.current;
+    if (!reviewPlan || !targetTabId || !consentGranted) {
       return;
     }
 
@@ -637,48 +940,62 @@ export default function FillScreen({
         reason: item.reason,
       }));
 
-      const res = await executeAutofillOnTab(activeTabId, payload);
+      const res = await executeAutofillOnTab(targetTabId, payload);
       if (!res.ok) {
         setErrorMessage(res.error || 'Autofill failed.');
         return;
       }
 
+      const results = res.results || [];
       if (mpSessionRef.current && reviewStepKey) {
         const updatedSession = recordStepFillOutcome(
           mpSessionRef.current,
           reviewStepKey,
-          res.results || [],
+          results,
           { stoppedEarly: Boolean(res.summary?.stoppedEarly) }
         );
         await commitSession(updatedSession);
       }
 
-      setFillResults(res.results || []);
+      setFillResults(results);
       setLastSummary(res.summary || null);
       setReviewPlan(null);
       setReviewStepKey(null);
+      await persistTabSnapshot(targetTabId, {
+        url: pageContext?.url || '',
+        detection,
+        fillResults: results,
+        lastSummary: res.summary || null,
+      });
+      await recordHistorySnapshot({
+        planSnapshot: reviewPlan,
+        resultsSnapshot: results,
+        status: res.summary?.stoppedEarly ? 'incomplete' : 'ready_to_submit',
+      });
     } finally {
       setBusy(null);
     }
   };
 
   const handleHighlightField = async (fieldId) => {
-    if (!activeTabId) return;
-    const res = await focusFieldOnTab(activeTabId, fieldId);
+    const targetTabId = activeTabIdRef.current;
+    if (!targetTabId) return;
+    const res = await focusFieldOnTab(targetTabId, fieldId);
     if (!res.ok) {
       setErrorMessage('Could not locate that field on the page. Try Rescan page.');
     }
   };
 
   const handleCheckNextStep = async () => {
-    if (!activeTabId) return;
+    const targetTabId = activeTabIdRef.current;
+    if (!targetTabId) return;
     setErrorMessage('');
     setInfoMessage('');
     setBusy('transition');
     try {
       const prevFingerprint = currentStepKey || '';
       const response = await waitForStepTransitionOnTab(
-        activeTabId,
+        targetTabId,
         prevFingerprint,
         { timeoutMs: 3500 }
       );
@@ -689,7 +1006,7 @@ export default function FillScreen({
       if (response.result?.ok) {
         setDetection(response.result);
         setObserving(Boolean(response.observing));
-        await syncScanWithSession(response.result, activeTabId, pageContext?.url);
+        await syncScanWithSession(response.result, targetTabId, pageContext?.url);
       }
       if (response.changed) {
         setFillResults([]);
@@ -705,9 +1022,10 @@ export default function FillScreen({
   };
 
   const handleStopSession = async () => {
+    const targetTabId = activeTabIdRef.current;
     setBusy('stop');
     try {
-      await stopAutofillOnTab(activeTabId);
+      await stopAutofillOnTab(targetTabId);
       await stopActivePageDetection();
       setObserving(false);
       if (mpSessionRef.current) {
@@ -715,7 +1033,7 @@ export default function FillScreen({
           setSessionStatus(mpSessionRef.current, MULTIPAGE_SESSION_STATUS.PAUSED)
         );
       }
-      setInfoMessage('Session paused. Progress is saved.');
+      setInfoMessage('Automation paused. Progress is saved for this tab.');
     } finally {
       setBusy(null);
     }
@@ -730,7 +1048,7 @@ export default function FillScreen({
         setErrorMessage(response.error || 'Unable to resume on this page.');
         return;
       }
-      const nextTabId = response.tabId || activeTabId || null;
+      const nextTabId = response.tabId || activeTabIdRef.current || null;
       setActiveTabId(nextTabId);
       setDetection(response.result);
       setObserving(Boolean(response.observing));
@@ -749,6 +1067,7 @@ export default function FillScreen({
   };
 
   const handleTakeMeThere = async () => {
+    const targetTabId = activeTabIdRef.current;
     setErrorMessage('');
     setInfoMessage('');
     const target = findNextAttentionTarget(mpSessionRef.current);
@@ -758,15 +1077,15 @@ export default function FillScreen({
         : detection?.stepInfo?.hasSubmitControl
           ? 'submit'
           : null;
-      if (fallback && activeTabId) {
-        await focusNavigationControlOnTab(activeTabId, fallback);
+      if (fallback && targetTabId) {
+        await focusNavigationControlOnTab(targetTabId, fallback);
       }
       return;
     }
     if (target.kind === 'field') {
-      await focusFieldOnTab(activeTabId, target.fieldId);
+      await focusFieldOnTab(targetTabId, target.fieldId);
     } else if (target.kind === 'control') {
-      const res = await focusNavigationControlOnTab(activeTabId, target.controlType);
+      const res = await focusNavigationControlOnTab(targetTabId, target.controlType);
       if (res.ok) {
         setInfoMessage(`Highlighted "${target.label}". Click it manually when ready.`);
       }
@@ -774,10 +1093,11 @@ export default function FillScreen({
   };
 
   const handleNavigateToStep = async (stepKey) => {
+    const targetTabId = activeTabIdRef.current;
     const target = findNextAttentionTarget(mpSessionRef.current, stepKey);
-    if (!target || target.kind !== 'navigate_url' || !activeTabId) return;
+    if (!target || target.kind !== 'navigate_url' || !targetTabId) return;
     const navRes = await navigateTabToSavedStep(
-      activeTabId,
+      targetTabId,
       target.url,
       mpSessionRef.current?.origin
     );
@@ -787,8 +1107,8 @@ export default function FillScreen({
   };
 
   const handleEndSession = async () => {
-    if (activeTabId) {
-      await clearMultiPageSession(activeTabId);
+    if (activeTabIdRef.current) {
+      await clearMultiPageSession(activeTabIdRef.current);
     }
     mpSessionRef.current = null;
     setMpSession(null);
@@ -797,7 +1117,7 @@ export default function FillScreen({
   };
 
   if (initializing) {
-    return <LoadingState message="Scanning active page..." />;
+    return <LoadingState message="Checking active tab..." />;
   }
 
   if (reviewPlan) {
@@ -827,7 +1147,7 @@ export default function FillScreen({
             )
           }
           onExecute={handleExecutePreview}
-          onStop={() => stopAutofillOnTab(activeTabId)}
+          onStop={() => stopAutofillOnTab(activeTabIdRef.current)}
           onHighlightField={handleHighlightField}
           onCancel={() => {
             setReviewPlan(null);
@@ -841,21 +1161,32 @@ export default function FillScreen({
   const displayDomain = detection?.domain || pageContext?.domain || null;
   const companyName = detection?.companyName || mpSession?.companyName || null;
   const jobTitle = detection?.jobTitle || mpSession?.jobTitle || null;
+  const cleanUrl = sanitizeStepUrl(pageContext?.url || detection?.stepInfo?.sanitizedUrl || '');
   const headline =
     jobTitle && companyName
       ? `${companyName} · ${jobTitle}`
-      : jobTitle || companyName || displayDomain || 'No active job page';
+      : jobTitle || companyName || displayDomain || 'Home';
 
   const isBrowserPage = pageContext?.pageType === 'browser_page';
-  const hasDetectedFields = Boolean(
-    detection?.fields?.length || detection?.unsupportedFields?.length
-  );
+  const isUnavailableTab = pageContext?.pageType === 'unavailable';
+  const hasEditableFields = Boolean(detection?.fields?.length);
+  const hasUnsupportedOnly =
+    !hasEditableFields && Boolean(detection?.unsupportedFields?.length);
+  const hasDetectedFields = hasEditableFields || hasUnsupportedOnly;
   const readyCount = autoFillItems.length;
   const needsCount = partitioned.needsInput.length;
   const filledCount = partitioned.filled.length;
+  const skippedCount = partitioned.skipped.length;
   const isFinalStep =
     Boolean(detection?.stepInfo?.hasSubmitControl) &&
     !detection?.stepInfo?.hasNextControl;
+  const isJobDetected = Boolean(detection?.isApplicationPage || hasEditableFields);
+  const isFillingActive = busy === 'fill' || busy === 'ai';
+  const isCompletionState = Boolean(
+    lastSummary && !isFillingActive && (filledCount > 0 || skippedCount > 0)
+  );
+  const totalTracked = Math.max(1, filledCount + needsCount + skippedCount);
+  const fillProgressPct = Math.min(100, Math.round((filledCount / totalTracked) * 100));
 
   return (
     <div className="space-y-2.5">
@@ -870,44 +1201,54 @@ export default function FillScreen({
           <IconGlobe className="h-3.5 w-3.5 shrink-0 text-slate-500" />
           <div className="min-w-0">
             <p className="truncate text-[11px] font-semibold text-slate-900">{headline}</p>
-            {displayDomain && (jobTitle || companyName) && (
-              <p className="truncate text-[10px] text-slate-500">{displayDomain}</p>
+            {(displayDomain || cleanUrl) && (
+              <p className="truncate text-[10px] text-slate-500">
+                {displayDomain && (jobTitle || companyName)
+                  ? displayDomain
+                  : cleanUrl || displayDomain}
+              </p>
             )}
           </div>
         </div>
-        <StatusBadge
-          label={
-            detection?.isApplicationPage
-              ? 'Form found'
-              : hasDetectedFields
-                ? 'Fields found'
-                : 'No form'
-          }
-          tone={
-            detection?.isApplicationPage
-              ? 'emerald'
-              : hasDetectedFields
-                ? 'amber'
-                : 'slate'
-          }
-        />
+        <div className="flex shrink-0 items-center gap-1.5">
+          <StatusBadge
+            label={
+              isCompletionState
+                ? 'Review'
+                : isFillingActive
+                  ? 'Filling'
+                  : isJobDetected
+                    ? 'Job detected'
+                    : hasUnsupportedOnly
+                      ? 'Manual only'
+                      : 'No form'
+            }
+            tone={
+              isCompletionState
+                ? 'emerald'
+                : isFillingActive
+                  ? 'indigo'
+                  : isJobDetected
+                    ? 'emerald'
+                    : hasUnsupportedOnly
+                      ? 'amber'
+                      : 'slate'
+            }
+          />
+        </div>
       </div>
 
-      {/* Slim onboarding prompt only when resume or profile is still empty */}
-      {(!hasResume || completion.percent === 0) && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-[10px] text-amber-800">
-          <span>
-            {!hasResume
-              ? 'Upload your resume to unlock maximum autofill.'
-              : 'Complete your profile for more automatic matches.'}
-          </span>
-          <button
-            type="button"
-            onClick={() => onNavigate('profile')}
-            className="shrink-0 font-semibold underline hover:text-amber-900"
-          >
-            Set up
-          </button>
+      {/* Duplicate Application Warning (informational only — never blocks user) */}
+      {existingAppMatch && !isCompletionState && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[10px] leading-snug text-amber-900"
+        >
+          <span className="font-semibold">Previously visited:</span>{' '}
+          {existingAppMatch.jobTitle || existingAppMatch.domain || 'This role'}
+          {existingAppMatch.date ? ` (${new Date(existingAppMatch.date).toLocaleDateString()})` : ''}
+          {existingAppMatch.filledCount > 0 ? ` · ${existingAppMatch.filledCount} filled` : ''}.
+          Review before applying again.
         </div>
       )}
 
@@ -916,7 +1257,33 @@ export default function FillScreen({
         <FirstRunConsentCard busy={busy !== null} onAccept={onAcceptConsent} />
       )}
 
-      {/* Multi-Page Progress (only shown when multi-page form or session exists) */}
+      {/* State A: Restricted or not-yet-granted tab */}
+      {isBrowserPage || isUnavailableTab ? (
+        <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-center">
+          <p className="text-xs font-medium text-slate-800">
+            {isBrowserPage
+              ? 'No job application on this page'
+              : 'Grant access to inspect this tab'}
+          </p>
+          <p className="text-[10px] leading-snug text-slate-500">
+            {isBrowserPage
+              ? 'Chrome restricts extensions on internal browser pages. Switch to a job application tab.'
+              : 'Autofy uses least-privilege activeTab permission. Click the Autofy toolbar icon or Scan this tab.'}
+          </p>
+          {!isBrowserPage && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={handleRescan}
+              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+            >
+              {busy === 'scan' ? 'Scanning...' : 'Scan this tab'}
+            </button>
+          )}
+        </section>
+      ) : null}
+
+      {/* State C: Application In Progress / Multi-Page Tracking */}
       <MultiPageProgressCard
         session={mpSession}
         stepInfo={detection?.stepInfo || null}
@@ -929,96 +1296,175 @@ export default function FillScreen({
         onEndSession={handleEndSession}
       />
 
-      {/* Primary Action Card */}
-      {isBrowserPage ? (
-        <section className="rounded-xl border border-slate-200 bg-white p-3.5 text-center">
-          <p className="text-xs font-medium text-slate-700">
-            Open a job application tab to autofill.
-          </p>
-          <p className="mt-1 text-[10px] text-slate-400">
-            Chrome restricts extensions on browser system pages.
-          </p>
-        </section>
-      ) : !hasDetectedFields ? (
-        <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-center">
-          <p className="text-xs font-medium text-slate-700">
-            No editable application fields detected yet.
-          </p>
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={handleRescan}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-          >
-            {busy === 'scan' ? 'Scanning...' : 'Scan page again'}
-          </button>
-        </section>
-      ) : (
-        consentGranted && (
-          <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5">
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <span className="font-medium text-slate-800">
-                {lastSummary
-                  ? `${filledCount} filled · ${needsCount} need input`
-                  : `${readyCount} ready to fill · ${needsCount} need input`}
-              </span>
-              {detection?.stepInfo?.captchaDetected && (
-                <StatusBadge label="CAPTCHA" tone="amber" dot={false} />
-              )}
-            </div>
-
-            {readyCount > 0 || (aiAutoFillEnabled && eligibleAiQuestions.length > 0) ? (
+      {/* State B / C / D: Job Detected, In Progress, Nothing to Fill, or Completion / Review */}
+      {!isBrowserPage && !isUnavailableTab && (
+        !hasDetectedFields ? (
+          <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-center">
+            <p className="text-xs font-medium text-slate-800">
+              No job application detected
+            </p>
+            <p className="text-[10px] text-slate-500">
+              Open a job listing or application form, then scan to detect fields.
+            </p>
+            <div className="flex justify-center gap-1.5 pt-0.5">
               <button
                 type="button"
                 disabled={busy !== null}
-                onClick={handlePrimaryAutofill}
-                className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
+                onClick={handleRescan}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
               >
-                {busy === 'fill'
-                  ? aiAutoFillEnabled && eligibleAiQuestions.length > 0
-                    ? 'Filling & drafting AI...'
-                    : 'Filling page...'
-                  : busy === 'prepare'
-                    ? 'Opening review...'
-                    : effectiveMode === 'ask_first'
-                      ? `Review & Fill (${readyCount})`
-                      : aiAutoFillEnabled && eligibleAiQuestions.length > 0
-                        ? `Autofill Page (${readyCount + eligibleAiQuestions.length})`
-                        : `Autofill Page (${readyCount})`}
+                {busy === 'scan' ? 'Scanning...' : 'Scan page'}
               </button>
-            ) : (
-              <p className="rounded-lg bg-emerald-50/70 px-2.5 py-2 text-[10px] font-medium text-emerald-800">
-                {needsCount === 0
-                  ? 'All supported fields are filled. Review the page and submit manually.'
-                  : 'Automatic fields are complete. Finish the items below.'}
-              </p>
-            )}
-
-            {aiOptedIn &&
-              effectiveMode === 'ask_first' &&
-              eligibleAiQuestions.length > 0 && (
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={handleDraftAiAnswersOnly}
-                  className="w-full rounded-lg border border-indigo-200 bg-indigo-50/50 px-3 py-1.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-60"
-                >
-                  {busy === 'ai'
-                    ? 'Drafting AI answers...'
-                    : `Draft AI answers for review (${eligibleAiQuestions.length})`}
-                </button>
-              )}
-
-            <p className="text-center text-[10px] text-slate-500">
-              {isFinalStep
-                ? 'Final step — review carefully and click Submit manually.'
-                : 'Autofy never clicks Next or Submit automatically.'}
+              <button
+                type="button"
+                onClick={() => onNavigate('docs')}
+                className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-1.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
+              >
+                Analyze JD
+              </button>
+            </div>
+          </section>
+        ) : hasUnsupportedOnly ? (
+          <section className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 text-center">
+            <p className="text-xs font-semibold text-amber-900">
+              Nothing to fill automatically on this page
+            </p>
+            <p className="text-[10px] text-amber-800">
+              Only custom or unsupported controls were detected. Complete them manually below.
             </p>
           </section>
+        ) : (
+          consentGranted && (
+            <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5">
+              {/* Compact counters */}
+              <div className="grid grid-cols-3 gap-1.5 text-center">
+                <div className="rounded-lg bg-emerald-50/70 py-1.5">
+                  <p className="text-xs font-semibold text-emerald-700">{filledCount}</p>
+                  <p className="text-[10px] text-emerald-700">Filled</p>
+                </div>
+                <div className="rounded-lg bg-indigo-50/70 py-1.5">
+                  <p className="text-xs font-semibold text-indigo-700">
+                    {lastSummary ? needsCount : readyCount + (aiAutoFillEnabled ? eligibleAiQuestions.length : 0)}
+                  </p>
+                  <p className="text-[10px] text-indigo-700">
+                    {lastSummary ? 'Pending' : 'Ready'}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-slate-100 py-1.5">
+                  <p className="text-xs font-semibold text-slate-700">{skippedCount}</p>
+                  <p className="text-[10px] text-slate-600">Skipped</p>
+                </div>
+              </div>
+
+              {(isFillingActive || isCompletionState) && (
+                <div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        isCompletionState ? 'bg-emerald-600' : 'bg-indigo-600'
+                      }`}
+                      style={{ width: `${isFillingActive ? Math.max(20, fillProgressPct) : fillProgressPct}%` }}
+                    />
+                  </div>
+                  <p className="mt-1 text-[10px] text-slate-500">
+                    {isFillingActive
+                      ? busy === 'ai'
+                        ? 'Drafting grounded answers from your verified profile and resume...'
+                        : 'Filling and verifying supported fields on the active tab...'
+                      : isFinalStep
+                        ? 'Final review — check every field on the page and click Submit manually.'
+                        : `${filledCount} verified, ${skippedCount} skipped. Review remaining items below.`}
+                  </p>
+                </div>
+              )}
+
+              {/* Primary actions */}
+              {isFillingActive ? (
+                <button
+                  type="button"
+                  onClick={handleStopSession}
+                  className="w-full rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 transition hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                >
+                  Stop automation
+                </button>
+              ) : readyCount > 0 || (aiAutoFillEnabled && eligibleAiQuestions.length > 0) ? (
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={handlePrimaryAutofill}
+                    className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
+                  >
+                    {busy === 'prepare'
+                      ? 'Opening review...'
+                      : effectiveMode === 'ask_first'
+                        ? `Review & Fill (${readyCount})`
+                        : aiAutoFillEnabled && eligibleAiQuestions.length > 0
+                          ? `Fill Application (${readyCount + eligibleAiQuestions.length})`
+                          : `Fill Application (${readyCount})`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => onNavigate('docs')}
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50"
+                  >
+                    Analyze &amp; Prepare Docs
+                  </button>
+                </div>
+              ) : (
+                <p className="rounded-lg bg-emerald-50/70 px-2.5 py-2 text-[10px] font-medium text-emerald-800">
+                  {needsCount === 0
+                    ? 'All supported fields are filled. Review the page and submit manually.'
+                    : 'Automatic fields are complete. Finish the items needing input below.'}
+                </p>
+              )}
+
+              {aiOptedIn &&
+                effectiveMode === 'ask_first' &&
+                eligibleAiQuestions.length > 0 &&
+                !isFillingActive && (
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={handleDraftAiAnswersOnly}
+                    className="w-full rounded-lg border border-indigo-200 bg-indigo-50/50 px-3 py-1.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-60"
+                  >
+                    {busy === 'ai'
+                      ? 'Drafting AI answers...'
+                      : `Draft AI answers for review (${eligibleAiQuestions.length})`}
+                  </button>
+                )}
+
+              <div className="flex items-center justify-between text-[10px] text-slate-500">
+                <span>
+                  {detection?.stepInfo?.captchaDetected
+                    ? 'CAPTCHA detected — complete manually.'
+                    : 'Never clicks Next or Submit.'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowHomeOverview((prev) => !prev)}
+                  className="font-medium text-indigo-600 hover:text-indigo-700"
+                >
+                  {showHomeOverview ? 'Hide Home' : 'Recent & Ready'}
+                </button>
+              </div>
+            </section>
+          )
         )
       )}
 
-      {/* Attention Queue (only missing, ambiguous, sensitive, open-ended, failed & unsupported fields) */}
+      {/* Last Application Reuse (only when a new job form is detected and safe reusable data exists) */}
+      {consentGranted && hasEditableFields && reusePreview && (
+        <LastApplicationReuseCard
+          preview={reusePreview}
+          busy={busy !== null}
+          onApplySelected={handleApplyLastApplication}
+        />
+      )}
+
+      {/* Attention Queue */}
       {consentGranted && partitioned.needsInput.length > 0 && (
         <NeedsInputList
           items={partitioned.needsInput}
@@ -1044,6 +1490,17 @@ export default function FillScreen({
           onSaveFilledToMemory={(item) =>
             handleSaveToMemory(item.label, item.value, 'user_approved')
           }
+        />
+      )}
+
+      {/* State A: HOME Overview — always shown on non-job pages or toggled on job pages */}
+      {(!isJobDetected || showHomeOverview) && (
+        <HomeOverviewCard
+          hasResume={hasResume}
+          profilePercent={completion.percent}
+          recentApplications={recentApps}
+          onNavigate={onNavigate}
+          onDeleteApplication={handleDeleteHistory}
         />
       )}
     </div>

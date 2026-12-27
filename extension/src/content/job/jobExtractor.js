@@ -1,14 +1,20 @@
 const MAX_EXTRACTED_JD_LENGTH = 20000;
 
 const JD_CONTAINER_SELECTORS = [
+  '[data-automation-id="jobPostingDescription"]',
+  '[data-ui="job-description"]',
+  '[data-qa="job-description"]',
   '[data-testid*="job-description"]',
   '[data-testid*="jobDescription"]',
   '#job-description',
   '#jobDescriptionText',
+  '.job__description',
   '.job-description',
   '[class*="job-description"]',
   '[class*="jobDescription"]',
   '[class*="posting-description"]',
+  '.posting-page',
+  '#content .content',
   'main',
   'article',
 ];
@@ -27,6 +33,14 @@ function stripHtmlTagsToText(html) {
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return code >= 32 && code <= 0x10ffff ? String.fromCodePoint(code) : ' ';
+    })
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/[ \t]{2,}/g, ' ')

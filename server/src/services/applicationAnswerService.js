@@ -57,7 +57,7 @@ export async function generateApplicationAnswers(
     jobTitle: jobContext.jobTitle || analysisDoc?.jobInfo?.jobTitle || '',
     companyName: jobContext.companyName || analysisDoc?.jobInfo?.companyName || '',
     location: jobContext.location || analysisDoc?.jobInfo?.location || '',
-    jobDescription: jobContext.jobDescription || analysisDoc?.jobDescriptionExcerpt || '',
+    jobDescription: jobContext.jobDescription || analysisDoc?.rawDescriptionExcerpt || '',
   };
 
   const snapshot = buildVerifiedCandidateSnapshot(

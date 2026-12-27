@@ -21,10 +21,14 @@
     "service_worker": "background/serviceWorker.js",
     "type": "module"
   },
+  "side_panel": {
+    "default_path": "index.html?view=sidepanel"
+  },
   "permissions": [
     "activeTab",
     "identity",
     "scripting",
+    "sidePanel",
     "storage"
   ],
   "host_permissions": [

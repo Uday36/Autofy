@@ -13,6 +13,13 @@ function nodeContainsRelevantElement(node) {
 
 function isRelevantMutation(mutation) {
   if (mutation.type === 'attributes') {
+    // Ignore outline style updates applied transiently by Autofy's "Find" highlight.
+    if (
+      mutation.attributeName === 'style' &&
+      mutation.target?.getAttribute?.('data-autofy-highlight') === '1'
+    ) {
+      return false;
+    }
     if (STEP_ATTRIBUTE_NAMES.has(mutation.attributeName)) {
       return true;
     }

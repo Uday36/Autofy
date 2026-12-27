@@ -3,6 +3,19 @@ import { verifyPhoneValue } from './phoneHelper.js';
 export const DEFAULT_INITIAL_SETTLE_MS = 20;
 export const DEFAULT_CONFIRM_DELAY_MS = 180;
 
+export function detectValidationError(el) {
+  if (!el) return null;
+  if (el.getAttribute?.('aria-invalid') === 'true') {
+    const msg = String(el.validationMessage || '').trim();
+    return msg || 'Page marked this field invalid after fill.';
+  }
+  if (el.validity && el.validity.valid === false) {
+    const msg = String(el.validationMessage || '').trim();
+    return msg || 'Value failed native form validation.';
+  }
+  return null;
+}
+
 function checkElementValueOnce(
   el,
   expectedValue,
@@ -33,13 +46,33 @@ function checkElementValueOnce(
   const expectedStr = String(expectedValue ?? '');
 
   if (isPhone) {
-    return verifyPhoneValue(actualValue, expectedStr, rawExpected || expectedStr, {
+    const phoneCheck = verifyPhoneValue(actualValue, expectedStr, rawExpected || expectedStr, {
       hasCountryCodeSibling,
       detectedCountryCode,
     });
+    if (!phoneCheck.verified) return phoneCheck;
+    const validationErr = detectValidationError(el);
+    if (validationErr) {
+      return {
+        verified: false,
+        validationError: true,
+        actualValue,
+        reason: validationErr,
+      };
+    }
+    return phoneCheck;
   }
 
   if (actualValue === expectedStr || actualValue.trim() === expectedStr.trim()) {
+    const validationErr = detectValidationError(el);
+    if (validationErr) {
+      return {
+        verified: false,
+        validationError: true,
+        actualValue,
+        reason: validationErr,
+      };
+    }
     return { verified: true, actualValue };
   }
 

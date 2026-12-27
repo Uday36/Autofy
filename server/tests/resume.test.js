@@ -437,4 +437,29 @@ describe('Resume API route authorization', () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  it('recognizes extended resume section headings without inventing data', () => {
+    const sample = [
+      'Jane Doe',
+      'jane@example.com',
+      '',
+      'Work Summary',
+      'Backend developer focused on APIs.',
+      '',
+      'Technical Expertise',
+      'Node.js, Express, MongoDB',
+      '',
+      'Educational Background',
+      'B.Tech Computer Science, State University',
+      '',
+      'Projects & Internships',
+      '- Autofy Chrome Extension',
+    ].join('\n');
+
+    const { parsedData } = parseResumeText(sample);
+    assert.match(parsedData.summary, /Backend developer/i);
+    assert.deepEqual(parsedData.skills, ['Node.js', 'Express', 'MongoDB']);
+    assert.equal(parsedData.education.length, 1);
+    assert.equal(parsedData.projects.length, 1);
+  });
 });

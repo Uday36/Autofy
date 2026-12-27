@@ -111,8 +111,10 @@ describe('Phase 12 Manifest V3 least-privilege, secret hygiene & exports', () =>
       'activeTab',
       'identity',
       'scripting',
+      'sidePanel',
       'storage',
     ]);
+    assert.equal(manifest.side_panel?.default_path, 'index.html?view=sidepanel');
     assert.equal(
       (manifest.host_permissions || []).some((p) => p.includes('<all_urls>') || p === '*://*/*'),
       false

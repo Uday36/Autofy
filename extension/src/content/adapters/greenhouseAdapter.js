@@ -14,6 +14,10 @@ export const greenhouseAdapter = Object.freeze({
   matches(url = '') {
     return /(?:^|\.)greenhouse\.io$/i.test(extractHost(url));
   },
+  atsHints: Object.freeze({
+    adjacentCountryCombobox: true,
+    note: 'Greenhouse often pairs phone numbers with an adjacent Country combobox.',
+  }),
   scan(context) {
     return scanDocumentForms({ ...context, adapterId: 'greenhouse-generic' });
   },

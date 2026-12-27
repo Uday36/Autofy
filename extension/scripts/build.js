@@ -48,13 +48,15 @@ async function verifyReleaseBundleHasNoLocalhost() {
   const distDir = path.resolve(extensionRoot, 'dist');
   const targets = [
     path.join(distDir, 'manifest.json'),
+    path.join(distDir, 'index.html'),
     path.join(distDir, 'background/serviceWorker.js'),
+    path.join(distDir, 'content/contentScript.js'),
   ];
   const assetsDir = path.join(distDir, 'assets');
   try {
     const entries = await fs.readdir(assetsDir);
     for (const name of entries) {
-      if (name.endsWith('.js')) {
+      if (name.endsWith('.js') || name.endsWith('.css')) {
         targets.push(path.join(assetsDir, name));
       }
     }

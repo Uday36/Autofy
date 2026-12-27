@@ -1,50 +1,55 @@
-# Autofy — AI Job Application Assistant (v1.0.0)
+# Autofy — Personal AI Job Application Assistant (v1.0.0)
 
-Chrome Manifest V3 extension (React + Vite + Tailwind CSS + JavaScript) backed by a Node.js + Express + MongoDB Atlas REST API.
+Zero-budget Chrome Manifest V3 extension (React + Vite + Tailwind CSS + JavaScript) backed by a Node.js + Express + MongoDB Atlas REST API deployed on Render's free tier.
 
-## Completed Phases (1–12)
+- **Production Backend:** `https://autofy-api-c94a.onrender.com`
+- **Production Extension Package:** `Autofy-Personal-Release-v1.0.0.zip` (built from `extension/dist`)
+- **Current Chrome Extension ID:** `dffcbapgnplmdaalbgegmljbjhcdehnf`
+- **Storage Driver (Production):** MongoDB Atlas GridFS (`RESUME_STORAGE_PROVIDER=gridfs`, private streams only, no payment card required)
+- **Storage Driver (Local Dev):** Local disk (`server/storage/resumes`)
 
-1. **Project Foundation** — Monorepo, Helmet, explicit CORS, rate limiting, live `/api/health`.
-2. **Authentication** — Google OAuth 2.0 (PKCE `S256` + `state`), Email OTP via Resend, rotating refresh tokens with reuse detection, `TRUSTED_CONTEXTS` storage.
-3. **Resume Upload & Parsing** — Private local storage, PDF/DOCX extraction (`pdfjs-dist`, `mammoth`), safe replacement & download.
-4. **Smart Professional Profile** — Section-safe MongoDB profile, data-origin tracking (`resume`, `manual`, `user_confirmed`), non-destructive resume sync comparison.
-5. **Extension Interface** — Compact `390×560px` popup with Home, Assist, Resume, Profile, and Settings tabs.
-6. **Form Detection Engine** — Read-only on-demand detection, sensitivity filter, `JobPosting` metadata, debounced `MutationObserver`, unsupported custom ARIA widget reporting.
-7. **Intelligent Autofill Engine** — Profile matching with confidence thresholds, user-approved preview, React-safe value setting, post-fill verification, strict safety blocks.
-8. **Multi-Page Application Automation** — Step detection, origin-isolated progress persistence, Stop/Resume without duplication, **Check next step**, **Take me there**, never auto-clicks Next/Submit.
-9. **AI Job Description Analysis** — Backend-only Gemini analysis (`x-goog-api-key`), prompt-injection defense, anti-hallucination evidence grounding, analysis history.
-10. **AI Resume Optimization** — Separate job-specific resumes, strict fact/metric guards, editable preview, zero-dependency ATS-friendly PDF 1.4 export.
-11. **AI Cover Letter Generation** — Tailored drafts from analysis + optional optimized resume, edit/preview/regenerate, ATS PDF export, history.
-12. **Compatibility, Security, Testing & Release** — Full user data export (`GET /api/account/export`), permanent account deletion (`DELETE /api/account`), `x-goog-api-key` header hardening, custom widget reporting, release guide.
+## Key Features
+
+- **Authentication:** Google OAuth 2.0 (PKCE `S256` + `state`) and Resend Email OTP with rotating refresh tokens and single-flight client refresh.
+- **Resume & Profile:** Private PDF/DOCX upload, parsing, smart non-destructive profile sync, and data-origin tracking (`resume`, `manual`, `user_confirmed`).
+- **Minimal 4-Tab Popup (`390×560px`):** **Fill**, **Docs**, **Profile**, and **Settings** with first-run consent, **Ask / Auto / Auto + AI** permission modes, and collapsed filled/details drawers.
+- **Form Detection & Autofill:** On-demand active-tab scanning (`activeTab` + `scripting`, no `<all_urls>`), sensitive-field and legal-context blocking, React-safe value filling, two-stage verification, phone country-code checks, and multi-page step tracking. Never clicks Next or Submit, and never bypasses CAPTCHAs.
+- **AI Tools (Backend-Only Gemini):** Job description analysis, job-specific resume optimization (ATS PDF), cover letter generation (ATS PDF), and opt-in application question answering with reusable **Answer Memory**.
+- **Privacy Controls:** Full JSON account export (`exportVersion: "1.0"`) and permanent account deletion (including GridFS resume chunks).
 
 ## Documentation
 
-- Architecture & API contract: [docs/architecture.md](docs/architecture.md)
-- Production deployment, compatibility matrix & release checklist: [docs/release-guide.md](docs/release-guide.md)
+- [Setup & Manual Install Guide](docs/setup-guide.md)
+- [Troubleshooting Guide](docs/troubleshooting.md)
+- [Free-Tier Limitations](docs/free-tier-limitations.md)
+- [Credential Rotation Checklist](docs/credential-rotation.md)
+- [Privacy Policy](docs/privacy-policy.md)
+- [Terms of Service](docs/terms-of-service.md)
+- [Architecture & API Contract](docs/architecture.md)
+- [Render Deployment Guide](docs/deployment-render.md)
+- [Release & Compatibility Guide](docs/release-guide.md)
 
-## Quick Start (Windows PowerShell)
+## Quick Install (Personal Chrome Developer Mode)
+
+1. Extract `Autofy-Personal-Release-v1.0.0.zip` into a permanent folder (do not delete it after loading).
+2. Open `chrome://extensions` in Chrome.
+3. Enable **Developer mode** (top-right toggle).
+4. Click **Load unpacked** and select the extracted folder containing `manifest.json`.
+5. Pin **Autofy** to the Chrome toolbar and sign in.
+
+See [docs/setup-guide.md](docs/setup-guide.md) for update steps and local development commands.
+
+## Checks & Builds (Local Development)
 
 ```powershell
-# 1. Install dependencies
-npm run install:all
-
-# 2. Copy env templates (never commit .env files)
-Copy-Item server\.env.example server\.env
-Copy-Item extension\.env.example extension\.env
-
-# 3. Generate strong backend secrets (run twice: ACCESS_TOKEN_SECRET & REFRESH_TOKEN_SECRET)
-node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
-
-# 4. Run checks, tests, and extension build
 npm run check
 npm run test:server
 npm run test:extension
-npm run build:extension
+npm run build:extension            # Dev build (localhost)
 
-# 5. Start backend server (http://localhost:5000)
-npm run dev:server
+# Production release build (HTTPS only, zero localhost)
+$env:VITE_API_BASE_URL="https://autofy-api-c94a.onrender.com"
+npm run build:extension:release
 ```
 
-Load `extension\dist` in Chrome via `chrome://extensions` → **Developer mode** → **Load unpacked**.
-
-See [server/.env.example](server/.env.example) and [extension/.env.example](extension/.env.example) for required environment variables (placeholders only).
+> **Note:** No real credentials are committed to this repository. Keep `server/.env` and `extension/.env` strictly local.

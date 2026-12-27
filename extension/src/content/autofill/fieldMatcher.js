@@ -11,6 +11,37 @@ import {
 import { buildProfileValueMap } from './valueResolver.js';
 import { arePhoneValuesEquivalent } from './phoneHelper.js';
 
+const SENSITIVE_AUTOCOMPLETE_PATTERN = /^(?:bday|sex|cc-|one-time-code|current-password|new-password)/i;
+
+const WEAK_GENERIC_LABEL_PATTERN = /^(?:unlabeled\s*field|field|input|value|answer|other|details?|info|information|text|response|notes?)$/i;
+
+const AUTOCOMPLETE_SOURCE_MAP = Object.freeze({
+  'given-name': { source: 'personal.firstName', confidence: 0.96, getValue: (v) => v.firstName },
+  'additional-name': { source: 'personal.middleName', confidence: 0.94, getValue: (v) => v.middleName },
+  'family-name': { source: 'personal.lastName', confidence: 0.96, getValue: (v) => v.lastName },
+  name: { source: 'personal.fullName', confidence: 0.95, getValue: (v) => v.fullName },
+  email: { source: 'personal.email', confidence: 0.98, getValue: (v) => v.email },
+  tel: { source: 'personal.phone', confidence: 0.96, getValue: (v) => v.phone },
+  'tel-national': { source: 'personal.phone', confidence: 0.95, getValue: (v) => v.phone },
+  'address-level2': { source: 'personal.location.city', confidence: 0.9, getValue: (v) => v.city },
+  'address-level1': { source: 'personal.location.state', confidence: 0.88, getValue: (v) => v.state },
+  'country-name': { source: 'personal.location.country', confidence: 0.9, getValue: (v) => v.country },
+  'street-address': { source: 'personal.location', confidence: 0.88, getValue: (v) => v.location },
+});
+
+function lookupAutocompleteRule(autocomplete = '') {
+  const token = String(autocomplete || '')
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .pop();
+  if (!token) return null;
+  if (SENSITIVE_AUTOCOMPLETE_PATTERN.test(token)) {
+    return { sensitive: true, token };
+  }
+  return AUTOCOMPLETE_SOURCE_MAP[token] || null;
+}
+
 function normalizeProbe(field) {
   return [field.label, field.name, field.id]
     .filter(Boolean)
@@ -330,10 +361,12 @@ export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResu
       continue;
     }
 
-    // 3. Hard-block sensitive/ambiguous employment & demographic questions.
+    // 3. Hard-block sensitive/ambiguous employment, demographic & sensitive autocomplete tokens.
+    const acMatch = lookupAutocompleteRule(field.autocomplete);
     if (
       field.category === FIELD_CATEGORIES.EMPLOYMENT_QUESTIONS ||
-      MANUAL_ONLY_PATTERNS.test(probe)
+      MANUAL_ONLY_PATTERNS.test(probe) ||
+      Boolean(acMatch?.sensitive)
     ) {
       items.push({
         fieldId: field.id,
@@ -377,12 +410,22 @@ export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResu
       continue;
     }
 
-    // 4. Find best safe profile rule.
-    let matchedRule = null;
-    for (const rule of MATCH_RULES) {
-      if (rule.test(probe, field)) {
-        matchedRule = rule;
-        break;
+    // 4. Find best safe profile rule (prefer official HTML autocomplete token when safe).
+    let matchedRule = acMatch && !acMatch.sensitive ? acMatch : null;
+    if (!matchedRule) {
+      const cleanLabelOnly = String(field.label || '').trim();
+      const isWeakGenericOnly =
+        WEAK_GENERIC_LABEL_PATTERN.test(cleanLabelOnly) &&
+        !field.name &&
+        field.type !== 'email' &&
+        field.type !== 'tel';
+      if (!isWeakGenericOnly) {
+        for (const rule of MATCH_RULES) {
+          if (rule.test(probe, field)) {
+            matchedRule = rule;
+            break;
+          }
+        }
       }
     }
 

@@ -335,10 +335,34 @@ export function applyValueToElement(
     };
   }
 
+  // Date inputs require strict ISO YYYY-MM-DD (never guess ambiguous MM/DD vs DD/MM).
+  if (inputType === 'date') {
+    const isoMatch = strValue.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (!isoMatch) {
+      return {
+        applied: false,
+        manualRequired: true,
+        reason: 'Date format is ambiguous or unsupported; select the date manually.',
+      };
+    }
+    setElementValueSafely(el, inputType, isoMatch[1], EventImpl);
+    return { applied: true, expectedValue: isoMatch[1] };
+  }
+
   const phoneField = isPhoneField(el, label);
-  const valueToApply = phoneField
+  let valueToApply = phoneField
     ? formatPhoneForElement(strValue, el, { hasCountryCodeSibling })
     : strValue;
+
+  if (
+    !phoneField &&
+    inputType === 'url' &&
+    valueToApply &&
+    !/^https?:\/\//i.test(valueToApply) &&
+    /^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*$/i.test(valueToApply)
+  ) {
+    valueToApply = `https://${valueToApply}`;
+  }
 
   setElementValueSafely(el, inputType, valueToApply, EventImpl);
   return {
@@ -368,6 +392,7 @@ export function highlightFieldElement(el) {
     if (el.style) {
       const prevOutline = el.style.outline;
       const prevOutlineOffset = el.style.outlineOffset;
+      el.setAttribute?.('data-autofy-highlight', '1');
       el.style.outline = '2px solid #4f46e5';
       el.style.outlineOffset = '2px';
       setTimeout(() => {
@@ -375,6 +400,7 @@ export function highlightFieldElement(el) {
           el.style.outline = prevOutline;
           el.style.outlineOffset = prevOutlineOffset;
         }
+        el.removeAttribute?.('data-autofy-highlight');
       }, 2500);
     }
     return true;

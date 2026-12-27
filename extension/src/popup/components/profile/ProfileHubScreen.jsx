@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import ResumePanel from '../ResumePanel.jsx';
 import AnswerMemorySection from './AnswerMemorySection.jsx';
 import ProfilePanel from './ProfilePanel.jsx';
@@ -10,11 +10,18 @@ const PROFILE_TABS = [
 ];
 
 export default function ProfileHubScreen({
+  initialTab = 'profile',
   onBack,
   onUnauthorized,
   onClearGlobalBanners,
 }) {
-  const [subTab, setSubTab] = useState('profile'); // 'profile' | 'resume' | 'answers'
+  const [subTab, setSubTab] = useState(initialTab); // 'profile' | 'resume' | 'answers'
+
+  useEffect(() => {
+    if (PROFILE_TABS.some((t) => t.id === initialTab)) {
+      setSubTab(initialTab);
+    }
+  }, [initialTab]);
 
   const handleSelectTab = (nextTab) => {
     if (onClearGlobalBanners) {

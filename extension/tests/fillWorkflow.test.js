@@ -304,8 +304,9 @@ describe('Priority 2 & 3 validation, auto-scan & minimal popup wiring', () => {
       'activeTab',
       'identity',
       'scripting',
+      'sidePanel',
       'storage',
     ]);
-    assert.equal(Boolean(manifest.side_panel), false);
+    assert.equal(manifest.side_panel?.default_path, 'index.html?view=sidepanel');
   });
 });
