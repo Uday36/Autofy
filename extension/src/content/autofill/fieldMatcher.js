@@ -151,31 +151,36 @@ const MATCH_RULES = [
   {
     source: 'personal.location.city',
     confidence: 0.86,
-    test: (probe) => /\bcity\b/.test(probe),
+    test: (probe) => isCandidateContactProbe(probe) && /\bcity\b/.test(probe),
     getValue: (v) => v.city,
   },
   {
     source: 'personal.location.state',
     confidence: 0.82,
-    test: (probe) => /\bstate\b|\bprovince\b/.test(probe) && !/\bstatement\b/.test(probe),
+    test: (probe) =>
+      isCandidateContactProbe(probe) &&
+      /\bstate\b|\bprovince\b/.test(probe) &&
+      !/\bstatement\b/.test(probe),
     getValue: (v) => v.state,
   },
   {
     source: 'personal.location.country',
     confidence: 0.84,
-    test: (probe) => /\bcountry\b/.test(probe),
+    test: (probe) => isCandidateContactProbe(probe) && /\bcountry\b/.test(probe),
     getValue: (v) => v.country,
   },
   {
     source: 'personal.location',
     confidence: 0.86,
-    test: (probe) => /\blocation\b|\bcurrent\s*address\b|\baddress\b/.test(probe),
+    test: (probe) =>
+      isCandidateContactProbe(probe) && /\blocation\b|\bcurrent\s*address\b|\baddress\b/.test(probe),
     getValue: (v) => v.location,
   },
   {
     source: 'summary',
     confidence: 0.8,
     test: (probe, field) =>
+      isCandidateContactProbe(probe) &&
       field.type === 'textarea' &&
       !OPEN_ENDED_QUESTION_PATTERNS.test(probe) &&
       /\bsummary\b|\bprofessional\s*summary\b|\bobjective\b|\bbio\b/.test(probe),
@@ -185,6 +190,7 @@ const MATCH_RULES = [
     source: 'skills',
     confidence: 0.82,
     test: (probe, field) =>
+      isCandidateContactProbe(probe) &&
       (field.type === 'text' || field.type === 'textarea') &&
       /\bskills?\b|\btech\s*stack\b|\btechnologies\b/.test(probe),
     getValue: (v) => v.skillsText,
@@ -197,7 +203,7 @@ const MATCH_RULES = [
       field.type !== 'url' &&
       field.type !== 'email' &&
       field.type !== 'tel' &&
-      !/\b(?:website|url|link|email|phone|contact)\b/.test(probe) &&
+      !/\b(?:website|url|link|email|phone|contact|address|city|state|province|country|location|zip|postal)\b/.test(probe) &&
       /\buniversity\b|\bcollege\b|\bschool\b|\binstitution\b/.test(probe),
     getValue: (v) => v.educationInstitution,
   },
@@ -250,13 +256,18 @@ const MATCH_RULES = [
     source: 'experience',
     confidence: 0.7,
     test: (probe, field) =>
-      field.type === 'textarea' && /\bwork\s*experience\b|\bexperience\s*summary\b/.test(probe),
+      isCandidateContactProbe(probe) &&
+      field.type === 'textarea' &&
+      /\bwork\s*experience\b|\bexperience\s*summary\b/.test(probe),
     getValue: (v) => v.experienceAll,
   },
   {
     source: 'projects',
     confidence: 0.72,
-    test: (probe, field) => field.type === 'textarea' && /\bprojects?\b/.test(probe),
+    test: (probe, field) =>
+      isCandidateContactProbe(probe) &&
+      field.type === 'textarea' &&
+      /\bprojects?\b/.test(probe),
     getValue: (v) => v.projectsAll,
   },
   {

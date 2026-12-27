@@ -2,6 +2,7 @@ import { APP_NAME, EXTENSION_MESSAGES } from '../../../shared/constants.js';
 import { logoutCurrentSession } from '../services/api.js';
 import { configureTrustedStorageAccess } from '../services/authStorage.js';
 import { startGoogleSignIn } from '../services/googleAuth.js';
+import { classifyTabAccessError } from '../services/permissions.js';
 import {
   configureSidePanelBehavior,
   openSidePanel,
@@ -83,6 +84,35 @@ if (chrome.tabs?.onRemoved?.addListener) {
     broadcastTabContextChanged({
       changeKind: 'removed',
       tabId,
+    });
+  });
+}
+
+if (chrome.windows?.onFocusChanged?.addListener) {
+  chrome.windows.onFocusChanged.addListener((windowId) => {
+    if (!Number.isInteger(windowId) || windowId < 0) return;
+    broadcastTabContextChanged({
+      changeKind: 'activated',
+      tabId: null,
+      windowId,
+    });
+  });
+}
+
+if (chrome.permissions?.onAdded?.addListener) {
+  chrome.permissions.onAdded.addListener(() => {
+    broadcastTabContextChanged({
+      changeKind: 'permission_granted',
+      tabId: null,
+    });
+  });
+}
+
+if (chrome.permissions?.onRemoved?.addListener) {
+  chrome.permissions.onRemoved.addListener(() => {
+    broadcastTabContextChanged({
+      changeKind: 'permission_revoked',
+      tabId: null,
     });
   });
 }
@@ -186,13 +216,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         files: ['content/contentScript.js'],
       })
       .then(() => sendResponse({ ok: true }))
-      .catch(() =>
+      .catch((error) => {
+        const classified = classifyTabAccessError(error?.message || '');
         sendResponse({
           ok: false,
-          error:
-            'Unable to inspect this page. Chrome restricts scanning on certain pages (such as Chrome Web Store or internal pages).',
-        })
-      );
+          code: classified.code,
+          error: classified.message,
+        });
+      });
     return true;
   }
 

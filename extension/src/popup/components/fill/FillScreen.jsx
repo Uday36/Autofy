@@ -53,6 +53,7 @@ import {
   waitForStepTransitionOnTab,
 } from '../../../services/multipageSession.js';
 import { getActivePageContext } from '../../../services/pageContext.js';
+import { requestSiteAccessPermission } from '../../../services/permissions.js';
 import {
   loadTabState,
   saveTabState,
@@ -111,6 +112,7 @@ export default function FillScreen({
   const [reviewStepKey, setReviewStepKey] = useState(null);
 
   const [mpSession, setMpSession] = useState(null);
+  const [jobMeta, setJobMeta] = useState(null);
   const [recentApps, setRecentApps] = useState([]);
   const [lastApp, setLastApp] = useState(null);
   const [showHomeOverview, setShowHomeOverview] = useState(false);
@@ -223,6 +225,7 @@ export default function FillScreen({
         // so one tab's job/application state can NEVER bleed into another.
         if (tabChanged || ctx?.pageType !== 'web') {
           setDetection(null);
+          setJobMeta(null);
           setObserving(false);
           setFillResults([]);
           setAiAnswers([]);
@@ -255,6 +258,9 @@ export default function FillScreen({
 
         const cachedResult = cached.ok ? cached.result : null;
         const bestDetection = cachedResult || savedTab?.detection || null;
+        if (savedTab?.jobMeta) {
+          setJobMeta(savedTab.jobMeta);
+        }
         if (bestDetection) {
           setDetection(bestDetection);
           setObserving(Boolean(cached.observing));
@@ -311,10 +317,28 @@ export default function FillScreen({
               }
             }
 
+            let nextJobMeta = savedTab?.jobMeta || null;
+            if (forceRescan || !nextJobMeta || stepChanged) {
+              const extracted = await extractJobFromActiveTab();
+              if (requestId === syncRequestIdRef.current && extracted?.ok) {
+                nextJobMeta = {
+                  pageKind: extracted.pageKind || null,
+                  jobTitle: extracted.jobTitle || scanRes.result?.jobTitle || '',
+                  companyName: extracted.companyName || scanRes.result?.companyName || '',
+                  companyWebsite: extracted.companyWebsite || '',
+                  location: extracted.location || '',
+                  employmentType: extracted.employmentType || '',
+                  hasJd: Boolean(extracted.jobDescription && extracted.jobDescription.length >= 80),
+                };
+                setJobMeta(nextJobMeta);
+              }
+            }
+
             await persistTabSnapshot(resolvedTabId, {
               url: ctx.url,
               origin: ctx.origin,
               detection: scanRes.result,
+              ...(nextJobMeta ? { jobMeta: nextJobMeta } : {}),
               ...(stepChanged ? { fillResults: [], aiAnswers: [], lastSummary: null } : {}),
             });
           } else if (!silent && ctx.pageType === 'web') {
@@ -364,8 +388,8 @@ export default function FillScreen({
     const handleMessage = (message, sender) => {
       if (message?.type === EXTENSION_MESSAGES.TAB_CONTEXT_CHANGED) {
         const kind = message.changeKind;
-        if (kind === 'activated') {
-          scheduleTabSync(false);
+        if (kind === 'activated' || kind === 'permission_granted' || kind === 'permission_revoked') {
+          scheduleTabSync(kind === 'permission_granted');
           return;
         }
         if (
@@ -527,6 +551,27 @@ export default function FillScreen({
     );
     setRecentApps(next);
     setInfoMessage('Marked as submitted by you.');
+  };
+
+  const handleGrantSiteAccess = async () => {
+    setErrorMessage('');
+    setInfoMessage('');
+    setBusy('permission');
+    try {
+      const res = await requestSiteAccessPermission();
+      if (!res.ok) {
+        setErrorMessage(res.error || 'Could not request site access permission.');
+        return;
+      }
+      if (res.granted) {
+        setInfoMessage('Automatic job detection enabled.');
+        await syncWithActiveTab({ forceRescan: true, silent: false });
+      } else {
+        setInfoMessage('Site access was not granted. You can enable it anytime in Settings.');
+      }
+    } finally {
+      setBusy(null);
+    }
   };
 
   const handleRescan = async () => {
@@ -1208,8 +1253,10 @@ export default function FillScreen({
   }
 
   const displayDomain = detection?.domain || pageContext?.domain || null;
-  const companyName = detection?.companyName || mpSession?.companyName || null;
-  const jobTitle = detection?.jobTitle || mpSession?.jobTitle || null;
+  const companyName = jobMeta?.companyName || detection?.companyName || mpSession?.companyName || null;
+  const jobTitle = jobMeta?.jobTitle || detection?.jobTitle || mpSession?.jobTitle || null;
+  const jobLocation = jobMeta?.location || '';
+  const hasJd = Boolean(jobMeta?.hasJd);
   const cleanUrl = sanitizeStepUrl(pageContext?.url || detection?.stepInfo?.sanitizedUrl || '');
   const headline =
     jobTitle && companyName
@@ -1217,6 +1264,8 @@ export default function FillScreen({
       : jobTitle || companyName || displayDomain || 'Home';
 
   const isBrowserPage = pageContext?.pageType === 'browser_page';
+  const isPermissionRequired = pageContext?.pageType === 'permission_required';
+  const isNoTab = pageContext?.pageType === 'no_tab';
   const isUnavailableTab = pageContext?.pageType === 'unavailable';
   const hasEditableFields = Boolean(detection?.fields?.length);
   const hasUnsupportedOnly =
@@ -1250,11 +1299,14 @@ export default function FillScreen({
           <IconGlobe className="h-3.5 w-3.5 shrink-0 text-slate-500" />
           <div className="min-w-0">
             <p className="truncate text-[11px] font-semibold text-slate-900">{headline}</p>
-            {(displayDomain || cleanUrl) && (
+            {(displayDomain || cleanUrl || jobLocation) && (
               <p className="truncate text-[10px] text-slate-500">
-                {displayDomain && (jobTitle || companyName)
-                  ? displayDomain
-                  : cleanUrl || displayDomain}
+                {[jobLocation || null, displayDomain || cleanUrl || null].filter(Boolean).join(' · ')}
+              </p>
+            )}
+            {hasJd && (
+              <p className="text-[10px] font-medium text-emerald-700">
+                Job description detected
               </p>
             )}
           </div>
@@ -1306,29 +1358,38 @@ export default function FillScreen({
         <FirstRunConsentCard busy={busy !== null} onAccept={onAcceptConsent} />
       )}
 
-      {/* State A: Restricted or not-yet-granted tab */}
-      {isBrowserPage || isUnavailableTab ? (
-        <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-center">
+      {/* State A: One-time site permission, restricted page, or no active tab */}
+      {isPermissionRequired ? (
+        <section className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 text-center">
+          <p className="text-xs font-semibold text-slate-900">
+            Enable automatic job detection
+          </p>
+          <p className="text-[10px] leading-snug text-slate-600">
+            Allow one-time site access so Autofy detects job pages, extracts job descriptions, and autofills automatically as you browse. Revoke anytime in Settings.
+          </p>
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={handleGrantSiteAccess}
+            className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
+          >
+            {busy === 'permission' ? 'Waiting for Chrome...' : 'Allow site access'}
+          </button>
+        </section>
+      ) : isBrowserPage || isNoTab || isUnavailableTab ? (
+        <section className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3.5 text-center">
           <p className="text-xs font-medium text-slate-800">
             {isBrowserPage
               ? 'No job application on this page'
-              : 'Grant access to inspect this tab'}
+              : isNoTab
+                ? 'No active tab detected'
+                : 'Open Autofy inside Chrome'}
           </p>
           <p className="text-[10px] leading-snug text-slate-500">
             {isBrowserPage
-              ? 'Chrome restricts extensions on internal browser pages. Switch to a job application tab.'
-              : 'Autofy uses least-privilege activeTab permission. Click the Autofy toolbar icon or Scan this tab.'}
+              ? 'Chrome restricts extensions on internal browser pages and the Chrome Web Store. Switch to a job tab.'
+              : pageContext?.reason || 'Switch to a job website tab to detect application forms.'}
           </p>
-          {!isBrowserPage && (
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={handleRescan}
-              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
-            >
-              {busy === 'scan' ? 'Scanning...' : 'Scan this tab'}
-            </button>
-          )}
         </section>
       ) : null}
 
@@ -1346,7 +1407,7 @@ export default function FillScreen({
       />
 
       {/* State B / C / D: Job Detected, In Progress, Nothing to Fill, or Completion / Review */}
-      {!isBrowserPage && !isUnavailableTab && (
+      {!isBrowserPage && !isPermissionRequired && !isNoTab && !isUnavailableTab && (
         !hasDetectedFields ? (
           <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-center">
             <p className="text-xs font-medium text-slate-800">

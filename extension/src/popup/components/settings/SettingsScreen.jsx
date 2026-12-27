@@ -1,7 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AUTOFILL_MODES, AUTH_PROVIDERS, DB_STATUS } from '../../../../../shared/constants.js';
 import { deleteUserAccount, exportUserData } from '../../../services/api.js';
 import { clearApplicationHistory } from '../../../services/applicationHistory.js';
+import {
+  hasSiteAccessPermission,
+  requestSiteAccessPermission,
+  revokeSiteAccessPermission,
+} from '../../../services/permissions.js';
 import {
   PERMISSION_MODE_OPTIONS,
   getEffectiveAutofillMode,
@@ -51,6 +56,27 @@ export default function SettingsScreen({
   const [dataSuccess, setDataSuccess] = useState('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [siteAccessGranted, setSiteAccessGranted] = useState(false);
+  const [siteAccessBusy, setSiteAccessBusy] = useState(false);
+
+  useEffect(() => {
+    hasSiteAccessPermission().then(setSiteAccessGranted);
+  }, []);
+
+  const handleToggleSiteAccess = async () => {
+    setSiteAccessBusy(true);
+    try {
+      if (siteAccessGranted) {
+        await revokeSiteAccessPermission();
+        setSiteAccessGranted(false);
+      } else {
+        const res = await requestSiteAccessPermission();
+        setSiteAccessGranted(Boolean(res.granted));
+      }
+    } finally {
+      setSiteAccessBusy(false);
+    }
+  };
 
   const handleExportData = async () => {
     if (onClearGlobalBanners) onClearGlobalBanners();
@@ -264,6 +290,37 @@ export default function SettingsScreen({
             Revoke autofill consent
           </button>
         )}
+      </section>
+
+      {/* Automatic Website Detection Permission */}
+      <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            Site Access
+          </h2>
+          <StatusBadge
+            label={siteAccessGranted ? 'Automatic' : 'One-time prompt'}
+            tone={siteAccessGranted ? 'emerald' : 'amber'}
+            dot={false}
+          />
+        </div>
+        <p className="text-[10px] leading-snug text-slate-500">
+          {siteAccessGranted
+            ? 'Autofy automatically detects job pages and forms as you browse.'
+            : 'Grant optional site access once so Autofy detects job pages without clicking Scan on every tab.'}
+        </p>
+        <button
+          type="button"
+          disabled={siteAccessBusy}
+          onClick={handleToggleSiteAccess}
+          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
+        >
+          {siteAccessBusy
+            ? 'Updating...'
+            : siteAccessGranted
+              ? 'Revoke automatic site access'
+              : 'Enable automatic site access'}
+        </button>
       </section>
 
       {/* Extension Preferences */}

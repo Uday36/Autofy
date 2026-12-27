@@ -74,10 +74,33 @@ function extractLocationString(jobLocation) {
   return '';
 }
 
+function readMetaContent(doc, selector) {
+  try {
+    const el = doc.querySelector?.(selector);
+    return cleanPlainText(el?.getAttribute?.('content') || '', 240);
+  } catch {
+    return '';
+  }
+}
+
+function sanitizeHttpUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return '';
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return `${parsed.origin}${parsed.pathname}`.slice(0, 300);
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 function extractFromJsonLd(doc) {
   const result = {
     jobTitle: '',
     companyName: '',
+    companyWebsite: '',
     location: '',
     employmentType: '',
     jobDescription: '',
@@ -120,6 +143,9 @@ function extractFromJsonLd(doc) {
             : node.hiringOrganization?.name;
         if (!result.companyName && typeof org === 'string') {
           result.companyName = cleanPlainText(org, 180);
+        }
+        if (!result.companyWebsite && node.hiringOrganization?.sameAs) {
+          result.companyWebsite = sanitizeHttpUrl(node.hiringOrganization.sameAs);
         }
         if (!result.location && node.jobLocation) {
           result.location = extractLocationString(node.jobLocation);
@@ -186,6 +212,48 @@ function extractDescriptionFromDom(doc) {
  * Read-only: never modifies the DOM, never reads form inputs or passwords,
  * never executes scripts or injects HTML.
  */
+export function classifyPageKind({ doc, url = '', jobTitle = '', jobDescription = '' } = {}) {
+  if (url) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return 'unsupported_page';
+      }
+    } catch {
+      return 'unsupported_page';
+    }
+  }
+
+  let hasPassword = false;
+  let editableCount = 0;
+  try {
+    const inputs = Array.from(doc?.querySelectorAll?.('input, textarea, select') || []);
+    for (const el of inputs) {
+      const type = String(el.getAttribute?.('type') || el.type || 'text').toLowerCase();
+      if (type === 'hidden') continue;
+      if (type === 'password') hasPassword = true;
+      else if (type !== 'submit' && type !== 'button' && type !== 'reset') editableCount += 1;
+    }
+  } catch {
+    // Ignore restricted DOM access.
+  }
+
+  const lowerTitle = `${jobTitle} ${doc?.title || ''}`.toLowerCase();
+  if (hasPassword && editableCount <= 3 && /\b(?:sign\s*in|log\s*in|login|password|account)\b/.test(lowerTitle)) {
+    return 'login_page';
+  }
+  if (editableCount >= 3 && (jobDescription.length >= 80 || /\b(?:apply|application|resume|cv|candidate)\b/i.test(`${url} ${lowerTitle}`))) {
+    return 'application_form';
+  }
+  if (jobDescription.length >= 160) {
+    return 'job_detail';
+  }
+  if (/\b(?:careers|jobs|openings|positions|opportunities)\b/i.test(`${url} ${lowerTitle}`)) {
+    return 'career_page';
+  }
+  return 'general_page';
+}
+
 export function extractJobDetailsFromDocument({
   doc = globalThis.document,
   url = '',
@@ -194,8 +262,10 @@ export function extractJobDetailsFromDocument({
     return {
       ok: false,
       error: 'Unable to inspect this webpage.',
+      pageKind: 'unsupported_page',
       jobTitle: '',
       companyName: '',
+      companyWebsite: '',
       location: '',
       employmentType: '',
       jobDescription: '',
@@ -227,23 +297,24 @@ export function extractJobDetailsFromDocument({
       jobTitle = '';
     }
   }
-
-  let safeSourceUrl = '';
-  try {
-    if (url) {
-      const parsed = new URL(url);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        safeSourceUrl = `${parsed.origin}${parsed.pathname}`.slice(0, 300);
-      }
-    }
-  } catch {
-    safeSourceUrl = '';
+  if (!jobTitle) {
+    jobTitle = readMetaContent(doc, 'meta[property="og:title"]');
   }
+
+  let companyName = ld.companyName;
+  if (!companyName) {
+    companyName = readMetaContent(doc, 'meta[property="og:site_name"]');
+  }
+
+  const safeSourceUrl = sanitizeHttpUrl(url);
+  const pageKind = classifyPageKind({ doc, url, jobTitle, jobDescription });
 
   return {
     ok: true,
+    pageKind,
     jobTitle,
-    companyName: ld.companyName,
+    companyName,
+    companyWebsite: ld.companyWebsite,
     location: ld.location,
     employmentType: ld.employmentType,
     jobDescription,

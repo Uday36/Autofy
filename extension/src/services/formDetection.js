@@ -1,4 +1,9 @@
 import { EXTENSION_MESSAGES } from '../../../shared/constants.js';
+import {
+  classifyTabAccessError,
+  hasSiteAccessPermission,
+  isRestrictedBrowserUrl,
+} from './permissions.js';
 
 export const CONTENT_SCRIPT_FILE = 'content/contentScript.js';
 
@@ -37,23 +42,47 @@ async function getActiveHttpTab(chromeApi = getChromeApi()) {
     return { ok: false, error: 'Unable to access the active browser tab.' };
   }
 
-  if (!tab?.id || !tab.url) {
+  if (!tab?.id) {
     return {
       ok: false,
-      error: 'Open a website tab before scanning for job application forms.',
+      code: 'NO_TAB',
+      error: 'No active browser tab found.',
+    };
+  }
+
+  const candidateUrl = tab.url || tab.pendingUrl || '';
+  if (!candidateUrl) {
+    const granted = await hasSiteAccessPermission({ chromeApi });
+    return {
+      ok: false,
+      tabId: tab.id,
+      code: granted ? 'RESTRICTED_PAGE' : 'PERMISSION_REQUIRED',
+      error: granted
+        ? 'Chrome restricts extensions on this page.'
+        : 'Allow one-time site access so Autofy can inspect job pages automatically.',
+    };
+  }
+
+  if (isRestrictedBrowserUrl(candidateUrl)) {
+    return {
+      ok: false,
+      tabId: tab.id,
+      code: 'RESTRICTED_PAGE',
+      error: 'Browser system pages and the Chrome Web Store cannot be scanned for job application forms.',
     };
   }
 
   let parsed;
   try {
-    parsed = new URL(tab.url);
+    parsed = new URL(candidateUrl);
   } catch {
-    return { ok: false, error: 'The active tab URL cannot be scanned.' };
+    return { ok: false, code: 'INVALID_URL', error: 'The active tab URL cannot be scanned.' };
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return {
       ok: false,
+      code: 'RESTRICTED_PAGE',
       error: 'Browser system pages cannot be scanned for job application forms.',
     };
   }
@@ -88,11 +117,12 @@ export async function ensureContentScript(tabId, { chromeApi = getChromeApi() } 
         files: [CONTENT_SCRIPT_FILE],
       });
       return { ok: true, via: 'popup_scripting' };
-    } catch {
+    } catch (error) {
+      const classified = classifyTabAccessError(error?.message || '');
       return {
         ok: false,
-        error:
-          'Unable to inspect this page. Chrome restricts scanning on certain pages (such as Chrome Web Store or internal pages).',
+        code: classified.code,
+        error: classified.message,
       };
     }
   }
