@@ -2,6 +2,7 @@ import { APP_NAME, EXTENSION_MESSAGES } from '../../../shared/constants.js';
 import { logoutCurrentSession } from '../services/api.js';
 import { configureTrustedStorageAccess } from '../services/authStorage.js';
 import { startGoogleSignIn } from '../services/googleAuth.js';
+import { requestGmailComposeToken } from '../services/gmailAuth.js';
 import { classifyTabAccessError } from '../services/permissions.js';
 import {
   configureSidePanelBehavior,
@@ -169,6 +170,23 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === EXTENSION_MESSAGES.PING) {
     sendResponse({ ok: true, source: 'background' });
     return false;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.GMAIL_CONNECT) {
+    if (!isTrustedExtensionSender(sender)) {
+      sendResponse({ ok: false, error: 'Gmail authorization request was rejected.' });
+      return false;
+    }
+
+    requestGmailComposeToken()
+      .then((result) => sendResponse(result))
+      .catch(() =>
+        sendResponse({
+          ok: false,
+          error: 'An unexpected error occurred during Gmail authorization.',
+        })
+      );
+    return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.SIDE_PANEL_OPEN) {

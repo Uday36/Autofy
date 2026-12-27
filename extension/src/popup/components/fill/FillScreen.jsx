@@ -19,8 +19,14 @@ import {
 import { sanitizeStepUrl } from '../../../content/multipage/stepDetector.js';
 import {
   createAnswerMemory,
+  fetchAnswerMemories,
   generateApplicationAnswers,
 } from '../../../services/api.js';
+import {
+  getLocalSavedAnswers,
+  isBlockedFromLocalMemory,
+  saveLocalSavedAnswer,
+} from '../../../services/userAnswersStore.js';
 import {
   APPLICATION_STATUS,
   buildApplicationRecord,
@@ -115,6 +121,7 @@ export default function FillScreen({
   const [jobMeta, setJobMeta] = useState(null);
   const [recentApps, setRecentApps] = useState([]);
   const [lastApp, setLastApp] = useState(null);
+  const [savedMemories, setSavedMemories] = useState([]);
   const [showHomeOverview, setShowHomeOverview] = useState(false);
 
   const mpSessionRef = useRef(null);
@@ -137,6 +144,25 @@ export default function FillScreen({
   const directAutofillEnabled = canRunDirectAutofill(preferences);
   const aiAutoFillEnabled = canAutoFillAiAnswers(preferences);
   const aiOptedIn = Boolean(preferences?.aiAnswersOptIn);
+
+  const refreshSavedMemories = useCallback(async () => {
+    if (!userId) {
+      setSavedMemories([]);
+      return;
+    }
+    const [localList, remoteRes] = await Promise.all([
+      getLocalSavedAnswers(userId),
+      fetchAnswerMemories(100),
+    ]);
+    const remoteList = remoteRes?.ok && Array.isArray(remoteRes.data?.items)
+      ? remoteRes.data.items
+      : [];
+    setSavedMemories([...localList, ...remoteList]);
+  }, [userId]);
+
+  useEffect(() => {
+    refreshSavedMemories();
+  }, [refreshSavedMemories]);
 
   const refreshHistory = useCallback(
     async (currentUrl = '') => {
@@ -456,6 +482,7 @@ export default function FillScreen({
     const basePlan = buildAutofillPlan({
       fields: detection.fields,
       profile,
+      answerMemories: savedMemories,
       hasUploadedResume: hasResume,
     });
     const stepRecord =
@@ -466,7 +493,7 @@ export default function FillScreen({
     return aiAnswers.length > 0
       ? mergeAiAnswersIntoPlan(progressed, aiAnswers)
       : progressed;
-  }, [detection, profile, hasResume, currentStepKey, mpSession, aiAnswers]);
+  }, [detection, profile, savedMemories, hasResume, currentStepKey, mpSession, aiAnswers]);
 
   const eligibleAiQuestions = useMemo(
     () => selectEligibleAiQuestions(computedPlan),
@@ -953,6 +980,7 @@ export default function FillScreen({
       setErrorMessage(res.error || 'Could not save answer to memory.');
       return false;
     }
+    await refreshSavedMemories();
     setInfoMessage('Saved answer to reusable Answer Memory.');
     return true;
   };
@@ -1000,12 +1028,42 @@ export default function FillScreen({
         await commitSession(updatedSession);
       }
 
-      if (saveToMemory && item.allowSaveToMemory && item.matchSource === 'open_ended_question') {
-        const source =
-          item.aiAnswer && value.trim() === item.aiAnswer.trim()
-            ? 'user_approved'
-            : 'user_edited';
-        await handleSaveToMemory(item.label, value, source);
+      if (saveToMemory && item.allowSaveToMemory && !isBlockedFromLocalMemory(item.label)) {
+        // Save locally first so even non-regulated preferences (phone, availability, duration, relocation)
+        // are reused immediately across future Google Forms and ATS pages.
+        await saveLocalSavedAnswer(userId, {
+          questionText: item.label,
+          answerText: value,
+          fieldType: item.type || 'text',
+        });
+
+        // Also persist non-sensitive reusable Q&A in backend AnswerMemory when allowed.
+        if (item.matchSource !== 'manual_only_question') {
+          const source =
+            item.aiAnswer && value.trim() === item.aiAnswer.trim()
+              ? 'user_approved'
+              : 'user_edited';
+          const contextParts = [
+            detection?.jobTitle || mpSessionRef.current?.jobTitle || '',
+            detection?.companyName || mpSessionRef.current?.companyName || '',
+          ].filter(Boolean);
+          const jobContextHint =
+            contextParts.length === 2
+              ? `${contextParts[0]} @ ${contextParts[1]}`
+              : contextParts[0] || '';
+          const memRes = await createAnswerMemory({
+            questionText: item.label,
+            answerText: value,
+            source,
+            jobContextHint,
+          });
+          if (!memRes.ok && memRes.status === 401 && onUnauthorized) {
+            onUnauthorized(memRes.error);
+          }
+        }
+
+        await refreshSavedMemories();
+        setInfoMessage('Filled and saved to memory for future applications.');
       }
     } finally {
       setBusyFieldId(null);
@@ -1538,6 +1596,19 @@ export default function FillScreen({
                       : `Draft AI answers for review (${eligibleAiQuestions.length})`}
                   </button>
                 )}
+
+              {consentGranted && !aiOptedIn && eligibleAiQuestions.length > 0 && !isFillingActive && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[10px] text-amber-900">
+                  <span>AI answers are turned off for {eligibleAiQuestions.length} question{eligibleAiQuestions.length === 1 ? '' : 's'}.</span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('settings')}
+                    className="shrink-0 font-semibold text-indigo-700 underline hover:text-indigo-800"
+                  >
+                    Enable in Settings
+                  </button>
+                </div>
+              )}
 
               {hasCoverLetterField && !isFillingActive && (
                 <div className="flex items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50/50 px-2.5 py-1.5 text-[10px] text-indigo-800">

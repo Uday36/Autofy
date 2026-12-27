@@ -56,16 +56,17 @@ export default function ProfileMenu({
         aria-label="Open account menu"
         title="Account & navigation"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex h-6 w-6 items-center justify-center rounded-full border border-indigo-200 bg-indigo-50 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+        className="flex h-8 min-w-[46px] items-center justify-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 shadow-xs transition hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
       >
-        {initial}
+        <span>{initial}</span>
+        <span aria-hidden="true" className="text-[10px] leading-none text-indigo-500">▾</span>
       </button>
 
       {open && (
         <div
           role="menu"
           aria-label="Account menu"
-          className="absolute right-0 top-7 z-40 w-44 rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+          className="absolute right-0 top-9 z-40 w-44 rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
         >
           {userEmail && (
             <div className="border-b border-slate-100 px-3 py-1.5">

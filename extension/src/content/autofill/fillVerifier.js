@@ -25,10 +25,51 @@ function checkElementValueOnce(
     rawExpected = '',
     hasCountryCodeSibling = false,
     detectedCountryCode = '',
+    controlKind = '',
+    targetEl = null,
+    targetEls = null,
   }
 ) {
   if (!el) {
     return { verified: false, actualValue: '', reason: 'Field element was removed after fill.' };
+  }
+
+  if (controlKind === 'radio-group') {
+    const checked = targetEl?.getAttribute?.('aria-checked') === 'true';
+    return checked
+      ? { verified: true, actualValue: expectedValue }
+      : {
+          verified: false,
+          actualValue: '',
+          reason: 'Radio option was not accepted by the page.',
+        };
+  }
+
+  if (controlKind === 'checkbox-group') {
+    const list = Array.isArray(targetEls) ? targetEls : [];
+    const allChecked =
+      list.length > 0 && list.every((node) => node?.getAttribute?.('aria-checked') === 'true');
+    return allChecked
+      ? { verified: true, actualValue: expectedValue }
+      : {
+          verified: false,
+          actualValue: '',
+          reason: 'One or more checkbox options were not accepted by the page.',
+        };
+  }
+
+  if (controlKind === 'custom-select') {
+    const optionSelected = targetEl?.getAttribute?.('aria-selected') === 'true';
+    const textShown = String(el.textContent || '')
+      .toLowerCase()
+      .includes(String(expectedValue || '').trim().toLowerCase());
+    return optionSelected || textShown
+      ? { verified: true, actualValue: expectedValue }
+      : {
+          verified: false,
+          actualValue: '',
+          reason: 'Dropdown selection was not accepted by the page.',
+        };
   }
 
   if (isBoolean) {
@@ -102,6 +143,9 @@ export async function verifyFilledElement(
     hasCountryCodeSibling = false,
     detectedCountryCode = '',
     recheckCountryCode = null,
+    controlKind = '',
+    targetEl = null,
+    targetEls = null,
     settleMs = DEFAULT_INITIAL_SETTLE_MS,
     confirmDelayMs,
     shouldStop = null,
@@ -137,6 +181,9 @@ export async function verifyFilledElement(
     rawExpected,
     hasCountryCodeSibling,
     detectedCountryCode: currentDialCode(),
+    controlKind,
+    targetEl,
+    targetEls,
   });
 
   if (!firstCheck.verified) {
@@ -175,6 +222,9 @@ export async function verifyFilledElement(
     rawExpected,
     hasCountryCodeSibling,
     detectedCountryCode: currentDialCode(),
+    controlKind,
+    targetEl,
+    targetEls,
   });
 
   if (!secondCheck.verified) {

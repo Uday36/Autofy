@@ -649,6 +649,33 @@ export function deleteAnswerMemory(id) {
   });
 }
 
+export function generateApplicationEmail(payload) {
+  return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GENERATE, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 45000,
+  });
+}
+
+export function createGmailDraft(payload) {
+  return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GMAIL_DRAFT, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 35000,
+  });
+}
+
+export function discoverJobs({ query = '', location = '', limit = 20 } = {}) {
+  const params = new URLSearchParams();
+  if (query) params.set('q', query);
+  if (location) params.set('location', location);
+  params.set('limit', String(limit));
+  return authenticatedRequestJson(`${API_PATHS.JOB_DISCOVER}?${params.toString()}`, {
+    method: 'GET',
+    timeoutMs: 30000,
+  });
+}
+
 export function exportUserData() {
   return authenticatedDownloadBlob(API_PATHS.ACCOUNT_EXPORT, 'autofy-data-export.json');
 }

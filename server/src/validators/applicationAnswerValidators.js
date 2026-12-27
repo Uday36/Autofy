@@ -9,7 +9,11 @@ const questionItemSchema = z
   .object({
     fieldId: z.string().trim().min(1, 'fieldId is required.').max(160),
     label: z.string().trim().min(1, 'Question label is required.').max(400),
-    fieldType: z.enum(['text', 'textarea', 'contenteditable']).optional().default('textarea'),
+    fieldType: z
+      .enum(['text', 'textarea', 'contenteditable', 'select', 'custom-select', 'radio-group', 'checkbox-group'])
+      .optional()
+      .default('textarea'),
+    options: z.array(z.string().trim().min(1).max(200)).max(60).optional().default([]),
     maxLength: z.number().int().min(20).max(5000).nullable().optional().default(null),
   })
   .strict();
@@ -30,7 +34,7 @@ export const generateApplicationAnswersSchema = z
     questions: z
       .array(questionItemSchema)
       .min(1, 'Provide at least one application question.')
-      .max(15, 'At most 15 questions can be processed per batch.'),
+      .max(25, 'At most 25 questions can be processed per batch.'),
     jobContext: jobContextSchema,
     jobAnalysisId: objectIdSchema.nullable().optional().default(null),
   })

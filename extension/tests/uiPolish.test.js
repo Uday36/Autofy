@@ -110,7 +110,6 @@ describe('Priority 7 P0 + P1 regression checks', () => {
       'components/profile/AnswerMemorySection.jsx',
       'components/profile/OriginBadge.jsx',
       'components/profile/ResumeSyncModal.jsx',
-      'components/fill/PermissionSelector.jsx',
       'components/fill/NeedsInputList.jsx',
       'components/fill/FilledFieldsDrawer.jsx',
       'components/fill/FillScreen.jsx',
@@ -132,16 +131,11 @@ describe('Priority 7 P0 + P1 regression checks', () => {
     }
   });
 
-  it('wires keyboard menu nav, edit input aria-labels, aria-describedby, and banner auto-dismiss', () => {
-    const selectorSrc = readPopupFile('components/fill/PermissionSelector.jsx');
+  it('wires edit input aria-labels, aria-describedby, and banner auto-dismiss', () => {
     const memorySrc = readPopupFile('components/profile/AnswerMemorySection.jsx');
     const needsSrc = readPopupFile('components/fill/NeedsInputList.jsx');
     const bannerSrc = readPopupFile('components/ui/Banner.jsx');
     const appSrc = readPopupFile('App.jsx');
-
-    assert.match(selectorSrc, /getNextMenuIndex/);
-    assert.match(selectorSrc, /triggerRef\.current\?\.focus\(\)/);
-    assert.match(selectorSrc, /focus-visible:ring-2/);
 
     assert.match(memorySrc, /aria-label="Edit saved question"/);
     assert.match(memorySrc, /aria-label="Edit saved answer"/);
@@ -154,5 +148,29 @@ describe('Priority 7 P0 + P1 regression checks', () => {
     assert.match(bannerSrc, /setTimeout\(/);
     assert.match(appSrc, /\{!errorMessage && \(/);
     assert.match(appSrc, /onClearGlobalBanners=\{clearGlobalBanners\}/);
+  });
+
+  it('removes mode selector UI and header close button while enlarging the Profile trigger', () => {
+    const appSrc = readPopupFile('App.jsx');
+    const headerSrc = readPopupFile('components/layout/AppHeader.jsx');
+    const profileMenuSrc = readPopupFile('components/layout/ProfileMenu.jsx');
+    const settingsSrc = readPopupFile('components/settings/SettingsScreen.jsx');
+    const consentSrc = readPopupFile('components/fill/FirstRunConsentCard.jsx');
+
+    assert.doesNotMatch(appSrc, /PermissionSelector/);
+    assert.doesNotMatch(appSrc, /onCloseAssistant/);
+    assert.doesNotMatch(headerSrc, /onCloseAssistant/);
+    assert.doesNotMatch(headerSrc, /Close side panel/);
+    assert.doesNotMatch(settingsSrc, /role="radiogroup"[\s\S]*?Autofill permission mode/);
+    assert.doesNotMatch(settingsSrc, /PERMISSION_MODE_OPTIONS/);
+    assert.doesNotMatch(consentSrc, /Prefer Ask before filling/);
+    assert.match(consentSrc, /AUTO_WITH_AI_ANSWERS/);
+    assert.match(profileMenuSrc, /h-8/);
+    assert.match(profileMenuSrc, /min-w-\[46px\]/);
+    assert.match(profileMenuSrc, /top-9/);
+    assert.equal(
+      fs.existsSync(path.resolve(extensionRoot, 'src/popup/components/fill/PermissionSelector.jsx')),
+      false
+    );
   });
 });

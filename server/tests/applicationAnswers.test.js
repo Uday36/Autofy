@@ -480,7 +480,7 @@ describe('Priority 3 Zod validators & HTTP auth protection', () => {
     assert.equal(injected.success, false);
 
     const tooMany = generateApplicationAnswersSchema.safeParse({
-      questions: Array.from({ length: 16 }, (_, i) => ({
+      questions: Array.from({ length: 26 }, (_, i) => ({
         fieldId: `q${i}`,
         label: `Question ${i}?`,
       })),
@@ -819,5 +819,68 @@ describe('Gemini provider error preservation & sanitized dev diagnostics', () =>
         configurable: true,
       });
     }
+  });
+
+  it('includes contact/links/languages in snapshot, accepts option-based fields, and rejects hallucinated options', () => {
+    const richSnapshot = buildVerifiedCandidateSnapshot(
+      {
+        personal: { fullName: 'Aarav', email: 'aarav@example.com', phone: '+919876543210' },
+        links: { linkedin: 'https://linkedin.com/in/aarav' },
+        languages: [{ name: 'English', proficiency: 'Fluent' }],
+        skills: { frameworks: ['React', 'Node.js'] },
+      },
+      {
+        links: {
+          github: 'https://github.com/aarav-resume',
+          portfolio: 'https://aarav.dev',
+        },
+      }
+    );
+    assert.equal(richSnapshot.email, 'aarav@example.com');
+    assert.equal(richSnapshot.phone, '+919876543210');
+    assert.equal(richSnapshot.links.linkedin, 'https://linkedin.com/in/aarav');
+    assert.equal(richSnapshot.links.github, 'https://github.com/aarav-resume');
+    assert.equal(richSnapshot.links.portfolio, 'https://aarav.dev');
+    assert.deepEqual(richSnapshot.languages, ['English (Fluent)']);
+
+    const schemaCheck = generateApplicationAnswersSchema.safeParse({
+      questions: [
+        { fieldId: 'gfentry:1', label: 'Highest Degree', fieldType: 'radio-group', options: ['B.Tech', 'MCA'] },
+        { fieldId: 'gfentry:2', label: 'Skills', fieldType: 'checkbox-group', options: ['React', 'Node.js', 'Rust'] },
+      ],
+    });
+    assert.equal(schemaCheck.success, true);
+
+    const badBatch = generateApplicationAnswersSchema.safeParse({
+      questions: Array.from({ length: 26 }, (_, i) => ({ fieldId: `q${i}`, label: `Question ${i}` })),
+    });
+    assert.equal(badBatch.success, false);
+
+    // Valid option passes with normalized exact option string
+    const validRadio = guardApplicationAnswer({
+      questionItem: { fieldId: 'gfentry:1', label: 'Highest Degree', fieldType: 'radio-group', options: ['B.Tech', 'MCA'] },
+      aiAnswer: { status: ANSWER_STATUS.READY, answer: 'b.tech', confidence: 0.94, evidenceSources: ['profile.education'] },
+      snapshot: richSnapshot,
+    });
+    assert.equal(validRadio.status, ANSWER_STATUS.READY);
+    assert.equal(validRadio.answer, 'B.Tech');
+
+    // Hallucinated option fails closed to needs_input
+    const invalidRadio = guardApplicationAnswer({
+      questionItem: { fieldId: 'gfentry:1', label: 'Highest Degree', fieldType: 'radio-group', options: ['B.Tech', 'MCA'] },
+      aiAnswer: { status: ANSWER_STATUS.READY, answer: 'PhD', confidence: 0.95, evidenceSources: ['profile.education'] },
+      snapshot: richSnapshot,
+    });
+    assert.equal(invalidRadio.status, ANSWER_STATUS.NEEDS_INPUT);
+    assert.equal(invalidRadio.answer, '');
+
+    // Checkbox group filters strictly to matching real options
+    const cbRes = guardApplicationAnswer({
+      questionItem: { fieldId: 'gfentry:2', label: 'Skills', fieldType: 'checkbox-group', options: ['React', 'Node.js', 'Rust'] },
+      aiAnswer: { status: ANSWER_STATUS.READY, answer: 'React, FakeSkill, Node.js', confidence: 0.92, evidenceSources: ['profile.skills'] },
+      snapshot: richSnapshot,
+    });
+    assert.equal(cbRes.status, ANSWER_STATUS.READY);
+    assert.equal(cbRes.answer, 'React, Node.js');
   });
 });

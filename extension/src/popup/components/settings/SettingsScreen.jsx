@@ -2,15 +2,12 @@ import { useEffect, useState } from 'react';
 import { AUTOFILL_MODES, AUTH_PROVIDERS, DB_STATUS } from '../../../../../shared/constants.js';
 import { deleteUserAccount, exportUserData } from '../../../services/api.js';
 import { clearApplicationHistory } from '../../../services/applicationHistory.js';
+import { clearLocalSavedAnswers } from '../../../services/userAnswersStore.js';
 import {
   hasSiteAccessPermission,
   requestSiteAccessPermission,
   revokeSiteAccessPermission,
 } from '../../../services/permissions.js';
-import {
-  PERMISSION_MODE_OPTIONS,
-  getEffectiveAutofillMode,
-} from '../../utils/fillWorkflow.js';
 import Banner from '../ui/Banner.jsx';
 import { IconLogout, IconShield } from '../ui/Icons.jsx';
 import StatusBadge from '../ui/StatusBadge.jsx';
@@ -127,6 +124,7 @@ export default function SettingsScreen({
         return;
       }
       await clearApplicationHistory(user?.id);
+      await clearLocalSavedAnswers(user?.id);
       setShowDeleteConfirm(false);
       setDeleteConfirmInput('');
       // Trigger existing logout flow so App resets cleanly to signed-out screen.
@@ -184,7 +182,7 @@ export default function SettingsScreen({
         </button>
       </section>
 
-      {/* Autofill Mode & Consent */}
+      {/* Autofill Consent & AI Answers */}
       <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -197,61 +195,17 @@ export default function SettingsScreen({
           />
         </div>
 
-        <div className="space-y-1.5" role="radiogroup" aria-label="Autofill permission mode">
-          {PERMISSION_MODE_OPTIONS.map((option) => {
-            const activeMode = getEffectiveAutofillMode(preferences);
-            const blockedByOptIn =
-              option.id === AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS &&
-              !preferences?.aiAnswersOptIn;
-            const checked = option.id === activeMode && !option.disabled;
-            return (
-              <label
-                key={option.id}
-                className={`flex items-start gap-2 rounded-lg border p-2 text-[11px] transition ${
-                  option.disabled || blockedByOptIn
-                    ? 'cursor-not-allowed border-slate-100 bg-slate-50 opacity-70'
-                    : checked
-                      ? 'cursor-pointer border-indigo-300 bg-indigo-50/40'
-                      : 'cursor-pointer border-slate-200 bg-white hover:bg-slate-50'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="autofillMode"
-                  disabled={option.disabled || blockedByOptIn}
-                  checked={checked}
-                  onChange={() => onUpdatePreference({ autofillMode: option.id })}
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-indigo-600"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="font-medium text-slate-900">{option.label}</span>
-                    {blockedByOptIn ? (
-                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700">
-                        Needs opt-in
-                      </span>
-                    ) : option.badge ? (
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                        {option.badge}
-                      </span>
-                    ) : null}
-                  </div>
-                  <p className="text-[10px] leading-snug text-slate-500">
-                    {option.description}
-                  </p>
-                </div>
-              </label>
-            );
-          })}
-        </div>
+        <p className="text-[10px] leading-snug text-slate-500">
+          Autofy fills high-confidence profile fields automatically and keeps sensitive, legal, EEO, and salary questions manual.
+        </p>
 
         <label className="flex cursor-pointer items-start justify-between gap-3 border-t border-slate-100 pt-2">
           <div>
             <p className="text-xs font-medium text-slate-800">
-              AI application answers opt-in
+              AI application answers
             </p>
             <p className="text-[10px] text-slate-500">
-              Separately allow drafting grounded answers for open-ended questions. Turning this off disables Auto + AI immediately.
+              Draft and fill grounded answers (&ge; 85% confidence, zero warnings) for open-ended questions.
             </p>
           </div>
           <input
@@ -261,13 +215,13 @@ export default function SettingsScreen({
               const enabled = e.target.checked;
               onUpdatePreference(
                 enabled
-                  ? { aiAnswersOptIn: true }
+                  ? {
+                      aiAnswersOptIn: true,
+                      autofillMode: AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS,
+                    }
                   : {
                       aiAnswersOptIn: false,
-                      autofillMode:
-                        preferences?.autofillMode === AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS
-                          ? AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE
-                          : preferences?.autofillMode,
+                      autofillMode: AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE,
                     }
               );
             }}
@@ -282,7 +236,7 @@ export default function SettingsScreen({
               onUpdatePreference({
                 autofillConsentGranted: false,
                 aiAnswersOptIn: false,
-                autofillMode: AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE,
+                autofillMode: AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS,
               })
             }
             className="rounded text-[10px] font-medium text-slate-600 underline hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"

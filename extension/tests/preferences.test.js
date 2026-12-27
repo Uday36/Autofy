@@ -26,8 +26,8 @@ function createMockChromeStorage(initial = {}) {
 }
 
 describe('Autofill preferences & consent model', () => {
-  it('defaults to auto_high_confidence with explicit consent and AI opt-in initially false', () => {
-    assert.equal(DEFAULT_PREFERENCES.autofillMode, AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE);
+  it('defaults to auto_with_ai_answers internally with explicit consent and AI opt-in initially false', () => {
+    assert.equal(DEFAULT_PREFERENCES.autofillMode, AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS);
     assert.equal(DEFAULT_PREFERENCES.autofillConsentGranted, false);
     assert.equal(DEFAULT_PREFERENCES.aiAnswersOptIn, false);
     assert.equal(DEFAULT_PREFERENCES.confirmBeforeOverwrite, true);

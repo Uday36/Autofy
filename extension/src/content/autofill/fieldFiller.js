@@ -1,4 +1,10 @@
 import { LEGAL_CHECKBOX_PATTERNS } from './autofillConstants.js';
+import {
+  clickAriaOption,
+  getGoogleFormsCheckboxOptions,
+  getGoogleFormsListboxOptions,
+  getGoogleFormsRadioOptions,
+} from '../engine/googleFormsHelper.js';
 import { getNormalizedInputType } from '../engine/sensitivityFilter.js';
 import { extractCheckboxLegalContext } from '../engine/scanner.js';
 import { formatPhoneForElement, isPhoneField } from './phoneHelper.js';
@@ -225,8 +231,62 @@ export function findMatchingSelectOption(selectEl, targetValue) {
   return null;
 }
 
+function findBestAriaOption(options = [], targetValue = '') {
+  const targetNorm = normalizeOptionText(targetValue);
+  if (!targetNorm || !options.length) return null;
+  const targetKey = normalizeSynonymKey(targetNorm);
+
+  // 1. Exact label or value match
+  for (const opt of options) {
+    if (normalizeOptionText(opt.label) === targetNorm || normalizeOptionText(opt.value) === targetNorm) {
+      return opt;
+    }
+  }
+  // 2. Unambiguous synonym match
+  const synMatches = options.filter(
+    (opt) => areSynonyms(targetKey, normalizeSynonymKey(opt.label)) || areSynonyms(targetKey, normalizeSynonymKey(opt.value))
+  );
+  if (synMatches.length === 1) return synMatches[0];
+  // 3. Unambiguous prefix/substring match for longer values
+  if (targetNorm.length >= 3) {
+    const partialMatches = options.filter((opt) => {
+      const optNorm = normalizeOptionText(opt.label);
+      return optNorm.startsWith(`${targetNorm} `) || optNorm.includes(`(${targetNorm})`);
+    });
+    if (partialMatches.length === 1) return partialMatches[0];
+  }
+  return null;
+}
+
 /**
- * Applies a single approved value to a non-sensitive, editable element.
+ * Matches multi-select checkbox target values (array or comma/newline-separated string)
+ * strictly against real checkbox options.
+ */
+export function matchAriaCheckboxOptions(options = [], rawValue = '') {
+  const targets = Array.isArray(rawValue)
+    ? rawValue.map((v) => String(v || '').trim()).filter(Boolean)
+    : String(rawValue || '')
+        .split(/[\n,;]+/)
+        .map((v) => v.trim())
+        .filter(Boolean);
+
+  if (!targets.length || !options.length) return [];
+  const matched = [];
+  const seen = new Set();
+
+  for (const target of targets) {
+    const hit = findBestAriaOption(options, target);
+    if (hit && !seen.has(hit.el)) {
+      seen.add(hit.el);
+      matched.push(hit);
+    }
+  }
+  return matched;
+}
+
+/**
+ * Applies a single approved value to a non-sensitive, editable element (including
+ * Google Forms ARIA radio groups, checkbox groups, and listbox dropdowns).
  * Returns { applied, expectedValue, reason } — never reports success without
  * subsequent verification via fillVerifier.js.
  */
@@ -235,6 +295,7 @@ export function applyValueToElement(
   value,
   {
     label = '',
+    expectedType = '',
     EventImpl = globalThis.Event,
     hasCountryCodeSibling = false,
   } = {}
@@ -243,8 +304,102 @@ export function applyValueToElement(
     return { applied: false, reason: 'Field element is no longer present on the page.' };
   }
 
-  const inputType = getNormalizedInputType(el);
+  const inputType = expectedType || getNormalizedInputType(el);
   const strValue = String(value ?? '').trim();
+
+  // Google Forms / ARIA radio group
+  if (inputType === 'radio-group') {
+    const options = getGoogleFormsRadioOptions(el);
+    const matched = findBestAriaOption(options, strValue);
+    if (!matched) {
+      return {
+        applied: false,
+        manualRequired: true,
+        reason: 'No matching radio option found for this answer.',
+      };
+    }
+    if (matched.checked) {
+      return {
+        applied: true,
+        alreadySelected: true,
+        expectedValue: matched.label,
+        controlKind: 'radio-group',
+        targetEl: matched.el,
+      };
+    }
+    clickAriaOption(matched.el, EventImpl);
+    return {
+      applied: true,
+      expectedValue: matched.label,
+      controlKind: 'radio-group',
+      targetEl: matched.el,
+    };
+  }
+
+  // Google Forms / ARIA checkbox group
+  if (inputType === 'checkbox-group') {
+    const probe = `${label} ${el.textContent || ''}`.slice(0, 400);
+    if (LEGAL_CHECKBOX_PATTERNS.test(probe)) {
+      return {
+        applied: false,
+        manualRequired: true,
+        reason: 'Legal agreements and declarations must be checked manually.',
+      };
+    }
+    const options = getGoogleFormsCheckboxOptions(el);
+    const matchedOptions = matchAriaCheckboxOptions(options, value);
+    if (matchedOptions.length === 0) {
+      return {
+        applied: false,
+        manualRequired: true,
+        reason: 'No matching checkbox option found for this answer.',
+      };
+    }
+    for (const opt of matchedOptions) {
+      if (!opt.checked) {
+        clickAriaOption(opt.el, EventImpl);
+      }
+    }
+    return {
+      applied: true,
+      expectedValue: matchedOptions.map((o) => o.label).join(', '),
+      controlKind: 'checkbox-group',
+      targetEls: matchedOptions.map((o) => o.el),
+    };
+  }
+
+  // Google Forms / ARIA listbox dropdown
+  if (inputType === 'custom-select') {
+    const options = getGoogleFormsListboxOptions(el);
+    const matched = findBestAriaOption(options, strValue);
+    if (!matched) {
+      return {
+        applied: false,
+        manualRequired: true,
+        reason: 'No matching option found in this dropdown.',
+      };
+    }
+    if (matched.selected) {
+      return {
+        applied: true,
+        alreadySelected: true,
+        expectedValue: matched.label,
+        controlKind: 'custom-select',
+        targetEl: matched.el,
+      };
+    }
+    // Open the listbox first (required by Google Forms Closure/Wiz menus) then click option.
+    if (el.getAttribute?.('aria-expanded') !== 'true') {
+      clickAriaOption(el, EventImpl);
+    }
+    clickAriaOption(matched.el, EventImpl);
+    return {
+      applied: true,
+      expectedValue: matched.label,
+      controlKind: 'custom-select',
+      targetEl: matched.el,
+    };
+  }
 
   if (inputType === 'file') {
     return {

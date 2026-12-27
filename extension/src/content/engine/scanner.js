@@ -1,6 +1,17 @@
 import { collectElementsAcrossRoots } from './domTraversal.js';
 import { classifyField } from './fieldClassifier.js';
 import { scoreApplicationForm } from './formScorer.js';
+import {
+  extractGoogleFormsEntryId,
+  getGoogleFormsCheckboxOptions,
+  getGoogleFormsItemContainer,
+  getGoogleFormsListboxOptions,
+  getGoogleFormsQuestionMeta,
+  getGoogleFormsRadioOptions,
+  isGoogleFormsRequired,
+  isGoogleFormsUrl,
+  isInsideGoogleFormsDom,
+} from './googleFormsHelper.js';
 import { cleanSafeText, resolveFieldLabel } from './labelResolver.js';
 import { getNormalizedInputType, isSensitiveField } from './sensitivityFilter.js';
 import { detectFormStep } from '../multipage/stepDetector.js';
@@ -447,7 +458,18 @@ function getNearestSectionHeading(el) {
  * Encodes a stable, colon-safe locator key using only real DOM attributes.
  * Never returns raw index-based `pos:<type>:<index>` keys for autofill.
  */
-export function buildFieldLocatorKey({ id = '', dataTestId = '', name = '', value = '', inputType = 'text', index = 0 }) {
+export function buildFieldLocatorKey({
+  id = '',
+  dataTestId = '',
+  dataAutomationId = '',
+  dataQa = '',
+  name = '',
+  value = '',
+  inputType = 'text',
+  index = 0,
+  gfEntryId = '',
+  uniqueAriaLabelledBy = '',
+}) {
   const cleanId = cleanSafeText(id, 128);
   if (cleanId) return { key: `id:${cleanId}`, unstable: false };
 
@@ -472,17 +494,90 @@ export function buildFieldLocatorKey({ id = '', dataTestId = '', name = '', valu
     };
   }
 
+  const cleanAutoId = cleanSafeText(dataAutomationId, 160);
+  if (cleanAutoId) {
+    return { key: `auto:${encodeURIComponent(cleanAutoId)}`, unstable: false };
+  }
+
+  const cleanQa = cleanSafeText(dataQa, 160);
+  if (cleanQa) {
+    return { key: `qa:${encodeURIComponent(cleanQa)}`, unstable: false };
+  }
+
+  const cleanGfEntry = String(gfEntryId || '').trim();
+  if (/^\d{5,20}$/.test(cleanGfEntry)) {
+    return { key: `gfentry:${cleanGfEntry}`, unstable: false };
+  }
+
+  const cleanAriaLb = String(uniqueAriaLabelledBy || '').trim();
+  if (cleanAriaLb) {
+    return { key: `arialabel:${encodeURIComponent(cleanAriaLb)}`, unstable: false };
+  }
+
   return { key: `manual:${inputType}:${index}`, unstable: true };
 }
 
-function buildStableFieldKey(el, inputType, index) {
+function getUniqueAttrValue(el, attrName, rootDoc) {
+  const raw = String(el?.getAttribute?.(attrName) || '').trim();
+  if (!raw || !rootDoc?.querySelectorAll) return '';
+  try {
+    const safeVal = raw.replace(/["\\]/g, '\\$&');
+    const matches = rootDoc.querySelectorAll(`[${attrName}="${safeVal}"]`);
+    return matches && matches.length === 1 ? raw : '';
+  } catch {
+    return '';
+  }
+}
+
+function getUniqueAriaLabelledBy(el, rootDoc) {
+  return getUniqueAttrValue(el, 'aria-labelledby', rootDoc);
+}
+
+function readNativeSelectOptions(selectEl, maxOptions = 60) {
+  if (!selectEl?.options) return [];
+  const list = [];
+  const seen = new Set();
+  const len = Math.min(selectEl.options.length, 200);
+  for (let i = 0; i < len; i += 1) {
+    const opt = selectEl.options[i];
+    if (!opt || opt.disabled) continue;
+    const label = cleanSafeText(opt.textContent || opt.label || '', 120);
+    const value = cleanSafeText(opt.value || '', 120);
+    if (!label && !value) continue;
+    if (!value && /^(?:select|choose|--)/i.test(label)) continue;
+    const key = (label || value).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    list.push({ label: label || value, value: value || label });
+    if (list.length >= maxOptions) break;
+  }
+  return list;
+}
+
+function buildStableFieldKey(el, inputType, index, ownerDoc, isGoogleForms) {
+  const hasCoreId =
+    Boolean(el.getAttribute?.('id')) ||
+    Boolean(el.getAttribute?.('data-testid')) ||
+    Boolean(el.getAttribute?.('name'));
+  const dataAutomationId = hasCoreId ? '' : getUniqueAttrValue(el, 'data-automation-id', ownerDoc);
+  const dataQa = hasCoreId || dataAutomationId ? '' : getUniqueAttrValue(el, 'data-qa', ownerDoc);
+  const gfEntryId = !hasCoreId && isGoogleForms ? extractGoogleFormsEntryId(el) : '';
+  const uniqueAriaLabelledBy =
+    !hasCoreId && !dataAutomationId && !dataQa && !gfEntryId
+      ? getUniqueAriaLabelledBy(el, ownerDoc)
+      : '';
+
   return buildFieldLocatorKey({
     id: el.getAttribute?.('id') || '',
     dataTestId: el.getAttribute?.('data-testid') || '',
+    dataAutomationId,
+    dataQa,
     name: el.getAttribute?.('name') || '',
     value: el.getAttribute?.('value') || '',
     inputType,
     index,
+    gfEntryId,
+    uniqueAriaLabelledBy,
   });
 }
 
@@ -617,6 +712,10 @@ export function scanDocumentForms({
     domain = null;
   }
 
+  const isGoogleForms =
+    adapterId === 'google-forms' || isGoogleFormsUrl(effectiveUrl) || isInsideGoogleFormsDom(doc);
+  const handledAriaWidgets = new WeakSet();
+
   const seenElements = new WeakSet();
   const seenById = new Map();
   const fields = [];
@@ -652,14 +751,34 @@ export function scanDocumentForms({
     if (!isElementVisible(el, win)) continue;
     if (!isFieldEditable(el)) continue;
 
-    const { label, method, labelConfidence, description = '' } = resolveFieldLabel(el, ownerDoc);
+    let { label, method, labelConfidence, description = '' } = resolveFieldLabel(el, ownerDoc);
+    let gfContainer = null;
+    let gfMeta = null;
+    if (isGoogleForms) {
+      gfContainer = getGoogleFormsItemContainer(el);
+      gfMeta = getGoogleFormsQuestionMeta(gfContainer);
+      if (gfMeta.label && (method === 'none' || method === 'name_or_id' || method === 'aria-labelledby' || label === 'Unlabeled field')) {
+        label = gfMeta.label;
+        method = 'google_forms_heading';
+        labelConfidence = 0.96;
+      }
+      if (!description && gfMeta.description) {
+        description = gfMeta.description;
+      }
+    }
 
     if (isSensitiveField(el, label)) {
       ignoredSensitiveCount += 1;
       continue;
     }
 
-    let { key: id, unstable: locatorUnstable } = buildStableFieldKey(el, inputType, index);
+    let { key: id, unstable: locatorUnstable } = buildStableFieldKey(
+      el,
+      inputType,
+      index,
+      ownerDoc,
+      isGoogleForms
+    );
     const sectionHeading = getNearestSectionHeading(el);
     if (seenById.has(id)) {
       const existingField = seenById.get(id);
@@ -677,8 +796,11 @@ export function scanDocumentForms({
     const name = cleanSafeText(el.getAttribute?.('name') || '', 160);
     const placeholder = cleanSafeText(el.getAttribute?.('placeholder') || '', 120);
     const autocomplete = cleanSafeText(el.getAttribute?.('autocomplete') || '', 60).toLowerCase();
-    const required = isFieldRequired(el);
+    const required = isGoogleForms
+      ? isGoogleFormsRequired(el, gfContainer)
+      : isFieldRequired(el);
     const currentValue = readSafeCurrentValue(el, inputType);
+    const selectOptions = inputType === 'select' ? readNativeSelectOptions(el) : [];
     const isCombobox = isNativeComboboxInput(el, inputType);
     const legalContext = inputType === 'checkbox' ? extractCheckboxLegalContext(el) : '';
     const countryCodeInfo =
@@ -717,6 +839,7 @@ export function scanDocumentForms({
       confidence,
       detectionMethod: method,
       editable: true,
+      ...(selectOptions.length > 0 ? { options: selectOptions } : {}),
       ...(description ? { description } : {}),
       ...(autocomplete && autocomplete !== 'off' && autocomplete !== 'on' ? { autocomplete } : {}),
       ...(sectionHeading ? { sectionHeading } : {}),
@@ -731,6 +854,257 @@ export function scanDocumentForms({
     fields.push(fieldEntry);
   }
 
+  // Google Forms custom ARIA controls (radio groups, checkbox groups, listbox dropdowns).
+  if (isGoogleForms && typeof doc.querySelectorAll === 'function') {
+    const gfItems = collectElementsAcrossRoots(doc, '[role="listitem"], [data-params]');
+    const seenGfContainers = new WeakSet();
+
+    for (const entry of gfItems) {
+      const container = entry?.el || entry;
+      const ownerDoc = entry?.root || doc;
+      if (!container || seenGfContainers.has(container)) continue;
+      const itemContainer = getGoogleFormsItemContainer(container) || container;
+      if (seenGfContainers.has(itemContainer)) continue;
+      seenGfContainers.add(itemContainer);
+
+      if (!isElementVisible(itemContainer, win)) continue;
+
+      const gfMeta = getGoogleFormsQuestionMeta(itemContainer);
+      const entryId = extractGoogleFormsEntryId(itemContainer);
+      const buildGfLocator = (fallbackEl, controlType) => {
+        if (/^\d{5,20}$/.test(entryId)) {
+          return { key: `gfentry:${entryId}`, unstable: false };
+        }
+        if (gfMeta.headingId) {
+          return { key: `gfitem:${encodeURIComponent(gfMeta.headingId)}`, unstable: false };
+        }
+        const uniqueAria = getUniqueAriaLabelledBy(fallbackEl, ownerDoc);
+        if (uniqueAria) {
+          return { key: `arialabel:${encodeURIComponent(uniqueAria)}`, unstable: false };
+        }
+        index += 1;
+        return { key: `manual:${controlType}:${index}`, unstable: true };
+      };
+
+      // 1. Radio group
+      const radioGroupEl = itemContainer.querySelector?.('[role="radiogroup"]');
+      if (radioGroupEl && !handledAriaWidgets.has(radioGroupEl) && isElementVisible(radioGroupEl, win)) {
+        const options = getGoogleFormsRadioOptions(radioGroupEl);
+        if (options.length > 0) {
+          const label = gfMeta.label || resolveFieldLabel(radioGroupEl, ownerDoc).label;
+          if (!isSensitiveField(radioGroupEl, label, { allowButtonTag: true })) {
+            const { key: id, unstable: locatorUnstable } = buildGfLocator(radioGroupEl, 'radio-group');
+            if (!seenById.has(id)) {
+              handledAriaWidgets.add(radioGroupEl);
+              for (const opt of options) handledAriaWidgets.add(opt.el);
+              const checkedOpt = options.find((o) => o.checked);
+              const { category, confidence } = classifyField({
+                type: 'radio',
+                label,
+                name: entryId,
+                id,
+                placeholder: '',
+                labelConfidence: gfMeta.label ? 0.96 : 0.75,
+              });
+              const fieldEntry = {
+                id,
+                label,
+                name: entryId,
+                type: 'radio-group',
+                category,
+                required: isGoogleFormsRequired(radioGroupEl, itemContainer),
+                currentValue: checkedOpt ? checkedOpt.label : '',
+                options: options.map(({ label: l, value: v, checked }) => ({ label: l, value: v, checked })),
+                confidence,
+                detectionMethod: 'google_forms_radiogroup',
+                editable: true,
+                ...(gfMeta.description ? { description: gfMeta.description } : {}),
+                ...(locatorUnstable ? { locatorUnstable: true } : {}),
+              };
+              seenById.set(id, fieldEntry);
+              fields.push(fieldEntry);
+            }
+          } else {
+            ignoredSensitiveCount += 1;
+            handledAriaWidgets.add(radioGroupEl);
+          }
+        }
+        continue;
+      }
+
+      // 2. Listbox dropdown
+      const listboxEl = itemContainer.querySelector?.('[role="listbox"]');
+      if (listboxEl && !handledAriaWidgets.has(listboxEl) && isElementVisible(listboxEl, win)) {
+        const options = getGoogleFormsListboxOptions(listboxEl);
+        if (options.length > 0) {
+          const label = gfMeta.label || resolveFieldLabel(listboxEl, ownerDoc).label;
+          if (!isSensitiveField(listboxEl, label, { allowButtonTag: true })) {
+            const { key: id, unstable: locatorUnstable } = buildGfLocator(listboxEl, 'custom-select');
+            if (!seenById.has(id)) {
+              handledAriaWidgets.add(listboxEl);
+              const selectedOpt = options.find((o) => o.selected);
+              const { category, confidence } = classifyField({
+                type: 'select',
+                label,
+                name: entryId,
+                id,
+                placeholder: '',
+                labelConfidence: gfMeta.label ? 0.96 : 0.75,
+              });
+              const fieldEntry = {
+                id,
+                label,
+                name: entryId,
+                type: 'custom-select',
+                category,
+                required: isGoogleFormsRequired(listboxEl, itemContainer),
+                currentValue: selectedOpt ? selectedOpt.label : '',
+                options: options.map(({ label: l, value: v, selected }) => ({ label: l, value: v, selected })),
+                confidence,
+                detectionMethod: 'google_forms_listbox',
+                editable: true,
+                ...(gfMeta.description ? { description: gfMeta.description } : {}),
+                ...(locatorUnstable ? { locatorUnstable: true } : {}),
+              };
+              seenById.set(id, fieldEntry);
+              fields.push(fieldEntry);
+            }
+          } else {
+            ignoredSensitiveCount += 1;
+            handledAriaWidgets.add(listboxEl);
+          }
+        }
+        continue;
+      }
+
+      // 3. Checkbox group
+      const checkboxOptions = getGoogleFormsCheckboxOptions(itemContainer);
+      if (checkboxOptions.length > 0 && checkboxOptions.some((o) => !handledAriaWidgets.has(o.el))) {
+        const label = gfMeta.label || resolveFieldLabel(checkboxOptions[0].el, ownerDoc).label;
+        const legalContext = cleanSafeText(
+          `${label} ${gfMeta.description || ''} ${checkboxOptions.map((o) => o.label).join(' ')}`,
+          300
+        );
+        if (!isSensitiveField(checkboxOptions[0].el, label, { allowButtonTag: true })) {
+          const { key: id, unstable: locatorUnstable } = buildGfLocator(checkboxOptions[0].el, 'checkbox-group');
+          if (!seenById.has(id)) {
+            for (const opt of checkboxOptions) handledAriaWidgets.add(opt.el);
+            const checkedLabels = checkboxOptions.filter((o) => o.checked).map((o) => o.label);
+            const { category, confidence } = classifyField({
+              type: 'checkbox',
+              label,
+              name: entryId,
+              id,
+              placeholder: '',
+              labelConfidence: gfMeta.label ? 0.96 : 0.75,
+            });
+            const fieldEntry = {
+              id,
+              label,
+              name: entryId,
+              type: 'checkbox-group',
+              category,
+              required: isGoogleFormsRequired(checkboxOptions[0].el, itemContainer),
+              currentValue: checkedLabels.join(', '),
+              options: checkboxOptions.map(({ label: l, value: v, checked }) => ({ label: l, value: v, checked })),
+              confidence,
+              detectionMethod: 'google_forms_checkboxgroup',
+              editable: true,
+              ...(gfMeta.description ? { description: gfMeta.description } : {}),
+              ...(legalContext ? { legalContext } : {}),
+              ...(locatorUnstable ? { locatorUnstable: true } : {}),
+            };
+            seenById.set(id, fieldEntry);
+            fields.push(fieldEntry);
+          }
+        } else {
+          ignoredSensitiveCount += 1;
+          for (const opt of checkboxOptions) handledAriaWidgets.add(opt.el);
+        }
+      }
+    }
+  }
+
+  // Generic ARIA radio groups & listbox dropdowns across ALL ATS/career pages
+  // (Greenhouse, Workday, Ashby, SmartRecruiters, LinkedIn Easy Apply, custom React apps).
+  // Only promotes controls that have BOTH real selectable options AND a stable unique locator.
+  if (!isGoogleForms && typeof doc.querySelectorAll === 'function') {
+    const ariaNodes = collectElementsAcrossRoots(doc, '[role="radiogroup"], [role="listbox"]');
+    for (const entry of ariaNodes) {
+      const el = entry?.el || entry;
+      const ownerDoc = entry?.root || doc;
+      if (!el || handledAriaWidgets.has(el) || !isElementVisible(el, win)) continue;
+      const tag = String(el.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'select' || tag === 'textarea') continue;
+
+      const role = String(el.getAttribute?.('role') || '').toLowerCase();
+      if (role === 'radiogroup' && el.querySelector?.('input[type="radio"]')) continue;
+
+      const options =
+        role === 'radiogroup'
+          ? getGoogleFormsRadioOptions(el)
+          : getGoogleFormsListboxOptions(el);
+      if (options.length === 0) continue;
+
+      const { label, labelConfidence, description = '' } = resolveFieldLabel(el, ownerDoc);
+      if (!label || label === 'Unlabeled field') continue;
+
+      if (isSensitiveField(el, label, { allowButtonTag: true })) {
+        ignoredSensitiveCount += 1;
+        handledAriaWidgets.add(el);
+        continue;
+      }
+
+      const { key: id, unstable: locatorUnstable } = buildStableFieldKey(
+        el,
+        role === 'radiogroup' ? 'radio-group' : 'custom-select',
+        (index += 1),
+        ownerDoc,
+        false
+      );
+      if (locatorUnstable || seenById.has(id)) continue;
+
+      handledAriaWidgets.add(el);
+      for (const opt of options) {
+        if (opt.el) handledAriaWidgets.add(opt.el);
+      }
+
+      const activeOpt =
+        role === 'radiogroup'
+          ? options.find((o) => o.checked)
+          : options.find((o) => o.selected);
+      const { category, confidence } = classifyField({
+        type: role === 'radiogroup' ? 'radio' : 'select',
+        label,
+        name: el.getAttribute?.('name') || '',
+        id,
+        placeholder: '',
+        labelConfidence,
+      });
+
+      const fieldEntry = {
+        id,
+        label,
+        name: cleanSafeText(el.getAttribute?.('name') || '', 160),
+        type: role === 'radiogroup' ? 'radio-group' : 'custom-select',
+        category,
+        required: isFieldRequired(el),
+        currentValue: activeOpt ? activeOpt.label : '',
+        options: options.map(({ label: l, value: v, checked, selected }) =>
+          role === 'radiogroup'
+            ? { label: l, value: v, checked: Boolean(checked) }
+            : { label: l, value: v, selected: Boolean(selected) }
+        ),
+        confidence,
+        detectionMethod: role === 'radiogroup' ? 'aria_radiogroup' : 'aria_listbox',
+        editable: true,
+        ...(description ? { description } : {}),
+      };
+      seenById.set(id, fieldEntry);
+      fields.push(fieldEntry);
+    }
+  }
+
   const headings = collectHeadings(doc);
   const { isApplicationPage, confidence, reasons } = scoreApplicationForm({
     fields,
@@ -740,7 +1114,7 @@ export function scanDocumentForms({
 
   const metadata = extractReliableJobMetadata(doc);
   const { items: unsupportedFields, summary: unsupportedSummary } =
-    detectUnsupportedCustomFieldsWithSummary(doc, win);
+    detectUnsupportedCustomFieldsWithSummary(doc, win, handledAriaWidgets);
   const stepInfo = detectFormStep({
     doc,
     win,
@@ -821,7 +1195,7 @@ function isInsideFormElement(el) {
  * them manually. Never truncates silently — includes an accurate summary entry when
  * total exceeds MAX_REPORTED_UNSUPPORTED.
  */
-function detectUnsupportedCustomFieldsWithSummary(doc, win) {
+function detectUnsupportedCustomFieldsWithSummary(doc, win, handledAriaWidgets = null) {
   const allItems = [];
   const seen = new WeakSet();
   let nodes = [];
@@ -834,7 +1208,7 @@ function detectUnsupportedCustomFieldsWithSummary(doc, win) {
   for (const entry of nodes) {
     const el = entry?.el || entry;
     const ownerDoc = entry?.root || doc;
-    if (!el || seen.has(el)) continue;
+    if (!el || seen.has(el) || handledAriaWidgets?.has(el)) continue;
     seen.add(el);
 
     const tag = String(el.tagName || '').toLowerCase();

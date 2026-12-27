@@ -22,6 +22,11 @@ export default function NeedsInputList({
       ? drafts[item.fieldId]
       : item.initialDraft || '';
 
+  const isSaveEnabled = (item) =>
+    Object.prototype.hasOwnProperty.call(saveFlags, item.fieldId)
+      ? Boolean(saveFlags[item.fieldId])
+      : Boolean(item.allowSaveToMemory);
+
   const handleSubmit = async (item) => {
     const check = validateManualInlineValue(item, getValue(item));
     if (!check.ok) {
@@ -36,7 +41,7 @@ export default function NeedsInputList({
     });
 
     if (onInlineFill) {
-      const shouldSave = Boolean(item.allowSaveToMemory && saveFlags[item.fieldId]);
+      const shouldSave = Boolean(item.allowSaveToMemory && isSaveEnabled(item));
       await onInlineFill(item, check.value, { saveToMemory: shouldSave });
     }
   };
@@ -119,7 +124,72 @@ export default function NeedsInputList({
 
               {item.allowInlineFill && (
                 <div className="mt-2 space-y-1.5">
-                  {isLong ? (
+                  {(item.type === 'radio-group' ||
+                    item.type === 'select' ||
+                    item.type === 'custom-select') &&
+                  Array.isArray(item.options) &&
+                  item.options.length > 0 ? (
+                    <select
+                      disabled={isBusy}
+                      value={getValue(item)}
+                      onChange={(e) =>
+                        setDrafts((prev) => ({ ...prev, [item.fieldId]: e.target.value }))
+                      }
+                      aria-label={`Select option for ${item.label}`}
+                      aria-invalid={Boolean(errorMsg)}
+                      aria-describedby={describedBy}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-100"
+                    >
+                      <option value="">Choose an option...</option>
+                      {item.options.map((opt) => {
+                        const optLabel = String(opt?.label || opt?.value || '').trim();
+                        return (
+                          <option key={optLabel} value={optLabel}>
+                            {optLabel}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  ) : item.type === 'checkbox-group' &&
+                    Array.isArray(item.options) &&
+                    item.options.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Options for ${item.label}`}>
+                      {item.options.map((opt) => {
+                        const optLabel = String(opt?.label || opt?.value || '').trim();
+                        const selectedList = String(getValue(item) || '')
+                          .split(/[\n,;]+/)
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        const isPicked = selectedList.some(
+                          (s) => s.toLowerCase() === optLabel.toLowerCase()
+                        );
+                        return (
+                          <button
+                            key={optLabel}
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              const next = isPicked
+                                ? selectedList.filter((s) => s.toLowerCase() !== optLabel.toLowerCase())
+                                : [...selectedList, optLabel];
+                              setDrafts((prev) => ({
+                                ...prev,
+                                [item.fieldId]: next.join(', '),
+                              }));
+                            }}
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                              isPicked
+                                ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            {isPicked ? '✓ ' : ''}
+                            {optLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : isLong ? (
                     <textarea
                       rows={3}
                       disabled={isBusy}
@@ -165,7 +235,7 @@ export default function NeedsInputList({
                         <input
                           type="checkbox"
                           disabled={isBusy}
-                          checked={Boolean(saveFlags[item.fieldId])}
+                          checked={isSaveEnabled(item)}
                           onChange={(e) =>
                             setSaveFlags((prev) => ({
                               ...prev,

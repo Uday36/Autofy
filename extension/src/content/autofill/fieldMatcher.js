@@ -8,6 +8,7 @@ import {
   OPEN_ENDED_QUESTION_PATTERNS,
   REPEATABLE_SECONDARY_INDEX_PATTERN,
 } from './autofillConstants.js';
+import { findBestSavedAnswerMatch, isBlockedFromLocalMemory } from '../../services/userAnswersStore.js';
 import { buildProfileValueMap } from './valueResolver.js';
 import { arePhoneValuesEquivalent } from './phoneHelper.js';
 
@@ -125,19 +126,27 @@ const MATCH_RULES = [
     test: (probe, field) =>
       isCandidateContactProbe(probe) &&
       (field.type === 'tel' ||
-        /\bphone\b|\bmobile\b|\btelephone\b|\bcontact\s*number\b|\bphone\s*number\b/.test(probe)),
+        /\bphone\b|\bmobile\b|\btelephone\b|\bwhatsapp\b|\bcontact\s*(?:number|no\.?)\b|\bphone\s*(?:number|no\.?)\b|\bmobile\s*(?:number|no\.?)\b|\bph\.?\s*no\.?\b/.test(
+          probe
+        )),
     getValue: (v) => v.phone,
   },
   {
     source: 'links.linkedin',
     confidence: 0.96,
-    test: (probe) => isCandidateContactProbe(probe) && /\blinkedin\b/.test(probe),
+    test: (probe) =>
+      isCandidateContactProbe(probe) &&
+      /\blinkedin\b/.test(probe) &&
+      !/\b(?:username|handle)\b/.test(probe),
     getValue: (v) => v.linkedin,
   },
   {
     source: 'links.github',
     confidence: 0.96,
-    test: (probe) => isCandidateContactProbe(probe) && /\bgithub\b/.test(probe),
+    test: (probe) =>
+      isCandidateContactProbe(probe) &&
+      (/\bgithub\b|\bcode\s*repository\b|\bgit\s*repo/.test(probe)) &&
+      !/\b(?:username|handle)\b/.test(probe),
     getValue: (v) => v.github,
   },
   {
@@ -204,38 +213,40 @@ const MATCH_RULES = [
       field.type !== 'email' &&
       field.type !== 'tel' &&
       !/\b(?:website|url|link|email|phone|contact|address|city|state|province|country|location|zip|postal)\b/.test(probe) &&
-      /\buniversity\b|\bcollege\b|\bschool\b|\binstitution\b/.test(probe),
+      /\buniversity\b|\bcollege\b|\bschool\b|\binstitution\b|\binstitute\b/.test(probe),
     getValue: (v) => v.educationInstitution,
   },
   {
     source: 'education.degree',
     confidence: 0.86,
     test: (probe, field) =>
-      isPrimaryRepeatableProbe(probe, field?.sectionHeading) && /\bdegree\b/.test(probe),
+      isPrimaryRepeatableProbe(probe, field?.sectionHeading) &&
+      /\bdegree\b|\bhighest\s*qualification\b|\bqualification\b/.test(probe),
     getValue: (v) => v.educationDegree,
   },
   {
     source: 'education.field',
-    confidence: 0.84,
+    confidence: 0.86,
     test: (probe, field) =>
       isPrimaryRepeatableProbe(probe, field?.sectionHeading) &&
-      /\bfield\s*of\s*study\b|\bmajor\b|\bdiscipline\b/.test(probe),
+      /\bfield\s*of\s*study\b|\bmajor\b|\bdiscipline\b|\bbranch\b|\bspecialization\b|\bstream\b|\bcourse\b|\bdepartment\b/.test(probe),
     getValue: (v) => v.educationField,
   },
   {
     source: 'education.grade',
     confidence: 0.78,
     test: (probe, field) =>
-      isPrimaryRepeatableProbe(probe, field?.sectionHeading) && /\bgpa\b|\bcgpa\b|\bgrade\b/.test(probe),
+      isPrimaryRepeatableProbe(probe, field?.sectionHeading) &&
+      /\bgpa\b|\bcgpa\b|\bgrade\b|\b(?:academic|college|degree|graduation|aggregate)\s*percentage\b/.test(probe),
     getValue: (v) => v.educationGrade,
   },
   {
     source: 'education.endYear',
-    confidence: 0.78,
+    confidence: 0.86,
     test: (probe, field) =>
       isPrimaryRepeatableProbe(probe, field?.sectionHeading) &&
-      (field.type === 'text' || field.type === 'number' || field.type === 'select') &&
-      /\bgraduation\s*year\b|\bend\s*year\b/.test(probe),
+      (field.type === 'text' || field.type === 'number' || field.type === 'select' || field.type === 'custom-select' || field.type === 'radio-group') &&
+      /\bgraduation\s*year\b|\byear\s*of\s*(?:passing|graduation|completion)\b|\bpassing\s*year\b|\bexpected\s*graduation\b|\bend\s*year\b|\bbatch\b/.test(probe),
     getValue: (v) => v.educationEndYear,
   },
   {
@@ -291,13 +302,53 @@ const MATCH_RULES = [
   },
 ];
 
+function optionListMatchesValue(options = [], candidateValue = '') {
+  if (!Array.isArray(options) || options.length === 0) return true;
+  const targets = String(candidateValue || '')
+    .split(/[\n,;]+/)
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean);
+  if (targets.length === 0) return false;
+  return targets.some((target) =>
+    options.some((opt) => {
+      const lbl = String(opt?.label || '').trim().toLowerCase();
+      const val = String(opt?.value || '').trim().toLowerCase();
+      return lbl === target || val === target;
+    })
+  );
+}
+
 /**
- * Matches Phase 6 detected fields to the authenticated user's real saved profile.
- * Strictly blocks sensitive, demographic, legal, and ambiguous employment questions.
+ * Matches detected fields to the authenticated user's real saved profile and
+ * reusable Answer Memory (backend + local). Strictly blocks sensitive,
+ * demographic, legal, and ambiguous employment questions from AI guessing.
  */
-export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResume = false }) {
+export function buildAutofillPlan({
+  fields = [],
+  profile = null,
+  answerMemories = [],
+  hasUploadedResume = false,
+}) {
   const valueMap = buildProfileValueMap(profile);
   const items = [];
+
+  const trySavedMemoryMatch = (field, probe) => {
+    if (!Array.isArray(answerMemories) || answerMemories.length === 0) return null;
+    if (isBlockedFromLocalMemory(field.label || probe)) return null;
+    const hit = findBestSavedAnswerMatch(field.label, answerMemories);
+    if (!hit) return null;
+    const savedVal = String(hit.entry.answerText || '').trim();
+    if (!savedVal) return null;
+    if (field.options?.length && !optionListMatchesValue(field.options, savedVal)) {
+      return null;
+    }
+    return {
+      value: savedVal,
+      confidence: hit.exact ? 0.94 : 0.88,
+      source: hit.entry.source === 'local_memory' ? 'local_memory' : 'answer_memory',
+      exact: hit.exact,
+    };
+  };
 
   for (const field of fields) {
     const probe = normalizeProbe(field);
@@ -305,6 +356,7 @@ export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResu
       expectedType: field.type || '',
       expectedName: field.name || '',
       expectedLabel: field.label || '',
+      ...(Array.isArray(field.options) && field.options.length > 0 ? { options: field.options } : {}),
     };
 
     // 0. Refuse automatic fill for fields without a stable DOM identifier (never rely on index).
@@ -376,7 +428,7 @@ export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResu
 
     // 2. Never auto-answer legal/terms/consent/declaration checkboxes (including surrounding legend/context).
     if (
-      field.type === 'checkbox' &&
+      (field.type === 'checkbox' || field.type === 'checkbox-group') &&
       LEGAL_CHECKBOX_PATTERNS.test(`${probe} ${field.legalContext || ''}`)
     ) {
       items.push({
@@ -385,6 +437,7 @@ export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResu
         type: field.type,
         category: field.category,
         required: Boolean(field.required),
+        ...identityMeta,
         status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
         proposedValue: '',
         currentValue: field.currentValue || '',
@@ -409,12 +462,39 @@ export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResu
       MANUAL_ONLY_PATTERNS.test(probe) ||
       Boolean(acMatch?.sensitive)
     ) {
+      // Allow ONLY an explicit, previously user-entered non-regulated preference from saved memory
+      // (never AI-guessed; regulated IDs, EEO, demographics, and legal checks remain strictly blocked).
+      const memHit =
+        !acMatch?.sensitive && !isBlockedFromLocalMemory(field.label || probe)
+          ? trySavedMemoryMatch(field, probe)
+          : null;
+      if (memHit && memHit.source === 'local_memory' && !field.currentValue) {
+        items.push({
+          fieldId: field.id,
+          label: field.label,
+          type: field.type,
+          category: field.category,
+          required: Boolean(field.required),
+          ...identityMeta,
+          status: MATCH_STATUS.READY,
+          proposedValue: memHit.value,
+          currentValue: '',
+          matchSource: 'answer_memory',
+          confidence: memHit.confidence,
+          approved: true,
+          allowOverwrite: false,
+          reason: 'Reused from your previously saved answer.',
+        });
+        continue;
+      }
+
       items.push({
         fieldId: field.id,
         label: field.label,
         type: field.type,
         category: field.category,
         required: Boolean(field.required),
+        ...identityMeta,
         status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
         proposedValue: '',
         currentValue: field.currentValue || '',
@@ -471,12 +551,45 @@ export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResu
     }
 
     if (!matchedRule) {
+      const memHit = trySavedMemoryMatch(field, probe);
+      if (memHit) {
+        const currentValue = String(field.currentValue || '').trim();
+        const isAlreadyMatch =
+          currentValue && currentValue.toLowerCase() === memHit.value.toLowerCase();
+        items.push({
+          fieldId: field.id,
+          label: field.label,
+          type: field.type,
+          category: field.category,
+          required: Boolean(field.required),
+          ...identityMeta,
+          status: isAlreadyMatch
+            ? MATCH_STATUS.ALREADY_POPULATED
+            : currentValue
+              ? MATCH_STATUS.CONFLICT_EXISTING
+              : MATCH_STATUS.READY,
+          proposedValue: memHit.value,
+          currentValue,
+          matchSource: 'answer_memory',
+          confidence: memHit.confidence,
+          approved: !currentValue,
+          allowOverwrite: false,
+          reason: isAlreadyMatch
+            ? 'Field already matches your saved answer.'
+            : currentValue
+              ? 'Already contains a different value. Approve explicitly to overwrite.'
+              : 'Matched from your saved Answer Memory.',
+        });
+        continue;
+      }
+
       items.push({
         fieldId: field.id,
         label: field.label,
         type: field.type,
         category: field.category,
         required: Boolean(field.required),
+        ...identityMeta,
         status: MATCH_STATUS.SKIPPED,
         proposedValue: '',
         currentValue: field.currentValue || '',
@@ -490,16 +603,40 @@ export function buildAutofillPlan({ fields = [], profile = null, hasUploadedResu
     }
 
     const rawValue = matchedRule.getValue(valueMap);
-    const proposedValue = typeof rawValue === 'string' ? rawValue.trim() : '';
+    let proposedValue = typeof rawValue === 'string' ? rawValue.trim() : '';
 
-    // Never invent values when profile field is empty.
+    // If profile field is empty, check Answer Memory before asking the user again.
     if (!proposedValue) {
+      const memHit = trySavedMemoryMatch(field, probe);
+      if (memHit) {
+        proposedValue = memHit.value;
+        const currentValue = String(field.currentValue || '').trim();
+        items.push({
+          fieldId: field.id,
+          label: field.label,
+          type: field.type,
+          category: field.category,
+          required: Boolean(field.required),
+          ...identityMeta,
+          status: currentValue ? MATCH_STATUS.CONFLICT_EXISTING : MATCH_STATUS.READY,
+          proposedValue,
+          currentValue,
+          matchSource: 'answer_memory',
+          confidence: memHit.confidence,
+          approved: !currentValue,
+          allowOverwrite: false,
+          reason: 'Reused from your saved Answer Memory.',
+        });
+        continue;
+      }
+
       items.push({
         fieldId: field.id,
         label: field.label,
         type: field.type,
         category: field.category,
         required: Boolean(field.required),
+        ...identityMeta,
         status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
         proposedValue: '',
         currentValue: field.currentValue || '',

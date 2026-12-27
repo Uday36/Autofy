@@ -35,28 +35,18 @@ export default function FirstRunConsentCard({ busy = false, onAccept }) {
           </p>
         </div>
         <p className="border-t border-slate-200 pt-2 text-[10px] text-slate-600">
-          AI answers for open-ended questions are off by default and require a separate opt-in via Auto + AI.
+          For open-ended questions, Autofy sends the question and active job description to our backend AI (Gemini) using only your verified profile, resume, and approved Answer Memory. Only answers with confidence &ge; 85% and zero warnings auto-fill.
         </p>
       </div>
 
-      <div className="space-y-1.5">
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onAccept(AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE)}
-          className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
-        >
-          Allow Auto (high-confidence fields)
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => onAccept(AUTOFILL_MODES.ASK_FIRST)}
-          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
-        >
-          Prefer Ask before filling
-        </button>
-      </div>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => onAccept(AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS)}
+        className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
+      >
+        Allow Auto + AI &amp; Continue
+      </button>
     </section>
   );
 }

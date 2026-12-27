@@ -12,10 +12,9 @@ export default function AppHeader({
   rightSlot = null,
   inSidePanel = false,
   onOpenSidePanel = null,
-  onCloseAssistant = null,
 }) {
   return (
-    <header className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2.5">
+    <header className="flex shrink-0 items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-3.5 py-2.5">
       <div className="flex min-w-0 items-center gap-2">
         {showBack ? (
           <button
@@ -41,7 +40,7 @@ export default function AppHeader({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1.5">
         {rightSlot || (badgeLabel && <StatusBadge label={badgeLabel} tone={badgeTone} />)}
         {!inSidePanel && onOpenSidePanel && (
           <button
@@ -49,20 +48,9 @@ export default function AppHeader({
             onClick={onOpenSidePanel}
             title="Open persistent side panel"
             aria-label="Open persistent side panel"
-            className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 text-[11px] text-slate-600 transition hover:bg-slate-50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            className="flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-xs text-slate-600 transition hover:bg-slate-50 hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
             ◫
-          </button>
-        )}
-        {inSidePanel && onCloseAssistant && (
-          <button
-            type="button"
-            onClick={onCloseAssistant}
-            title="Close side panel"
-            aria-label="Close side panel"
-            className="flex h-6 w-6 items-center justify-center rounded-md text-xs text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-          >
-            ×
           </button>
         )}
       </div>

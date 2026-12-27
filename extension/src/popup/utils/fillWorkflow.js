@@ -86,31 +86,61 @@ export function canAutoFillAiAnswers(preferences = {}) {
   );
 }
 
+const AI_ELIGIBLE_FIELD_TYPES = new Set([
+  'text',
+  'textarea',
+  'select',
+  'custom-select',
+  'radio-group',
+  'checkbox-group',
+]);
+
+const AI_EXCLUDED_SOURCES = new Set([
+  'resume_upload',
+  'legal_declaration',
+  'manual_only_question',
+  'unstable_locator',
+  'custom_combobox',
+]);
+
+function isAiCandidateItem(item) {
+  if (!item || item.alreadyCompletedInSession) return false;
+  if (!AI_ELIGIBLE_FIELD_TYPES.has(item.type)) return false;
+  if (AI_EXCLUDED_SOURCES.has(item.matchSource)) return false;
+  if (item.status === MATCH_STATUS.ALREADY_POPULATED || item.status === MATCH_STATUS.CONFLICT_EXISTING) {
+    return false;
+  }
+  if (item.matchSource === 'open_ended_question') return true;
+  // Unmatched/skipped, medium-confidence review, and empty profile fields can be understood by AI
+  // using verified resume/profile/Answer Memory (AI returns needs_input if evidence is absent).
+  if (item.status === MATCH_STATUS.SKIPPED || item.status === MATCH_STATUS.NEEDS_REVIEW) return true;
+  if (item.status === MATCH_STATUS.MANUAL_ACTION_REQUIRED && item.matchSource !== 'manual_only_question') {
+    return true;
+  }
+  return false;
+}
+
 /**
- * Selects only non-sensitive open-ended application questions eligible for AI drafting.
- * Never sends standard fields, legal checkboxes, file inputs, or sensitive questions to AI.
+ * Selects non-sensitive open-ended, unmatched, and option-based application questions
+ * eligible for grounded AI answering (never sends sensitive, legal, or file fields).
  */
 export function selectEligibleAiQuestions(plan = []) {
   return (Array.isArray(plan) ? plan : [])
-    .filter(
-      (item) =>
-        item &&
-        item.matchSource === 'open_ended_question' &&
-        !item.alreadyCompletedInSession &&
-        item.status !== MATCH_STATUS.ALREADY_POPULATED &&
-        (item.type === 'text' || item.type === 'textarea')
-    )
-    .slice(0, 15)
+    .filter((item) => isAiCandidateItem(item))
+    .slice(0, 25)
     .map((item) => ({
       fieldId: item.fieldId,
       label: item.label,
-      fieldType: item.type === 'text' ? 'text' : 'textarea',
+      fieldType: AI_ELIGIBLE_FIELD_TYPES.has(item.type) ? item.type : 'textarea',
+      ...(Array.isArray(item.options) && item.options.length > 0
+        ? { options: item.options.map((o) => String(o?.label || o?.value || '').trim()).filter(Boolean).slice(0, 60) }
+        : {}),
     }));
 }
 
 /**
- * Attaches backend AI answer results onto matching open_ended_question items
- * without ever mutating standard profile matches or sensitive blocks.
+ * Attaches backend AI answer results onto eligible plan items without ever
+ * mutating standard profile matches, already-populated fields, or sensitive blocks.
  */
 export function mergeAiAnswersIntoPlan(plan = [], aiAnswers = []) {
   const byId = new Map();
@@ -122,7 +152,7 @@ export function mergeAiAnswersIntoPlan(plan = [], aiAnswers = []) {
 
   return (Array.isArray(plan) ? plan : []).map((item) => {
     const ans = byId.get(item.fieldId);
-    if (!ans || item.matchSource !== 'open_ended_question') {
+    if (!ans || !isAiCandidateItem(item)) {
       return item;
     }
 
@@ -157,7 +187,7 @@ export function mergeAiAnswersIntoPlan(plan = [], aiAnswers = []) {
 function isAiItemEligibleForDirectFill(item) {
   return Boolean(
     item &&
-      item.matchSource === 'open_ended_question' &&
+      isAiCandidateItem(item) &&
       !item.alreadyCompletedInSession &&
       item.aiStatus === ANSWER_STATUS.READY &&
       item.aiConfidence >= AI_DIRECT_AUTOFILL_THRESHOLD &&
@@ -357,13 +387,15 @@ export function partitionPlanForMinimalUi({
         attentionKind: badge.kind,
         reason: displayReason,
         allowInlineFill: !isFileOrLegal,
-        allowSaveToMemory: isOpenEnded && !isSensitive && !isFileOrLegal,
+        allowSaveToMemory: !isFileOrLegal && !isSensitive,
         initialDraft: isOpenEnded && item.aiStatus === ANSWER_STATUS.READY
           ? item.aiAnswer || ''
-          : item.status === MATCH_STATUS.NEEDS_REVIEW ||
-              item.status === MATCH_STATUS.CONFLICT_EXISTING
-            ? item.proposedValue || ''
-            : '',
+          : item.aiStatus === ANSWER_STATUS.READY && item.aiAnswer
+            ? item.aiAnswer
+            : item.status === MATCH_STATUS.NEEDS_REVIEW ||
+                item.status === MATCH_STATUS.CONFLICT_EXISTING
+              ? item.proposedValue || ''
+              : '',
       });
       continue;
     }
@@ -382,6 +414,7 @@ export function partitionPlanForMinimalUi({
     }
 
     skipped.push({
+      ...item,
       fieldId: item.fieldId,
       label: item.label,
       type: item.type,

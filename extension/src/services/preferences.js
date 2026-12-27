@@ -7,7 +7,7 @@ const VALID_AUTOFILL_MODES = new Set(Object.values(AUTOFILL_MODES));
 export const DEFAULT_PREFERENCES = Object.freeze({
   confirmBeforeOverwrite: true,
   showCompletionHints: true,
-  autofillMode: AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE,
+  autofillMode: AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS,
   autofillConsentGranted: false,
   aiAnswersOptIn: false,
 });

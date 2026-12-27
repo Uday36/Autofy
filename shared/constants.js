@@ -21,6 +21,9 @@ export const API_PATHS = {
   COVER_LETTERS: '/api/cover-letters',
   APPLICATION_ANSWERS_GENERATE: '/api/application-answers/generate',
   ANSWER_MEMORY: '/api/answer-memory',
+  APPLICATION_EMAIL_GENERATE: '/api/application-emails/generate',
+  APPLICATION_EMAIL_GMAIL_DRAFT: '/api/application-emails/gmail-draft',
+  JOB_DISCOVER: '/api/jobs/discover',
   ACCOUNT: '/api/account',
   ACCOUNT_EXPORT: '/api/account/export',
 };
@@ -80,6 +83,7 @@ export const SKILL_CATEGORIES = [
 export const EXTENSION_MESSAGES = {
   PING: 'FILLO_PING',
   GOOGLE_SIGN_IN: 'FILLO_GOOGLE_SIGN_IN',
+  GMAIL_CONNECT: 'AUTOFY_GMAIL_CONNECT',
   GET_AUTH_STATE: 'FILLO_GET_AUTH_STATE',
   AUTH_STATE_CHANGED: 'FILLO_AUTH_STATE_CHANGED',
   SIGN_OUT: 'FILLO_SIGN_OUT',

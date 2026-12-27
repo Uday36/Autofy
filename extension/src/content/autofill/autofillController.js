@@ -1,3 +1,7 @@
+import {
+  findGoogleFormsControlByLocator,
+  getGoogleFormsQuestionMeta,
+} from '../engine/googleFormsHelper.js';
 import { resolveFieldLabel } from '../engine/labelResolver.js';
 import {
   collectElementsAcrossRoots,
@@ -73,6 +77,26 @@ export function parseFieldLocator(fieldId) {
     if (!name || !value) return null;
     return { kind: 'nameval', name, value };
   }
+  if (fieldId.startsWith('auto:')) {
+    const automationId = safeDecodeComponent(fieldId.slice(5));
+    return automationId ? { kind: 'auto', automationId } : null;
+  }
+  if (fieldId.startsWith('qa:')) {
+    const qaId = safeDecodeComponent(fieldId.slice(3));
+    return qaId ? { kind: 'qa', qaId } : null;
+  }
+  if (fieldId.startsWith('gfentry:')) {
+    const entryId = fieldId.slice(8).trim();
+    return /^\d{5,20}$/.test(entryId) ? { kind: 'gfentry', entryId } : null;
+  }
+  if (fieldId.startsWith('gfitem:')) {
+    const headingId = safeDecodeComponent(fieldId.slice(7));
+    return headingId ? { kind: 'gfitem', headingId } : null;
+  }
+  if (fieldId.startsWith('arialabel:')) {
+    const ariaLabelledBy = safeDecodeComponent(fieldId.slice(10));
+    return ariaLabelledBy ? { kind: 'arialabel', ariaLabelledBy } : null;
+  }
   if (fieldId.startsWith('name:')) {
     // Preserve ALL colons inside name (e.g., Workday/Rails identifiers like `wd:form:0:phone`).
     const rawName = fieldId.slice(5);
@@ -94,7 +118,7 @@ export function isUnstableLocatorId(fieldId) {
  * Never resolves index-only `pos:` / `manual:` locators and never falls back
  * silently to an unrelated option when `nameval:` does not match exactly.
  */
-export function findElementByFieldId(fieldId, doc = globalThis.document) {
+export function findElementByFieldId(fieldId, doc = globalThis.document, { expectedType = '' } = {}) {
   const parsed = parseFieldLocator(fieldId);
   if (!doc || !parsed) {
     return null;
@@ -126,6 +150,37 @@ export function findElementByFieldId(fieldId, doc = globalThis.document) {
         }
       }
       // Never fall back to the first element sharing `name` if exact value is missing.
+      return null;
+    }
+
+    if (parsed.kind === 'auto') {
+      if (root.querySelectorAll) {
+        const safeVal = String(parsed.automationId).replace(/["\\]/g, '\\$&');
+        const matches = root.querySelectorAll(`[data-automation-id="${safeVal}"]`);
+        return matches && matches.length === 1 ? matches[0] : null;
+      }
+      return null;
+    }
+
+    if (parsed.kind === 'qa') {
+      if (root.querySelectorAll) {
+        const safeVal = String(parsed.qaId).replace(/["\\]/g, '\\$&');
+        const matches = root.querySelectorAll(`[data-qa="${safeVal}"]`);
+        return matches && matches.length === 1 ? matches[0] : null;
+      }
+      return null;
+    }
+
+    if (parsed.kind === 'gfentry' || parsed.kind === 'gfitem') {
+      return findGoogleFormsControlByLocator(root, parsed, expectedType);
+    }
+
+    if (parsed.kind === 'arialabel') {
+      if (root.querySelectorAll) {
+        const safeVal = String(parsed.ariaLabelledBy).replace(/["\\]/g, '\\$&');
+        const matches = root.querySelectorAll(`[aria-labelledby="${safeVal}"]`);
+        return matches && matches.length === 1 ? matches[0] : null;
+      }
       return null;
     }
 
@@ -292,7 +347,7 @@ export function createAutofillController({
             continue;
           }
 
-          const el = resolveElement(item.fieldId, doc);
+          const el = resolveElement(item.fieldId, doc, { expectedType: item.expectedType || '' });
           if (!el) {
             summary.failedVerification += 1;
             results.push({
@@ -306,10 +361,24 @@ export function createAutofillController({
             continue;
           }
 
-          const inputType = getNormalizedInputType(el);
-          const { label } = resolveFieldLabel(el, doc);
+          const rawInputType = getNormalizedInputType(el);
+          const isCustomGroup =
+            item.expectedType === 'radio-group' ||
+            item.expectedType === 'checkbox-group' ||
+            item.expectedType === 'custom-select';
+          const inputType = isCustomGroup ? item.expectedType : rawInputType;
+          const resolvedLabel = resolveFieldLabel(el, doc).label;
+          const gfMeta = isCustomGroup || String(item.fieldId || '').startsWith('gf')
+            ? getGoogleFormsQuestionMeta(el.closest?.('[role="listitem"], [data-params]') || el)
+            : null;
+          const label =
+            gfMeta?.label && (!resolvedLabel || resolvedLabel === 'Unlabeled field')
+              ? gfMeta.label
+              : resolvedLabel || gfMeta?.label || item.label;
 
-          const identityCheck = verifyElementIdentity(el, item, inputType, label);
+          const identityCheck = isCustomGroup
+            ? { ok: true }
+            : verifyElementIdentity(el, item, inputType, label);
           if (!identityCheck.ok) {
             summary.failedVerification += 1;
             results.push({
@@ -404,7 +473,7 @@ export function createAutofillController({
           }
 
           // Check existing value to avoid duplicate filling or silent overwrites.
-          if (inputType !== 'checkbox' && inputType !== 'radio') {
+          if (!isCustomGroup && inputType !== 'checkbox' && inputType !== 'radio') {
             const existingVal = typeof el.value === 'string' ? el.value.trim() : '';
             if (existingVal) {
               const phoneEq = phoneField
@@ -441,7 +510,7 @@ export function createAutofillController({
                 continue;
               }
             }
-          } else if (el.checked) {
+          } else if (!isCustomGroup && el.checked) {
             const desiredNorm = normalizeOptionMatchText(desiredValue);
             const valueNorm = normalizeOptionMatchText(el.getAttribute?.('value') ?? el.value);
             const labelNorm = normalizeOptionMatchText(label);
@@ -477,6 +546,7 @@ export function createAutofillController({
 
           const fillAttempt = applyValueToElement(el, desiredValue, {
             label,
+            expectedType: isCustomGroup ? inputType : '',
             EventImpl,
             hasCountryCodeSibling,
           });
@@ -515,6 +585,9 @@ export function createAutofillController({
             recheckCountryCode: hasCountryCodeSibling
               ? () => inspectCountryCodeSibling(el).dialCode
               : null,
+            controlKind: fillAttempt.controlKind || '',
+            targetEl: fillAttempt.targetEl || null,
+            targetEls: fillAttempt.targetEls || null,
             settleMs,
             confirmDelayMs,
             shouldStop: () => stopRequested,
@@ -565,6 +638,16 @@ export function createAutofillController({
               outcome: FILL_OUTCOME.FAILED_VERIFICATION,
               verified: false,
               reason: verification.reason,
+            });
+          } else if (verification.verified && fillAttempt.alreadySelected) {
+            summary.alreadyPopulated += 1;
+            results.push({
+              fieldId: item.fieldId,
+              label: label || item.label,
+              matchSource: item.matchSource || null,
+              outcome: FILL_OUTCOME.ALREADY_POPULATED,
+              verified: true,
+              reason: 'Option is already selected and matches your profile value.',
             });
           } else if (verification.verified) {
             summary.filled += 1;

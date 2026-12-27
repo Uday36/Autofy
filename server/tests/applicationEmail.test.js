@@ -1,0 +1,202 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { Readable } from 'node:stream';
+import mongoose from 'mongoose';
+import { describe, it } from 'node:test';
+import { RESUME_MIME_TYPES } from '../../shared/constants.js';
+import { createApp } from '../src/app.js';
+import {
+  buildMimeMessageWithAttachment,
+  createGmailDraft,
+  generateApplicationEmail,
+} from '../src/services/applicationEmailService.js';
+import {
+  createGmailDraftSchema,
+  generateApplicationEmailSchema,
+} from '../src/validators/applicationEmailValidators.js';
+
+function withConnectedDb(fn) {
+  return async () => {
+    const prev = mongoose.connection.readyState;
+    Object.defineProperty(mongoose.connection, 'readyState', { value: 1, configurable: true });
+    try {
+      await fn();
+    } finally {
+      Object.defineProperty(mongoose.connection, 'readyState', { value: prev, configurable: true });
+    }
+  };
+}
+
+describe('Auto Email service, MIME builder, Gmail draft & auth guards', () => {
+  it('validates input schemas and prevents header injection in MIME messages', () => {
+    assert.equal(
+      generateApplicationEmailSchema.safeParse({
+        recipientEmail: 'not-an-email',
+        jobDescription: 'Hiring a Node.js engineer.',
+      }).success,
+      false
+    );
+    assert.equal(
+      generateApplicationEmailSchema.safeParse({
+        recipientEmail: 'hr@acme.com',
+        jobDescription: 'Hiring a Node.js engineer with MongoDB experience.',
+      }).success,
+      true
+    );
+    assert.equal(
+      createGmailDraftSchema.safeParse({
+        recipientEmail: 'hr@acme.com',
+        subject: 'Application',
+        body: 'Hello team',
+        gmailAccessToken: 'short',
+      }).success,
+      false
+    );
+
+    const mime = buildMimeMessageWithAttachment({
+      to: 'hr@acme.com\r\nBcc: evil@attacker.com',
+      subject: 'Backend Engineer\r\nInjected: Header',
+      body: 'Hello,\nPlease find my resume attached.',
+      attachment: {
+        fileName: 'Jane_Resume.pdf',
+        mimeType: RESUME_MIME_TYPES.PDF,
+        buffer: Buffer.from('%PDF-1.4 test'),
+      },
+    });
+    assert.match(mime, /^To: hr@acme\.com Bcc: evil@attacker\.com/m);
+    assert.doesNotMatch(mime, /^Bcc:/m);
+    assert.doesNotMatch(mime, /^Injected:/m);
+    assert.match(mime, /Content-Type: multipart\/mixed;/);
+    assert.match(mime, /Content-Disposition: attachment; filename="Jane_Resume\.pdf"/);
+  });
+
+  it(
+    'generates an email from profile/resume and creates a real Gmail draft with attached resume bytes',
+    withConnectedDb(async () => {
+      let genSelectedFields = '';
+      let draftSelectedFields = '';
+      const emailRes = await generateApplicationEmail(
+        {
+          userId: '507f1f77bcf86cd799439011',
+          recipientEmail: 'hr@acme.com',
+          jobTitle: 'Backend Engineer',
+          companyName: 'Acme Corp',
+          jobDescription: 'Build Node.js and MongoDB APIs.',
+        },
+        {
+          ProfileModel: {
+            findOne: () => ({
+              lean: async () => ({
+                personal: { fullName: 'Jane Doe', email: 'jane@example.com' },
+                skills: { technical: ['Node.js', 'MongoDB'] },
+              }),
+            }),
+          },
+          ResumeModel: {
+            findOne: () => ({
+              select(fields) {
+                genSelectedFields = fields;
+                return this;
+              },
+              lean: async () => ({
+                storedFileKey: 'gridfs:507f1f77bcf86cd799439011/abc.pdf',
+                originalFileName: 'Jane_Doe_CV.pdf',
+                mimeType: RESUME_MIME_TYPES.PDF,
+                fileSizeBytes: 1234,
+              }),
+            }),
+          },
+          aiRunner: async ({ hasResume }) => {
+            assert.equal(hasResume, true);
+            return {
+              provider: 'gemini',
+              model: 'gemini-3.5-flash-lite',
+              subject: 'Application for Backend Engineer — Jane Doe',
+              body: 'Dear Hiring Team,\n\nI am excited to apply for Backend Engineer at Acme Corp.',
+              evidenceSources: ['profile.skills'],
+              warnings: [],
+            };
+          },
+        }
+      );
+
+      assert.equal(genSelectedFields, '+storedFileKey');
+      assert.equal(emailRes.resume.available, true);
+      assert.equal(emailRes.resume.fileName, 'Jane_Doe_CV.pdf');
+
+      let capturedAuth = '';
+      let capturedUrl = '';
+      let capturedRaw = '';
+      const draftRes = await createGmailDraft(
+        {
+          userId: '507f1f77bcf86cd799439011',
+          recipientEmail: 'hr@acme.com',
+          subject: emailRes.subject,
+          body: emailRes.body,
+          gmailAccessToken: 'ya29.fake_valid_length_access_token_12345',
+          attachResume: true,
+        },
+        {
+          ResumeModel: {
+            findOne: () => ({
+              select(fields) {
+                draftSelectedFields = fields;
+                return this;
+              },
+              lean: async () => ({
+                storedFileKey: 'gridfs:507f1f77bcf86cd799439011/abc.pdf',
+                originalFileName: 'Jane_Doe_CV.pdf',
+                mimeType: RESUME_MIME_TYPES.PDF,
+              }),
+            }),
+          },
+          openStream: async () => Readable.from([Buffer.from('%PDF-1.4 sample-bytes')]),
+          fetchImpl: async (url, init) => {
+            capturedUrl = url;
+            capturedAuth = init.headers.Authorization;
+            capturedRaw = JSON.parse(init.body).message.raw;
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ id: 'draft_123', message: { id: 'msg_456' } }),
+            };
+          },
+        }
+      );
+
+      assert.equal(draftSelectedFields, '+storedFileKey');
+
+      assert.equal(capturedUrl, 'https://gmail.googleapis.com/gmail/v1/users/me/drafts');
+      assert.match(capturedAuth, /^Bearer ya29\./);
+      const decoded = Buffer.from(capturedRaw, 'base64url').toString('utf8');
+      assert.match(decoded, /Jane_Doe_CV\.pdf/);
+      assert.equal(draftRes.draftId, 'draft_123');
+      assert.equal(draftRes.attachedResume, true);
+      assert.equal(draftRes.gmailDraftUrl, 'https://mail.google.com/mail/#drafts');
+    })
+  );
+
+  it('protects Auto Email endpoints with 401 authentication', async () => {
+    const app = createApp();
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const genRes = await fetch(`${base}/api/application-emails/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobDescription: 'Node.js role at Acme Corp.' }),
+      });
+      assert.equal(genRes.status, 401);
+
+      const draftRes = await fetch(`${base}/api/application-emails/gmail-draft`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(draftRes.status, 401);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});

@@ -195,8 +195,38 @@ export function buildVerifiedCandidateSnapshot(profile = null, resumeParsedData 
     [a.title, a.description].filter(Boolean).join(' - ')
   );
 
+  const languages = (profile?.languages || [])
+    .map((l) => [l.name, l.proficiency].filter(Boolean).join(' (' ) + (l.proficiency ? ')' : ''))
+    .filter((s) => s && s !== ')');
+
+  const email = sanitizeUntrustedText(profile?.personal?.email || resumeParsedData?.email || '', 254).trim();
+  const phone = sanitizeUntrustedText(profile?.personal?.phone || resumeParsedData?.phone || '', 40).trim();
+  const links = {
+    linkedin: sanitizeUntrustedText(
+      profile?.links?.linkedin || resumeParsedData?.links?.linkedin || resumeParsedData?.linkedin || '',
+      300
+    ).trim(),
+    github: sanitizeUntrustedText(
+      profile?.links?.github || resumeParsedData?.links?.github || resumeParsedData?.github || '',
+      300
+    ).trim(),
+    portfolio: sanitizeUntrustedText(
+      profile?.links?.portfolio ||
+        profile?.links?.otherWebsite ||
+        resumeParsedData?.links?.portfolio ||
+        resumeParsedData?.portfolio ||
+        '',
+      300
+    ).trim(),
+  };
+
   const hasEvidence = Boolean(
     summary ||
+      email ||
+      phone ||
+      links.linkedin ||
+      links.github ||
+      links.portfolio ||
       skills.length > 0 ||
       experience.length > 0 ||
       resumeExperience.length > 0 ||
@@ -204,11 +234,17 @@ export function buildVerifiedCandidateSnapshot(profile = null, resumeParsedData 
       resumeProjects.length > 0 ||
       education.length > 0 ||
       certifications.length > 0 ||
-      achievements.length > 0
+      achievements.length > 0 ||
+      languages.length > 0
   );
 
   const verifiedCorpus = [
     summary,
+    email,
+    phone,
+    links.linkedin,
+    links.github,
+    links.portfolio,
     ...skills,
     ...experience.flatMap((e) => [e.company, e.jobTitle, ...e.responsibilities]),
     ...resumeExperience,
@@ -217,6 +253,7 @@ export function buildVerifiedCandidateSnapshot(profile = null, resumeParsedData 
     ...education.flatMap((e) => [e.institution, e.degree, e.field, e.grade]),
     ...certifications,
     ...achievements,
+    ...languages,
     ...(resumeParsedData?.certifications || []),
     ...(resumeParsedData?.achievements || []),
     ...(resumeParsedData?.education || []),
@@ -226,7 +263,10 @@ export function buildVerifiedCandidateSnapshot(profile = null, resumeParsedData 
 
   return {
     fullName: profile?.personal?.fullName || resumeParsedData?.fullName || '',
+    email,
+    phone,
     location: profile?.personal?.location || resumeParsedData?.location || '',
+    links,
     summary,
     skills: skills.slice(0, 60),
     experience: experience.slice(0, 12),
@@ -236,6 +276,7 @@ export function buildVerifiedCandidateSnapshot(profile = null, resumeParsedData 
     education: education.slice(0, 6),
     certifications: certifications.slice(0, 12),
     achievements: achievements.slice(0, 12),
+    languages: languages.slice(0, 12),
     hasEvidence,
     allowedMetrics: extractNormalizedMetrics(verifiedCorpus),
   };
@@ -370,7 +411,7 @@ export function guardApplicationAnswer({
         ? 400
         : 1800;
 
-  const answerText = clampTextToLimit(aiAnswer.answer, maxLen);
+  let answerText = clampTextToLimit(aiAnswer.answer, maxLen);
   if (!answerText) {
     return {
       fieldId,
@@ -384,6 +425,52 @@ export function guardApplicationAnswer({
       memoryReevaluated: false,
       topic: classifyQuestionTopic(questionLabel),
     };
+  }
+
+  // Strictly validate option-based controls against real page options so AI never hallucinates an option.
+  const optionTypes = new Set(['select', 'custom-select', 'radio-group', 'checkbox-group']);
+  if (optionTypes.has(questionItem.fieldType) && Array.isArray(questionItem.options) && questionItem.options.length > 0) {
+    const optionMap = new Map(
+      questionItem.options.map((opt) => [String(opt).trim().toLowerCase(), String(opt).trim()])
+    );
+    if (questionItem.fieldType === 'checkbox-group') {
+      const picked = answerText
+        .split(/[\n,;]+/)
+        .map((part) => optionMap.get(part.trim().toLowerCase()))
+        .filter(Boolean);
+      if (picked.length === 0) {
+        return {
+          fieldId,
+          status: ANSWER_STATUS.NEEDS_INPUT,
+          answer: '',
+          confidence: 0,
+          evidenceSources: [],
+          missingInformation: ['No matching option could be verified from your profile or resume.'],
+          warnings: [],
+          usedMemoryId: null,
+          memoryReevaluated: false,
+          topic: classifyQuestionTopic(questionLabel),
+        };
+      }
+      answerText = Array.from(new Set(picked)).join(', ');
+    } else {
+      const matchedOpt = optionMap.get(answerText.trim().toLowerCase());
+      if (!matchedOpt) {
+        return {
+          fieldId,
+          status: ANSWER_STATUS.NEEDS_INPUT,
+          answer: '',
+          confidence: 0,
+          evidenceSources: [],
+          missingInformation: ['AI answer did not match any available option on the form.'],
+          warnings: [],
+          usedMemoryId: null,
+          memoryReevaluated: false,
+          topic: classifyQuestionTopic(questionLabel),
+        };
+      }
+      answerText = matchedOpt;
+    }
   }
 
   const warnings = [];

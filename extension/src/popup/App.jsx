@@ -25,10 +25,12 @@ import {
   isRunningInSidePanel,
   openSidePanel,
 } from '../services/sidePanel.js';
+import AutoApplyScreen from './components/apply/AutoApplyScreen.jsx';
 import AuthScreen from './components/auth/AuthScreen.jsx';
 import DocsScreen from './components/docs/DocsScreen.jsx';
+import AutoEmailScreen from './components/email/AutoEmailScreen.jsx';
 import FillScreen from './components/fill/FillScreen.jsx';
-import PermissionSelector from './components/fill/PermissionSelector.jsx';
+import HomeScreen from './components/home/HomeScreen.jsx';
 import AppHeader from './components/layout/AppHeader.jsx';
 import BottomNav from './components/layout/BottomNav.jsx';
 import ProfileMenu from './components/layout/ProfileMenu.jsx';
@@ -39,10 +41,16 @@ import LoadingState from './components/ui/LoadingState.jsx';
 import { AI_ANSWERS_AVAILABLE } from './utils/fillWorkflow.js';
 
 const VIEW_META = {
-  fill: { title: APP_NAME, subtitle: 'Job application assistant', showBack: false },
+  fill: { title: APP_NAME, subtitle: 'AI job application assistant', showBack: false },
   docs: { title: 'Docs', subtitle: 'Analysis, optimized resume & cover letter', showBack: false },
   profile: { title: 'Profile', subtitle: 'Details, resume & saved answers', showBack: false },
   settings: { title: 'Settings', subtitle: 'Permissions, account & privacy', showBack: false },
+};
+
+const HOME_FEATURE_META = {
+  fill: { title: 'Fill Application', subtitle: 'Resume, profile & AI autofill', showBack: true },
+  email: { title: 'Auto Email', subtitle: 'AI email & Gmail draft with resume', showBack: true },
+  apply: { title: 'Auto Apply', subtitle: 'Live resume-matched job discovery', showBack: true },
 };
 
 export default function App() {
@@ -53,6 +61,7 @@ export default function App() {
   });
 
   const [activeView, setActiveView] = useState('fill'); // 'fill' | 'docs' | 'profile' | 'settings'
+  const [homeFeature, setHomeFeature] = useState(null); // null | 'fill' | 'email' | 'apply'
   const [profileInitialTab, setProfileInitialTab] = useState('profile');
   const [historyOpenSignal, setHistoryOpenSignal] = useState(0);
   const inSidePanel = isRunningInSidePanel();
@@ -201,6 +210,9 @@ export default function App() {
     if (nextView === 'profile' && options?.profileTab) {
       setProfileInitialTab(options.profileTab);
     }
+    if (nextView === 'fill') {
+      setHomeFeature(options?.homeFeature ?? null);
+    }
     setActiveView(nextView);
   }, [clearGlobalBanners]);
 
@@ -222,41 +234,18 @@ export default function App() {
     setPreferences(updated);
   };
 
-  const handleAcceptConsent = async (chosenMode) => {
-    const safeMode =
-      chosenMode === AUTOFILL_MODES.ASK_FIRST
-        ? AUTOFILL_MODES.ASK_FIRST
-        : AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE;
+  const handleAcceptConsent = async () => {
     const updated = await savePreferences({
       autofillConsentGranted: true,
-      autofillMode: safeMode,
-      aiAnswersOptIn: false,
+      autofillMode: AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS,
+      aiAnswersOptIn: AI_ANSWERS_AVAILABLE,
     });
     setPreferences(updated);
     setSuccessMessage(
-      safeMode === AUTOFILL_MODES.ASK_FIRST
-        ? 'Consent saved. Autofy will ask before filling.'
+      AI_ANSWERS_AVAILABLE
+        ? 'Consent saved. Auto + AI autofill is ready.'
         : 'Consent saved. High-confidence autofill is ready.'
     );
-  };
-
-  const handleSelectAutofillMode = async (mode) => {
-    if (mode === AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS) {
-      if (!AI_ANSWERS_AVAILABLE || !preferences.aiAnswersOptIn) {
-        return;
-      }
-    }
-    await handleUpdatePreference({ autofillMode: mode });
-  };
-
-  const handleEnableAiOptIn = async () => {
-    if (!AI_ANSWERS_AVAILABLE) return;
-    const updated = await savePreferences({
-      aiAnswersOptIn: true,
-      autofillMode: AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS,
-    });
-    setPreferences(updated);
-    setSuccessMessage('AI application answers enabled (>= 85% confidence, opt-in active).');
   };
 
   const handleGoogleSignIn = async () => {
@@ -400,7 +389,9 @@ export default function App() {
 
   const isSignedIn = authState.authenticated && Boolean(authState.user);
   const currentMeta = isSignedIn
-    ? VIEW_META[activeView] || VIEW_META.fill
+    ? activeView === 'fill' && homeFeature
+      ? HOME_FEATURE_META[homeFeature] || VIEW_META.fill
+      : VIEW_META[activeView] || VIEW_META.fill
     : { title: APP_NAME, subtitle: APP_SUBTITLE, showBack: false };
 
   const headerBadge = authState.loading
@@ -433,31 +424,23 @@ export default function App() {
         badgeTone={headerBadge?.tone}
         inSidePanel={inSidePanel}
         onOpenSidePanel={!inSidePanel ? handleOpenSidePanel : null}
-        onCloseAssistant={inSidePanel ? () => closeAssistantWindow() : null}
         rightSlot={
           isSignedIn ? (
-            <div className="flex items-center gap-1">
-              <PermissionSelector
-                preferences={preferences}
-                onSelectMode={handleSelectAutofillMode}
-                onEnableAiOptIn={handleEnableAiOptIn}
-              />
-              <ProfileMenu
-                userEmail={authState.user?.email || ''}
-                onNavigate={navigate}
-                onOpenHistory={() => {
-                  setHistoryOpenSignal((n) => n + 1);
-                  navigate('fill');
-                }}
-                onShowHelp={() => {
-                  setErrorMessage('');
-                  setSuccessMessage(
-                    'Open any job form and click Fill Application. Autofy never clicks Submit, never guesses sensitive fields, and keeps tokens in trusted Chrome storage.'
-                  );
-                }}
-                onLogout={handleLogout}
-              />
-            </div>
+            <ProfileMenu
+              userEmail={authState.user?.email || ''}
+              onNavigate={navigate}
+              onOpenHistory={() => {
+                setHistoryOpenSignal((n) => n + 1);
+                navigate('fill', { homeFeature: 'fill' });
+              }}
+              onShowHelp={() => {
+                setErrorMessage('');
+                setSuccessMessage(
+                  'Open any job form and click Fill Application. Autofy never clicks Submit, never guesses sensitive fields, and keeps tokens in trusted Chrome storage.'
+                );
+              }}
+              onLogout={handleLogout}
+            />
           ) : null
         }
       />
@@ -497,7 +480,7 @@ export default function App() {
             onSendOtp={handleSendOtp}
             onVerifyOtp={handleVerifyOtp}
           />
-        ) : activeView === 'fill' ? (
+        ) : activeView === 'fill' && homeFeature === 'fill' ? (
           <FillScreen
             user={authState.user}
             resume={summaryData.resume}
@@ -508,6 +491,27 @@ export default function App() {
             onUnauthorized={handleUnauthorized}
             onClearGlobalBanners={clearGlobalBanners}
             historyOpenSignal={historyOpenSignal}
+          />
+        ) : activeView === 'fill' && homeFeature === 'email' ? (
+          <AutoEmailScreen
+            resume={summaryData.resume}
+            onUnauthorized={handleUnauthorized}
+            onClearGlobalBanners={clearGlobalBanners}
+          />
+        ) : activeView === 'fill' && homeFeature === 'apply' ? (
+          <AutoApplyScreen
+            user={authState.user}
+            resume={summaryData.resume}
+            onStartFillOnNewTab={() => setHomeFeature('fill')}
+            onUnauthorized={handleUnauthorized}
+            onClearGlobalBanners={clearGlobalBanners}
+          />
+        ) : activeView === 'fill' ? (
+          <HomeScreen
+            onSelectFeature={(featureId) => {
+              clearGlobalBanners();
+              setHomeFeature(featureId);
+            }}
           />
         ) : activeView === 'docs' ? (
           <DocsScreen
