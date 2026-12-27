@@ -117,6 +117,8 @@ export default function FillScreen({
   activeTabIdRef.current = activeTabId;
   const activeOriginRef = useRef(null);
   activeOriginRef.current = pageContext?.origin || null;
+  const pageContextUrlRef = useRef('');
+  pageContextUrlRef.current = pageContext?.url || '';
   const syncRequestIdRef = useRef(0);
   const tabEventTimerRef = useRef(null);
   const aiDraftCacheRef = useRef({ key: '', answers: [] });
@@ -386,10 +388,11 @@ export default function FillScreen({
       }
 
       setDetection(message.result);
-      syncScanWithSession(message.result, activeTabIdRef.current, message.tabUrl || pageContext?.url);
+      const currentTabUrl = message.tabUrl || pageContextUrlRef.current || '';
+      syncScanWithSession(message.result, activeTabIdRef.current, currentTabUrl);
       if (activeTabIdRef.current) {
         persistTabSnapshot(activeTabIdRef.current, {
-          url: message.tabUrl || pageContext?.url || '',
+          url: currentTabUrl,
           detection: message.result,
           ...(message.transitionDetected ? { fillResults: [], aiAnswers: [], lastSummary: null } : {}),
         });
@@ -407,7 +410,7 @@ export default function FillScreen({
 
     chrome.runtime.onMessage.addListener(handleMessage);
     return () => chrome.runtime.onMessage.removeListener(handleMessage);
-  }, [pageContext?.url, persistTabSnapshot, syncScanWithSession, syncWithActiveTab]);
+  }, [persistTabSnapshot, syncScanWithSession, syncWithActiveTab]);
 
   const currentStepKey =
     detection?.stepInfo?.stepFingerprint || mpSession?.currentStepKey || null;
@@ -807,13 +810,26 @@ export default function FillScreen({
         return;
       }
 
+      if (activeTabIdRef.current !== targetTabId) {
+        return;
+      }
+
       const incoming = res.results || [];
-      setFillResults((prev) => {
+      const mergedResults = (() => {
         const ids = new Set(incoming.map((r) => r.fieldId));
-        return [...prev.filter((r) => !ids.has(r.fieldId)), ...incoming];
-      });
+        return [...fillResults.filter((r) => !ids.has(r.fieldId)), ...incoming];
+      })();
+      setFillResults(mergedResults);
       setLastSummary(res.summary || null);
       setInfoMessage(`Applied ${res.summary?.filled || 0} reusable field(s) from your last application.`);
+
+      await persistTabSnapshot(targetTabId, {
+        url: pageContext?.url || '',
+        origin: pageContext?.origin || null,
+        detection,
+        fillResults: mergedResults,
+        lastSummary: res.summary || null,
+      });
 
       if (mpSessionRef.current && currentStepKey) {
         const updatedSession = recordStepFillOutcome(

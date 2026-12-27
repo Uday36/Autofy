@@ -138,13 +138,25 @@ export default function HomeOverviewCard({
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1">
                       <StatusBadge label={meta.label} tone={meta.tone} dot={false} />
-                      {onDeleteApplication && (
-                        <InlineConfirmDelete
-                          label="Remove"
-                          itemName={title}
-                          onConfirm={() => onDeleteApplication(app.id)}
-                        />
-                      )}
+                      <div className="flex items-center gap-2">
+                        {app.url && /^https?:\/\//i.test(app.url) && (
+                          <a
+                            href={app.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded text-[10px] font-medium text-indigo-600 transition hover:text-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                          >
+                            Open
+                          </a>
+                        )}
+                        {onDeleteApplication && (
+                          <InlineConfirmDelete
+                            label="Remove"
+                            itemName={title}
+                            onConfirm={() => onDeleteApplication(app.id)}
+                          />
+                        )}
+                      </div>
                     </div>
                   </div>
                 </li>
