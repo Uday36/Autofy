@@ -399,9 +399,11 @@ export function buildAutofillPlan({
         confidence: 0.96,
         approved: false,
         allowOverwrite: false,
-        reason: hasUploadedResume
-          ? 'Your resume is saved in Autofy, but browsers require selecting local files manually.'
-          : 'Upload a resume in Autofy, then select the file manually on this form.',
+        reason: field.isAutofillHelperFile
+          ? 'Optional resume-parser shortcut — use the required Resume upload field instead.'
+          : hasUploadedResume
+            ? 'Your resume is saved in Autofy, but browsers require selecting local files manually.'
+            : 'Upload a resume in Autofy, then select the file manually on this form.',
       });
       continue;
     }

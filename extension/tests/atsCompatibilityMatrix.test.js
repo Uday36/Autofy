@@ -3,7 +3,8 @@ import { describe, it } from 'node:test';
 import { selectAdapterForUrl } from '../src/content/adapters/index.js';
 import { createAutofillController } from '../src/content/autofill/autofillController.js';
 import { buildAutofillPlan } from '../src/content/autofill/fieldMatcher.js';
-import { scanDocumentForms } from '../src/content/engine/scanner.js';
+import { scanDocumentForms, inspectCountryCodeSibling } from '../src/content/engine/scanner.js';
+import { resolveFieldLabel } from '../src/content/engine/labelResolver.js';
 import { buildDirectAutofillPayload } from '../src/popup/utils/fillWorkflow.js';
 
 function createNode(tag, attrs = {}, { textContent = '', children = [] } = {}) {
@@ -59,6 +60,7 @@ function matches(el, selector) {
       if (part === 'input') return el.tagName === 'INPUT';
       if (part === 'textarea') return el.tagName === 'TEXTAREA';
       if (part === 'select') return el.tagName === 'SELECT';
+      if (part === 'button') return el.tagName === 'BUTTON';
       if (part === 'input[type="radio"]') return el.tagName === 'INPUT' && el.getAttribute('type') === 'radio';
       const eq = part.match(/^\[([a-zA-Z-]+)="([^"]*)"\]$/);
       return eq ? el.getAttribute(eq[1]) === eq[2] : false;
@@ -147,5 +149,57 @@ describe('Cross-ATS compatibility matrix (fixture tests — NOT live browser run
     assert.equal(ashbyExec.summary.filled, 1);
     assert.equal(rBtech.getAttribute('aria-checked'), 'true');
     assert.equal(rMs.getAttribute('aria-checked'), 'false');
+  });
+
+  it('handles live-audit discoveries: Lever generic placeholder, Workday pill dial code, Ashby helper file & Yes/No buttons', () => {
+    // 1. Lever: generic placeholder "Type your response" walks up to real question heading.
+    const promptHeading = createNode('div', {}, { textContent: 'Preferred Name' });
+    const innerInput = createNode('input', { type: 'text', placeholder: 'Type your response' });
+    const fieldWrap = createNode('div', {}, { children: [innerInput] });
+    const qRow = createNode('div', {}, { children: [promptHeading, fieldWrap] });
+    fieldWrap.previousElementSibling = promptHeading;
+    const leverResolved = resolveFieldLabel(innerInput, { querySelector: () => null, getElementById: () => null });
+    assert.equal(leverResolved.label, 'Preferred Name');
+    assert.equal(leverResolved.method, 'nearby_text');
+    assert.ok(qRow);
+
+    // 2. Workday: pill listbox "items selected" containing "India (+91), press delete to clear value."
+    const pillListbox = createNode('div', { role: 'listbox', 'aria-label': 'items selected' }, { textContent: 'India (+91), press delete to clear value.' });
+    const wdPhone = createNode('input', { type: 'tel', 'aria-label': 'Phone Number' });
+    const wdRow = createNode('div', {}, { children: [pillListbox, wdPhone] });
+    wdPhone.previousElementSibling = pillListbox;
+    const cc = inspectCountryCodeSibling(wdPhone);
+    assert.equal(cc.hasSibling, true);
+    assert.equal(cc.dialCode, '91');
+    assert.equal(cc.source, 'listbox_pill');
+    assert.ok(wdRow);
+
+    // 3. Ashby/SmartRecruiters: distinguish "Autofill from resume" helper dropzone from required "Resume*"
+    const helperFile = createNode('input', { id: 'f_auto', type: 'file', 'aria-label': 'Autofill from resume' });
+    const realResume = createNode('input', { id: 'f_cv', type: 'file', 'aria-label': 'Resume' });
+    const yesBtn = createNode('button', {}, { textContent: 'Yes' });
+    const noBtn = createNode('button', {}, { textContent: 'No' });
+    const toggleGroup = createNode('div', { role: 'group', 'aria-label': 'Based in US timezone?' }, { children: [yesBtn, noBtn] });
+    const ashbyRoot = createNode('div', {}, { children: [helperFile, realResume, toggleGroup] });
+    const scan = scanDocumentForms({
+      doc: {
+        location: { href: 'https://jobs.ashbyhq.com/linear/1/application' },
+        querySelectorAll(sel) {
+          if (sel === 'input, textarea, select') return [helperFile, realResume];
+          if (sel === 'div[role="group"], fieldset') return [toggleGroup];
+          return [];
+        },
+        querySelector: (sel) => ashbyRoot.querySelector(sel),
+        getElementById: () => null,
+      },
+      url: 'https://jobs.ashbyhq.com/linear/1/application',
+      adapterId: 'ashby-generic',
+    });
+    const byId = Object.fromEntries(scan.fields.map((f) => [f.id, f]));
+    assert.equal(byId['id:f_auto'].isAutofillHelperFile, true);
+    assert.equal(byId['id:f_cv'].isAutofillHelperFile, undefined);
+    const plan = buildAutofillPlan({ fields: scan.fields, hasUploadedResume: true });
+    assert.match(plan.find((p) => p.fieldId === 'id:f_auto').reason, /Optional resume-parser shortcut/);
+    assert.equal(scan.unsupportedFields.some((u) => u.role === 'button-group' && u.label === 'Based in US timezone?'), true);
   });
 });

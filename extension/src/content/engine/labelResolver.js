@@ -76,6 +76,11 @@ function findAriaDescribedBy(el, rootDoc) {
   return cleanText(parts.join(' '), 200);
 }
 
+const GENERIC_PLACEHOLDER_REGEX =
+  /^(?:type\s+(?:your\s+)?(?:response|answer|here)|your\s+answer|enter\s+(?:your\s+)?(?:answer|response|text|value)|write\s+(?:your\s+)?(?:response|answer|here)|answer\s+here|please\s+enter\s+(?:here|text))$/i;
+
+const NEARBY_STOP_TAGS = new Set(['form', 'main', 'body', 'html', 'fieldset', 'section']);
+
 function findNearbyText(el) {
   // Check immediate previous sibling (common in React/Tailwind form rows).
   const prev = el.previousElementSibling;
@@ -84,38 +89,46 @@ function findNearbyText(el) {
     if (['label', 'span', 'div', 'p', 'strong', 'legend'].includes(tag)) {
       const nestedLabel = tag !== 'label' ? prev.querySelector?.('label') : null;
       const text = getLabelTextFromElement(nestedLabel || prev);
-      if (text && text.length <= 100) {
+      if (text && text.length <= 120 && !GENERIC_PLACEHOLDER_REGEX.test(text)) {
         return text;
       }
     }
   }
 
-  // Check parent's preceding sibling, direct label child, or fieldset legend.
-  const parent = el.parentElement;
-  if (parent) {
-    const legend = parent.querySelector?.(':scope > legend');
+  // Walk up to 3 compact wrapper levels (handles Lever .application-question > .text + .field > textarea
+  // and WordPress/CF7 wrappers without crossing form/fieldset boundaries).
+  let current = el.parentElement;
+  let depth = 0;
+  while (current && depth < 3) {
+    const curTag = String(current.tagName || '').toLowerCase();
+    if (depth > 0 && NEARBY_STOP_TAGS.has(curTag)) break;
+
+    const legend = current.querySelector?.(':scope > legend');
     if (legend) {
       const text = getLabelTextFromElement(legend);
       if (text) return text;
     }
 
-    const directLabel = parent.querySelector?.(':scope > label');
+    const directLabel = current.querySelector?.(':scope > label');
     if (directLabel) {
       const text = getLabelTextFromElement(directLabel);
-      if (text && text.length <= 100) return text;
+      if (text && text.length <= 120 && !GENERIC_PLACEHOLDER_REGEX.test(text)) return text;
     }
 
-    const parentPrev = parent.previousElementSibling;
+    const parentPrev = current.previousElementSibling;
     if (parentPrev) {
       const tag = String(parentPrev.tagName || '').toLowerCase();
-      if (['label', 'span', 'div', 'p', 'h3', 'h4', 'legend'].includes(tag)) {
+      if (['label', 'span', 'div', 'p', 'h2', 'h3', 'h4', 'legend'].includes(tag)) {
         const nestedLabel = tag !== 'label' ? parentPrev.querySelector?.('label') : null;
         const text = getLabelTextFromElement(nestedLabel || parentPrev);
-        if (text && text.length <= 100) {
+        if (text && text.length <= 160 && !GENERIC_PLACEHOLDER_REGEX.test(text)) {
           return text;
         }
       }
     }
+
+    current = current.parentElement;
+    depth += 1;
   }
 
   return '';
@@ -155,13 +168,18 @@ export function resolveFieldLabel(el, rootDoc) {
   }
 
   const placeholder = cleanText(el.getAttribute?.('placeholder') || '');
-  if (placeholder) {
+  const isGenericPlaceholder = Boolean(placeholder && GENERIC_PLACEHOLDER_REGEX.test(placeholder));
+  if (placeholder && !isGenericPlaceholder) {
     return withDesc(placeholder, 'placeholder', 0.72);
   }
 
   const nearby = findNearbyText(el);
   if (nearby) {
-    return withDesc(nearby, 'nearby_text', 0.6);
+    return withDesc(nearby, 'nearby_text', 0.65);
+  }
+
+  if (placeholder) {
+    return withDesc(placeholder, 'placeholder', 0.4);
   }
 
   const titleAttr = cleanText(el.getAttribute?.('title') || '');

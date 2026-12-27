@@ -121,6 +121,16 @@ export function inspectCountryCodeSibling(el) {
       return { hasSibling: true, dialCode, source: 'button' };
     }
 
+    // Workday pill-based "Country Phone Code" + listbox "items selected" containing e.g.
+    // "India (+91), press delete to clear value." (strictly read-only inspection).
+    if (role === 'listbox' && /\bitems?\s*selected\b|\bcountry\s*phone\s*code\b/i.test(probe)) {
+      const text = String(node.textContent || ariaLabel || '');
+      const dialCode = extractDialCodeDigits(text);
+      if (dialCode) {
+        return { hasSibling: true, dialCode, source: 'listbox_pill' };
+      }
+    }
+
     // Greenhouse adjacent "Country" combobox (strictly read-only recognition; excludes
     // unrelated fields like "Country of residence").
     if (role === 'combobox' && !COUNTRY_COMBOBOX_EXCLUDE_REGEX.test(probe)) {
@@ -828,6 +838,9 @@ export function scanDocumentForms({
       labelConfidence,
     });
 
+    const isAutofillHelperFile =
+      inputType === 'file' && AUTOFILL_HELPER_FILE_REGEX.test(`${label} ${description} ${sectionHeading}`);
+
     const fieldEntry = {
       id,
       label,
@@ -839,6 +852,7 @@ export function scanDocumentForms({
       confidence,
       detectionMethod: method,
       editable: true,
+      ...(isAutofillHelperFile ? { isAutofillHelperFile: true } : {}),
       ...(selectOptions.length > 0 ? { options: selectOptions } : {}),
       ...(description ? { description } : {}),
       ...(autocomplete && autocomplete !== 'off' && autocomplete !== 'on' ? { autocomplete } : {}),
@@ -1154,6 +1168,9 @@ export function scanDocumentForms({
   };
 }
 
+const AUTOFILL_HELPER_FILE_REGEX =
+  /\b(?:autofill\s+(?:from|with)\s+resume|easy\s*apply|parse\s+resume|import\s+(?:from\s+)?resume|quick\s+apply)\b/i;
+
 const UNSUPPORTED_WIDGET_SELECTOR = [
   '[role="combobox"]',
   '[aria-haspopup="listbox"]',
@@ -1260,6 +1277,35 @@ function detectUnsupportedCustomFieldsWithSummary(doc, win, handledAriaWidgets =
       role: reportedRole,
       reason,
     });
+  }
+
+  // Detect non-ARIA plain Yes/No button toggle groups (common on Ashby forms).
+  try {
+    const groupNodes = collectElementsAcrossRoots(doc, 'div[role="group"], fieldset');
+    for (const entry of groupNodes) {
+      const groupEl = entry?.el || entry;
+      const ownerDoc = entry?.root || doc;
+      if (!groupEl || seen.has(groupEl) || handledAriaWidgets?.has(groupEl)) continue;
+      if (!isElementVisible(groupEl, win)) continue;
+      if (groupEl.querySelector?.('input, select, textarea, [role="radio"], [role="checkbox"]')) continue;
+      const buttons = groupEl.querySelectorAll ? Array.from(groupEl.querySelectorAll('button')) : [];
+      if (buttons.length === 2) {
+        const texts = buttons.map((b) => String(b.textContent || b.getAttribute?.('aria-label') || '').trim().toLowerCase());
+        if (texts.includes('yes') && texts.includes('no')) {
+          const { label } = resolveFieldLabel(groupEl, ownerDoc);
+          if (label && label !== 'Unlabeled field' && !isSensitiveField(groupEl, label, { allowButtonTag: true })) {
+            seen.add(groupEl);
+            allItems.push({
+              label,
+              role: 'button-group',
+              reason: 'Custom Yes/No toggle buttons require manual selection on the page.',
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore unsupported group query failures on minimal stubs.
   }
 
   const total = allItems.length;
