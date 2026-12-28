@@ -12,6 +12,7 @@ const DOC_TABS = [
 export default function DocsScreen({
   resume,
   profile,
+  initialJobDescription = '',
   onBack,
   onUnauthorized,
   onClearGlobalBanners,
@@ -83,6 +84,7 @@ export default function DocsScreen({
           embedded
           resume={resume}
           profile={profile}
+          initialJobDescription={initialJobDescription}
           onBack={onBack}
           onSwitchTab={handleSwitchTab}
           onUnauthorized={onUnauthorized}

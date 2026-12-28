@@ -38,6 +38,7 @@ describe('Auto Apply live job discovery service', () => {
               return {
                 ok: true,
                 json: async () => ({
+                  'job-count': 1842,
                   jobs: [
                     {
                       id: 1,
@@ -100,6 +101,8 @@ describe('Auto Apply live job discovery service', () => {
       assert.equal(result.sources.find((s) => s.id === 'arbeitnow').ok, true);
       assert.equal(result.sources.find((s) => s.id === 'themuse').ok, false);
       assert.equal(result.jobs.length, 2, 'Should deduplicate Acme and drop javascript: URL');
+      assert.equal(result.totalAvailable, 1844, 'Should sum real upstream counts without hardcoding');
+      assert.equal(result.jobs[0].closesAt, null, 'Should never fabricate closing dates');
       assert.equal(result.jobs[0].company, 'Acme');
       assert.ok(result.jobs[0].matchScore > result.jobs[1].matchScore);
       assert.ok(result.jobs[0].matchedSkills.includes('React'));

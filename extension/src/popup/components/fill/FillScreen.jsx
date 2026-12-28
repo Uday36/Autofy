@@ -80,9 +80,8 @@ import { computeProfileCompletion } from '../../utils/profileMetrics.js';
 import AutofillPreview from '../assistant/AutofillPreview.jsx';
 import MultiPageProgressCard from '../assistant/MultiPageProgressCard.jsx';
 import Banner from '../ui/Banner.jsx';
-import { IconGlobe } from '../ui/Icons.jsx';
+import { IconDownload, IconFormDoc } from '../ui/Icons.jsx';
 import LoadingState from '../ui/LoadingState.jsx';
-import StatusBadge from '../ui/StatusBadge.jsx';
 import FilledFieldsDrawer from './FilledFieldsDrawer.jsx';
 import FirstRunConsentCard from './FirstRunConsentCard.jsx';
 import HomeOverviewCard from './HomeOverviewCard.jsx';
@@ -94,6 +93,7 @@ export default function FillScreen({
   resume,
   profile,
   preferences,
+  selectedJob = null,
   onAcceptConsent,
   onNavigate,
   onUnauthorized,
@@ -1334,15 +1334,11 @@ export default function FillScreen({
   }
 
   const displayDomain = detection?.domain || pageContext?.domain || null;
-  const companyName = jobMeta?.companyName || detection?.companyName || mpSession?.companyName || null;
-  const jobTitle = jobMeta?.jobTitle || detection?.jobTitle || mpSession?.jobTitle || null;
-  const jobLocation = jobMeta?.location || '';
+  const companyName = jobMeta?.companyName || detection?.companyName || mpSession?.companyName || selectedJob?.company || null;
+  const jobTitle = jobMeta?.jobTitle || detection?.jobTitle || mpSession?.jobTitle || selectedJob?.title || null;
+  const jobLocation = jobMeta?.location || selectedJob?.location || '';
   const hasJd = Boolean(jobMeta?.hasJd);
-  const cleanUrl = sanitizeStepUrl(pageContext?.url || detection?.stepInfo?.sanitizedUrl || '');
-  const headline =
-    jobTitle && companyName
-      ? `${companyName} · ${jobTitle}`
-      : jobTitle || companyName || displayDomain || 'Home';
+  const resumeDisplayName = resume?.originalFileName || 'No résumé uploaded';
 
   const isBrowserPage = pageContext?.pageType === 'browser_page';
   const isPermissionRequired = pageContext?.pageType === 'permission_required';
@@ -1366,72 +1362,16 @@ export default function FillScreen({
   );
   const totalTracked = Math.max(1, filledCount + needsCount + skippedCount);
   const fillProgressPct = Math.min(100, Math.round((filledCount / totalTracked) * 100));
+  const primaryCount =
+    effectiveMode === 'ask_first'
+      ? readyCount
+      : readyCount + (aiAutoFillEnabled ? eligibleAiQuestions.length : 0);
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       <Banner tone="error" message={errorMessage} onDismiss={() => setErrorMessage('')} />
       {!errorMessage && (
         <Banner tone="info" message={infoMessage} onDismiss={() => setInfoMessage('')} />
-      )}
-
-      {/* Active Page Context Bar */}
-      <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <IconGlobe className="h-3.5 w-3.5 shrink-0 text-slate-500" />
-          <div className="min-w-0">
-            <p className="truncate text-[11px] font-semibold text-slate-900">{headline}</p>
-            {(displayDomain || cleanUrl || jobLocation) && (
-              <p className="truncate text-[10px] text-slate-500">
-                {[jobLocation || null, displayDomain || cleanUrl || null].filter(Boolean).join(' · ')}
-              </p>
-            )}
-            {hasJd && (
-              <p className="text-[10px] font-medium text-emerald-700">
-                Job description detected
-              </p>
-            )}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <StatusBadge
-            label={
-              isCompletionState
-                ? 'Review'
-                : isFillingActive
-                  ? 'Filling'
-                  : isJobDetected
-                    ? 'Job detected'
-                    : hasUnsupportedOnly
-                      ? 'Manual only'
-                      : 'No form'
-            }
-            tone={
-              isCompletionState
-                ? 'emerald'
-                : isFillingActive
-                  ? 'indigo'
-                  : isJobDetected
-                    ? 'emerald'
-                    : hasUnsupportedOnly
-                      ? 'amber'
-                      : 'slate'
-            }
-          />
-        </div>
-      </div>
-
-      {/* Duplicate Application Warning (informational only — never blocks user) */}
-      {existingAppMatch && !isCompletionState && (
-        <div
-          role="status"
-          className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2 text-[10px] leading-snug text-amber-900"
-        >
-          <span className="font-semibold">Previously visited:</span>{' '}
-          {existingAppMatch.jobTitle || existingAppMatch.domain || 'This role'}
-          {existingAppMatch.date ? ` (${new Date(existingAppMatch.date).toLocaleDateString()})` : ''}
-          {existingAppMatch.filledCount > 0 ? ` · ${existingAppMatch.filledCount} filled` : ''}.
-          Review before applying again.
-        </div>
       )}
 
       {/* First-Run Consent Gate — strictly blocks autofill until accepted */}
@@ -1441,40 +1381,242 @@ export default function FillScreen({
 
       {/* State A: One-time site permission, restricted page, or no active tab */}
       {isPermissionRequired ? (
-        <section className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 text-center">
-          <p className="text-xs font-semibold text-slate-900">
+        <section className="space-y-2.5 rounded-[2px] border border-[#dcd5c8] bg-white p-4 text-center shadow-[0_1px_3px_rgba(16,55,48,0.05)]">
+          <p className="text-[14px] font-bold text-[#114239]">
             Enable automatic job detection
           </p>
-          <p className="text-[10px] leading-snug text-slate-600">
-            Allow one-time site access so Autofy detects job pages, extracts job descriptions, and autofills automatically as you browse. Revoke anytime in Settings.
+          <p className="text-[12px] leading-snug text-[#4c5652]">
+            Allow one-time site access so Autofy detects job pages, extracts job descriptions, and autofills automatically. Revoke anytime in Settings.
           </p>
           <button
             type="button"
             disabled={busy !== null}
             onClick={handleGrantSiteAccess}
-            className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
+            className="h-10 w-full rounded-[2px] bg-[#114239] px-3 text-[13px] font-semibold text-white transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60"
           >
             {busy === 'permission' ? 'Waiting for Chrome...' : 'Allow site access'}
           </button>
         </section>
       ) : isBrowserPage || isNoTab || isUnavailableTab ? (
-        <section className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3.5 text-center">
-          <p className="text-xs font-medium text-slate-800">
+        <section className="space-y-1.5 rounded-[2px] border border-[#dcd5c8] bg-white p-4 text-center shadow-[0_1px_3px_rgba(16,55,48,0.05)]">
+          <p className="text-[14px] font-bold text-[#114239]">
             {isBrowserPage
               ? 'No job application on this page'
               : isNoTab
                 ? 'No active tab detected'
                 : 'Open Autofy inside Chrome'}
           </p>
-          <p className="text-[10px] leading-snug text-slate-500">
+          <p className="text-[12px] leading-snug text-[#5c6562]">
             {isBrowserPage
-              ? 'Chrome restricts extensions on internal browser pages and the Chrome Web Store. Switch to a job tab.'
+              ? 'Chrome restricts extensions on internal browser pages. Switch to a job tab.'
               : pageContext?.reason || 'Switch to a job website tab to detect application forms.'}
           </p>
         </section>
-      ) : null}
+      ) : (
+        <>
+          {/* Primary Application Card (matches Screenshot 4) */}
+          <section className="rounded-[2px] border border-[#dcd5c8] bg-white shadow-[0_1px_3px_rgba(16,55,48,0.05)]">
+            <div className="p-4">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center text-[#18221f]">
+                  <IconFormDoc className="h-6 w-6" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-[16px] font-bold leading-snug tracking-[-0.015em] text-[#114239]">
+                    {hasEditableFields
+                      ? 'Application form found'
+                      : hasUnsupportedOnly
+                        ? 'Manual form controls found'
+                        : selectedJob?.title
+                          ? 'Ready for application'
+                          : 'No job application detected'}
+                  </h2>
+                  <p className="mt-0.5 text-[12px] text-[#4c5652]">
+                    {hasEditableFields
+                      ? 'We fill it from your résumé.'
+                      : hasUnsupportedOnly
+                        ? 'Only custom or unsupported controls were detected.'
+                        : selectedJob?.company
+                          ? `Opened ${selectedJob.title} at ${selectedJob.company}.`
+                          : 'Open a job application form, then rescan this page.'}
+                  </p>
 
-      {/* State C: Application In Progress / Multi-Page Tracking */}
+                  {(jobTitle || companyName) && (
+                    <p className="mt-1 truncate text-[11px] font-medium text-[#5c6562]">
+                      {[jobTitle, companyName, jobLocation].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('docs')}
+                    className="mt-2.5 text-left text-[12px] font-semibold text-[#114239] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+                  >
+                    {hasJd ? 'Job description ready · Tailor résumé?' : 'Tailor first? Paste the job description'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Resume row: "Goes in with" + Change + Download */}
+            <div className="flex items-center justify-between gap-2.5 border-t border-[#ece6da] px-4 py-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div
+                  aria-hidden="true"
+                  className="flex h-9 w-8 shrink-0 items-center justify-center rounded-[2px] border border-[#ddd6c8] bg-[#faf8f4] text-[#5c6562]"
+                >
+                  <IconFormDoc className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] text-[#6a726f]">Goes in with</p>
+                  <p className="truncate text-[12px] font-bold text-[#18221f]">
+                    {resumeDisplayName}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('profile', { profileTab: 'resume' })}
+                  className="h-8 rounded-[4px] border border-[#d8d1c4] bg-white px-2.5 text-[11px] font-semibold text-[#1b2b27] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+                >
+                  {hasResume ? 'Change' : 'Upload'}
+                </button>
+                {hasResume && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadSavedResume}
+                    aria-label="Download saved resume"
+                    title="Download saved resume"
+                    className="flex h-8 w-8 items-center justify-center rounded-[4px] text-[#4c5652] transition hover:bg-[#f6f2e9] hover:text-[#114239] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+                  >
+                    <IconDownload className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* Primary Action Button directly beneath card (matches Screenshot 4) */}
+          {isFillingActive ? (
+            <button
+              type="button"
+              onClick={handleStopSession}
+              className="h-10 w-full rounded-[2px] border border-rose-300 bg-rose-50 px-3 text-[13px] font-semibold text-rose-700 transition hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+            >
+              Stop automation
+            </button>
+          ) : hasEditableFields && consentGranted && primaryCount > 0 ? (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={handlePrimaryAutofill}
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-[2px] bg-[#114239] px-3 text-[13px] font-semibold text-white transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239] focus-visible:ring-offset-1 disabled:opacity-60"
+            >
+              <span>
+                {busy === 'prepare'
+                  ? 'Opening review...'
+                  : effectiveMode === 'ask_first'
+                    ? `Review & fill (${readyCount}) →`
+                    : 'Fill application →'}
+              </span>
+            </button>
+          ) : !hasDetectedFields ? (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={handleRescan}
+              className="flex h-10 w-full items-center justify-center rounded-[2px] bg-[#114239] px-3 text-[13px] font-semibold text-white transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60"
+            >
+              {busy === 'scan' ? 'Scanning page...' : 'Scan this page'}
+            </button>
+          ) : null}
+
+          {/* Subtle status line underneath button */}
+          <p className="text-center text-[11px] text-[#5c6562]">
+            {isFillingActive
+              ? automationStage || 'Filling and verifying supported fields...'
+              : isCompletionState
+                ? isFinalStep
+                  ? `${filledCount} verified · Review everything and click Submit manually.`
+                  : `${filledCount} verified, ${skippedCount} skipped · Review remaining items below.`
+                : detection?.stepInfo?.captchaDetected
+                  ? 'CAPTCHA detected — complete manually.'
+                  : hasEditableFields
+                    ? 'Never clicks Next or Submit automatically.'
+                    : displayDomain
+                      ? `Viewing ${displayDomain}`
+                      : 'Open an application form to autofill.'}
+          </p>
+
+          {(isFillingActive || isCompletionState) && (
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e5dfd3]">
+              <div
+                className="h-full rounded-full bg-[#114239] transition-all"
+                style={{ width: `${isFillingActive ? Math.max(20, fillProgressPct) : fillProgressPct}%` }}
+              />
+            </div>
+          )}
+
+          {existingAppMatch && !isCompletionState && (
+            <div
+              role="status"
+              className="rounded-[4px] border border-amber-200 bg-amber-50/80 px-3 py-2 text-[11px] leading-snug text-amber-900"
+            >
+              <span className="font-semibold">Previously visited:</span>{' '}
+              {existingAppMatch.jobTitle || existingAppMatch.domain || 'This role'}
+              {existingAppMatch.date ? ` (${new Date(existingAppMatch.date).toLocaleDateString()})` : ''}
+              {existingAppMatch.filledCount > 0 ? ` · ${existingAppMatch.filledCount} filled` : ''}.
+              Review before applying again.
+            </div>
+          )}
+
+          {consentGranted && !aiOptedIn && eligibleAiQuestions.length > 0 && !isFillingActive && (
+            <div className="flex items-center justify-between gap-2 rounded-[4px] border border-amber-200 bg-amber-50/80 px-2.5 py-1.5 text-[10px] text-amber-900">
+              <span>AI answers are turned off for {eligibleAiQuestions.length} question{eligibleAiQuestions.length === 1 ? '' : 's'}.</span>
+              <button
+                type="button"
+                onClick={() => onNavigate('settings')}
+                className="shrink-0 font-semibold text-[#114239] underline"
+              >
+                Enable in Settings
+              </button>
+            </div>
+          )}
+
+          {aiOptedIn &&
+            effectiveMode === 'ask_first' &&
+            eligibleAiQuestions.length > 0 &&
+            !isFillingActive && (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={handleDraftAiAnswersOnly}
+                className="w-full rounded-[4px] border border-[#d8d1c4] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#114239] hover:bg-[#faf8f4] disabled:opacity-60"
+              >
+                {busy === 'ai'
+                  ? 'Drafting AI answers...'
+                  : `Draft AI answers for review (${eligibleAiQuestions.length})`}
+              </button>
+            )}
+
+          {hasCoverLetterField && !isFillingActive && (
+            <div className="flex items-center justify-between gap-2 rounded-[4px] border border-[#d8d1c4] bg-white px-2.5 py-1.5 text-[11px] text-[#3b4441]">
+              <span>Cover letter field detected (attach manually if file upload).</span>
+              <button
+                type="button"
+                onClick={() => onNavigate('docs')}
+                className="shrink-0 font-semibold text-[#114239] underline"
+              >
+                Draft
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Multi-Page Tracking */}
       <MultiPageProgressCard
         session={mpSession}
         stepInfo={detection?.stepInfo || null}
@@ -1487,185 +1629,7 @@ export default function FillScreen({
         onEndSession={handleEndSession}
       />
 
-      {/* State B / C / D: Job Detected, In Progress, Nothing to Fill, or Completion / Review */}
-      {!isBrowserPage && !isPermissionRequired && !isNoTab && !isUnavailableTab && (
-        !hasDetectedFields ? (
-          <section className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-center">
-            <p className="text-xs font-medium text-slate-800">
-              No job application detected
-            </p>
-            <p className="text-[10px] text-slate-500">
-              Open a job listing or application form, then scan to detect fields.
-            </p>
-            <div className="flex justify-center gap-1.5 pt-0.5">
-              <button
-                type="button"
-                disabled={busy !== null}
-                onClick={handleRescan}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-              >
-                {busy === 'scan' ? 'Scanning...' : 'Scan page'}
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('docs')}
-                className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-1.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
-              >
-                Analyze JD
-              </button>
-            </div>
-          </section>
-        ) : hasUnsupportedOnly ? (
-          <section className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 text-center">
-            <p className="text-xs font-semibold text-amber-900">
-              Nothing to fill automatically on this page
-            </p>
-            <p className="text-[10px] text-amber-800">
-              Only custom or unsupported controls were detected. Complete them manually below.
-            </p>
-          </section>
-        ) : (
-          consentGranted && (
-            <section className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5">
-              {/* Compact counters */}
-              <div className="grid grid-cols-3 gap-1.5 text-center">
-                <div className="rounded-lg bg-emerald-50/70 py-1.5">
-                  <p className="text-xs font-semibold text-emerald-700">{filledCount}</p>
-                  <p className="text-[10px] text-emerald-700">Filled</p>
-                </div>
-                <div className="rounded-lg bg-indigo-50/70 py-1.5">
-                  <p className="text-xs font-semibold text-indigo-700">
-                    {lastSummary ? needsCount : readyCount + (aiAutoFillEnabled ? eligibleAiQuestions.length : 0)}
-                  </p>
-                  <p className="text-[10px] text-indigo-700">
-                    {lastSummary ? 'Pending' : 'Ready'}
-                  </p>
-                </div>
-                <div className="rounded-lg bg-slate-100 py-1.5">
-                  <p className="text-xs font-semibold text-slate-700">{skippedCount}</p>
-                  <p className="text-[10px] text-slate-600">Skipped</p>
-                </div>
-              </div>
-
-              {(isFillingActive || isCompletionState) && (
-                <div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className={`h-full rounded-full transition-all ${
-                        isCompletionState ? 'bg-emerald-600' : 'bg-indigo-600'
-                      }`}
-                      style={{ width: `${isFillingActive ? Math.max(20, fillProgressPct) : fillProgressPct}%` }}
-                    />
-                  </div>
-                  <p className="mt-1 text-[10px] text-slate-500">
-                    {isFillingActive
-                      ? automationStage ||
-                        (busy === 'ai'
-                          ? 'Drafting grounded answers from your verified profile and resume...'
-                          : 'Filling and verifying supported fields on the active tab...')
-                      : isFinalStep
-                        ? 'Final review — check every field on the page and click Submit manually.'
-                        : `${filledCount} verified, ${skippedCount} skipped. Review remaining items below.`}
-                  </p>
-                </div>
-              )}
-
-              {/* Primary actions */}
-              {isFillingActive ? (
-                <button
-                  type="button"
-                  onClick={handleStopSession}
-                  className="w-full rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 transition hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
-                >
-                  Stop automation
-                </button>
-              ) : readyCount > 0 || (aiAutoFillEnabled && eligibleAiQuestions.length > 0) ? (
-                <div className="space-y-1.5">
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={handlePrimaryAutofill}
-                    className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
-                  >
-                    {busy === 'prepare'
-                      ? 'Opening review...'
-                      : effectiveMode === 'ask_first'
-                        ? `Review & Fill (${readyCount})`
-                        : aiAutoFillEnabled && eligibleAiQuestions.length > 0
-                          ? `Fill Application (${readyCount + eligibleAiQuestions.length})`
-                          : `Fill Application (${readyCount})`}
-                  </button>
-                </div>
-              ) : (
-                <p className="rounded-lg bg-emerald-50/70 px-2.5 py-2 text-[10px] font-medium text-emerald-800">
-                  {needsCount === 0
-                    ? 'All supported fields are filled. Review the page and submit manually.'
-                    : 'Automatic fields are complete. Finish the items needing input below.'}
-                </p>
-              )}
-
-              {aiOptedIn &&
-                effectiveMode === 'ask_first' &&
-                eligibleAiQuestions.length > 0 &&
-                !isFillingActive && (
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    onClick={handleDraftAiAnswersOnly}
-                    className="w-full rounded-lg border border-indigo-200 bg-indigo-50/50 px-3 py-1.5 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-60"
-                  >
-                    {busy === 'ai'
-                      ? 'Drafting AI answers...'
-                      : `Draft AI answers for review (${eligibleAiQuestions.length})`}
-                  </button>
-                )}
-
-              {consentGranted && !aiOptedIn && eligibleAiQuestions.length > 0 && !isFillingActive && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1.5 text-[10px] text-amber-900">
-                  <span>AI answers are turned off for {eligibleAiQuestions.length} question{eligibleAiQuestions.length === 1 ? '' : 's'}.</span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('settings')}
-                    className="shrink-0 font-semibold text-indigo-700 underline hover:text-indigo-800"
-                  >
-                    Enable in Settings
-                  </button>
-                </div>
-              )}
-
-              {hasCoverLetterField && !isFillingActive && (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-indigo-100 bg-indigo-50/50 px-2.5 py-1.5 text-[10px] text-indigo-800">
-                  <span>Cover letter field detected (attach manually if file upload).</span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('docs')}
-                    className="shrink-0 font-semibold underline hover:text-indigo-900"
-                  >
-                    Draft
-                  </button>
-                </div>
-              )}
-
-              <div className="flex items-center justify-between text-[10px] text-slate-500">
-                <span>
-                  {detection?.stepInfo?.captchaDetected
-                    ? 'CAPTCHA detected — complete manually.'
-                    : 'Never clicks Next or Submit.'}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowHomeOverview((prev) => !prev)}
-                  className="font-medium text-indigo-600 hover:text-indigo-700"
-                >
-                  {showHomeOverview ? 'Hide Home' : 'Recent & Ready'}
-                </button>
-              </div>
-            </section>
-          )
-        )
-      )}
-
-      {/* Last Application Reuse (only when a new job form is detected and safe reusable data exists) */}
+      {/* Last Application Reuse */}
       {consentGranted && hasEditableFields && reusePreview && (
         <LastApplicationReuseCard
           preview={reusePreview}
@@ -1674,7 +1638,7 @@ export default function FillScreen({
         />
       )}
 
-      {/* Attention Queue */}
+      {/* Attention Queue (only on Application screen, NEVER on Home) */}
       {consentGranted && partitioned.needsInput.length > 0 && (
         <NeedsInputList
           items={partitioned.needsInput}
@@ -1704,8 +1668,8 @@ export default function FillScreen({
         />
       )}
 
-      {/* State A: HOME Overview — always shown on non-job pages or toggled on job pages */}
-      {(!isJobDetected || showHomeOverview) && (
+      {/* Application History modal-like drawer only when opened from Profile Menu */}
+      {showHomeOverview && (
         <HomeOverviewCard
           hasResume={hasResume}
           profilePercent={completion.percent}

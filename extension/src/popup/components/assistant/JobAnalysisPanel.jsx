@@ -43,6 +43,7 @@ function formatDate(iso) {
 export default function JobAnalysisPanel({
   resume,
   profile,
+  initialJobDescription = '',
   embedded = false,
   onBack,
   onSwitchTab,
@@ -60,7 +61,14 @@ export default function JobAnalysisPanel({
   const [companyName, setCompanyName] = useState('');
   const [location, setLocation] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
-  const [jobDescription, setJobDescription] = useState('');
+  const [jobDescription, setJobDescription] = useState(initialJobDescription || '');
+
+  useEffect(() => {
+    if (initialJobDescription) {
+      setJobDescription(initialJobDescription);
+      setView('input');
+    }
+  }, [initialJobDescription]);
 
   const [analysis, setAnalysis] = useState(null);
   const [history, setHistory] = useState([]);

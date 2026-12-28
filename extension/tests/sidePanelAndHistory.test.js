@@ -105,7 +105,7 @@ describe('Persistent Chrome Side Panel helper & configuration', () => {
     assert.match(fillSrc, /TAB_CONTEXT_CHANGED/);
     assert.match(fillSrc, /loadTabState/);
     assert.match(fillSrc, /saveTabState/);
-    assert.match(fillSrc, /Nothing to fill automatically on this page/);
+    assert.match(fillSrc, /Manual form controls found/);
   });
 });
 

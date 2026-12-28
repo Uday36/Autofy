@@ -145,11 +145,33 @@ async function fetchJsonWithTimeout(url, fetchImpl) {
   }
 }
 
+function extractClosingDate(item = {}) {
+  const candidates = [
+    item.deadline,
+    item.closing_date,
+    item.closingDate,
+    item.expiration_date,
+    item.expires_at,
+    item.valid_through,
+  ];
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const ts = typeof raw === 'number' ? raw : Date.parse(String(raw));
+    if (!Number.isNaN(ts) && ts > Date.now()) {
+      return new Date(ts).toISOString();
+    }
+  }
+  return null;
+}
+
 async function fetchRemotiveJobs(query, fetchImpl) {
-  const url = `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(query)}&limit=20`;
+  const url = `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(query)}&limit=40`;
   const data = await fetchJsonWithTimeout(url, fetchImpl);
   const raw = Array.isArray(data?.jobs) ? data.jobs : [];
-  return raw
+  const totalAvailable = Number.isFinite(Number(data?.['job-count']))
+    ? Number(data['job-count'])
+    : raw.length;
+  const jobs = raw
     .map((item) => {
       const applyUrl = sanitizeHttpUrl(item.url);
       if (!applyUrl || !item.title || !item.company_name) return null;
@@ -161,6 +183,7 @@ async function fetchRemotiveJobs(query, fetchImpl) {
         jobType: String(item.job_type || '').replace(/_/g, ' ').trim(),
         salary: String(item.salary || '').trim(),
         postedAt: item.publication_date || null,
+        closesAt: extractClosingDate(item),
         url: applyUrl,
         source: 'Remotive',
         tags: Array.isArray(item.tags) ? item.tags.slice(0, 8).map(String) : [],
@@ -168,13 +191,14 @@ async function fetchRemotiveJobs(query, fetchImpl) {
       };
     })
     .filter(Boolean);
+  return { jobs, totalAvailable };
 }
 
 async function fetchArbeitnowJobs(fetchImpl) {
   const url = 'https://www.arbeitnow.com/api/job-board-api';
   const data = await fetchJsonWithTimeout(url, fetchImpl);
   const raw = Array.isArray(data?.data) ? data.data : [];
-  return raw
+  const jobs = raw
     .slice(0, 300)
     .map((item) => {
       const applyUrl = sanitizeHttpUrl(item.url);
@@ -192,6 +216,7 @@ async function fetchArbeitnowJobs(fetchImpl) {
         jobType: Array.isArray(item.job_types) ? item.job_types.join(', ') : '',
         salary: '',
         postedAt: item.created_at ? new Date(Number(item.created_at) * 1000).toISOString() : null,
+        closesAt: extractClosingDate(item),
         url: applyUrl,
         source: 'Arbeitnow',
         tags: Array.isArray(item.tags) ? item.tags.slice(0, 8).map(String) : [],
@@ -199,13 +224,17 @@ async function fetchArbeitnowJobs(fetchImpl) {
       };
     })
     .filter(Boolean);
+  return { jobs, totalAvailable: raw.length };
 }
 
 async function fetchMuseJobs(fetchImpl) {
   const url = 'https://www.themuse.com/api/public/jobs?page=1&descending=true';
   const data = await fetchJsonWithTimeout(url, fetchImpl);
   const raw = Array.isArray(data?.results) ? data.results : [];
-  return raw
+  const totalAvailable = Number.isFinite(Number(data?.total))
+    ? Number(data.total)
+    : raw.length;
+  const jobs = raw
     .map((item) => {
       const applyUrl = sanitizeHttpUrl(item.refs?.landing_page || '');
       if (!applyUrl || !item.name || !item.company?.name) return null;
@@ -220,6 +249,7 @@ async function fetchMuseJobs(fetchImpl) {
         jobType: Array.isArray(item.levels) ? item.levels.map((l) => l?.name).filter(Boolean).join(', ') : '',
         salary: '',
         postedAt: item.publication_date || null,
+        closesAt: extractClosingDate(item),
         url: applyUrl,
         source: 'The Muse',
         tags: Array.isArray(item.categories) ? item.categories.map((c) => c?.name).filter(Boolean).slice(0, 6) : [],
@@ -227,6 +257,7 @@ async function fetchMuseJobs(fetchImpl) {
       };
     })
     .filter(Boolean);
+  return { jobs, totalAvailable };
 }
 
 /**
@@ -235,7 +266,7 @@ async function fetchMuseJobs(fetchImpl) {
  * Never returns fabricated or placeholder listings.
  */
 export async function discoverJobsForUser(
-  { userId, query = '', location = '', limit = 20 },
+  { userId, query = '', location = '', limit = 25 },
   {
     ProfileModel = ProfessionalProfile,
     ResumeModel = Resume,
@@ -255,7 +286,7 @@ export async function discoverJobsForUser(
   );
   const effectiveQuery = String(query || '').trim() || fallbackQuery;
   const locationFilter = String(location || '').trim().toLowerCase();
-  const safeLimit = Math.min(40, Math.max(5, Number(limit) || 20));
+  const safeLimit = Math.min(50, Math.max(5, Number(limit) || 25));
 
   const sourceDefs = [
     { id: 'remotive', name: 'Remotive', run: () => fetchRemotiveJobs(effectiveQuery, fetchImpl) },
@@ -266,19 +297,29 @@ export async function discoverJobsForUser(
   const settled = await Promise.allSettled(sourceDefs.map((s) => s.run()));
   const sources = [];
   const rawJobs = [];
+  let totalAvailable = 0;
 
   for (let i = 0; i < sourceDefs.length; i += 1) {
     const def = sourceDefs[i];
     const outcome = settled[i];
     if (outcome.status === 'fulfilled') {
-      sources.push({ id: def.id, name: def.name, ok: true, count: outcome.value.length });
-      rawJobs.push(...outcome.value);
+      const { jobs: fetchedJobs = [], totalAvailable: srcTotal = 0 } = outcome.value || {};
+      sources.push({
+        id: def.id,
+        name: def.name,
+        ok: true,
+        count: fetchedJobs.length,
+        totalAvailable: srcTotal,
+      });
+      rawJobs.push(...fetchedJobs);
+      totalAvailable += Number.isFinite(srcTotal) ? srcTotal : fetchedJobs.length;
     } else {
       sources.push({
         id: def.id,
         name: def.name,
         ok: false,
         count: 0,
+        totalAvailable: 0,
         error: outcome.reason?.message || 'Unavailable',
       });
     }
@@ -288,6 +329,7 @@ export async function discoverJobsForUser(
   const seenUrls = new Set();
   const seenPairs = new Set();
   const unique = [];
+  const skillBaseCount = Math.min(skills.length, 6);
   for (const job of rawJobs) {
     const urlKey = job.url.toLowerCase();
     const pairKey = `${job.company.toLowerCase()}::${job.title.toLowerCase()}`;
@@ -304,7 +346,7 @@ export async function discoverJobsForUser(
       roles,
       query: effectiveQuery,
     });
-    unique.push({ ...job, matchScore, matchedSkills });
+    unique.push({ ...job, matchScore, matchedSkills, skillBaseCount });
   }
 
   unique.sort((a, b) => {
@@ -320,6 +362,7 @@ export async function discoverJobsForUser(
     derivedRoles: roles,
     sources,
     totalFound: unique.length,
+    totalAvailable: Math.max(unique.length, totalAvailable),
     jobs: unique.slice(0, safeLimit),
   };
 }

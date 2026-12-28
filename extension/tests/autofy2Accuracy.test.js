@@ -209,7 +209,7 @@ describe('Autofy 2.0 — Honest ATS recognition & history statuses', () => {
       path.join(extensionRoot, 'src/popup/components/fill/FillScreen.jsx'),
       'utf8'
     );
-    assert.match(fillSrc, /Fill Application \(/);
+    assert.match(fillSrc, /Fill application →/);
     assert.doesNotMatch(fillSrc, /Analyze &amp; Prepare Docs/);
   });
 });

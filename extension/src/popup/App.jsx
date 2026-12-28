@@ -20,6 +20,7 @@ import {
   getPreferences,
   savePreferences,
 } from '../services/preferences.js';
+import { requestSiteAccessPermission } from '../services/permissions.js';
 import {
   closeAssistantWindow,
   isRunningInSidePanel,
@@ -32,11 +33,11 @@ import AutoEmailScreen from './components/email/AutoEmailScreen.jsx';
 import FillScreen from './components/fill/FillScreen.jsx';
 import HomeScreen from './components/home/HomeScreen.jsx';
 import AppHeader from './components/layout/AppHeader.jsx';
-import BottomNav from './components/layout/BottomNav.jsx';
 import ProfileMenu from './components/layout/ProfileMenu.jsx';
 import ProfileHubScreen from './components/profile/ProfileHubScreen.jsx';
 import SettingsScreen from './components/settings/SettingsScreen.jsx';
 import Banner from './components/ui/Banner.jsx';
+import { IconMail, IconSearch } from './components/ui/Icons.jsx';
 import LoadingState from './components/ui/LoadingState.jsx';
 import { AI_ANSWERS_AVAILABLE } from './utils/fillWorkflow.js';
 
@@ -62,6 +63,8 @@ export default function App() {
 
   const [activeView, setActiveView] = useState('fill'); // 'fill' | 'docs' | 'profile' | 'settings'
   const [homeFeature, setHomeFeature] = useState(null); // null | 'fill' | 'email' | 'apply'
+  const [selectedJob, setSelectedJob] = useState(null);
+  const [pastedJd, setPastedJd] = useState('');
   const [profileInitialTab, setProfileInitialTab] = useState('profile');
   const [historyOpenSignal, setHistoryOpenSignal] = useState(0);
   const inSidePanel = isRunningInSidePanel();
@@ -212,6 +215,12 @@ export default function App() {
     }
     if (nextView === 'fill') {
       setHomeFeature(options?.homeFeature ?? null);
+      if (!options?.homeFeature) {
+        setSelectedJob(null);
+      }
+    }
+    if (nextView === 'docs' && options?.initialJobDescription !== undefined) {
+      setPastedJd(options.initialJobDescription);
     }
     setActiveView(nextView);
   }, [clearGlobalBanners]);
@@ -380,6 +389,9 @@ export default function App() {
       setOtp('');
       setEmailStep('email');
       setActiveView('fill');
+      setHomeFeature(null);
+      setSelectedJob(null);
+      setPastedJd('');
       setCooldown(0);
       setSuccessMessage('You have been signed out.');
     } finally {
@@ -388,6 +400,8 @@ export default function App() {
   };
 
   const isSignedIn = authState.authenticated && Boolean(authState.user);
+  const isHomeView = isSignedIn && activeView === 'fill' && !homeFeature;
+  const isFillView = isSignedIn && activeView === 'fill' && homeFeature === 'fill';
   const currentMeta = isSignedIn
     ? activeView === 'fill' && homeFeature
       ? HOME_FEATURE_META[homeFeature] || VIEW_META.fill
@@ -401,8 +415,20 @@ export default function App() {
       : { label: 'Sign in', tone: 'slate' };
 
   const containerClass = inSidePanel
-    ? 'flex h-screen w-full min-w-[300px] flex-col bg-slate-50 text-slate-900'
-    : 'flex h-[560px] w-[390px] flex-col bg-slate-50 text-slate-900';
+    ? 'flex h-screen w-full min-w-[300px] flex-col bg-[#f6f2e9] text-[#18221f]'
+    : 'flex h-[560px] w-[390px] flex-col bg-[#f6f2e9] text-[#18221f]';
+
+  const handleRequestSiteAccessFromHome = async () => {
+    setErrorMessage('');
+    const res = await requestSiteAccessPermission();
+    if (!res.ok) {
+      setErrorMessage(res.error || 'Could not request site access permission.');
+      return;
+    }
+    if (res.granted) {
+      setSuccessMessage('Automatic job detection enabled.');
+    }
+  };
 
   const handleOpenSidePanel = async () => {
     const res = await openSidePanel();
@@ -419,10 +445,13 @@ export default function App() {
     <div className={containerClass}>
       {!showAuthCanvas && (
         <AppHeader
+          variant={isHomeView || isFillView ? 'brand' : 'default'}
           title={currentMeta.title}
           subtitle={currentMeta.subtitle}
-          showBack={currentMeta.showBack}
+          showBack={!isHomeView && !isFillView && isSignedIn}
+          showHomeButton={isFillView}
           onBack={() => navigate('fill')}
+          onHome={() => navigate('fill')}
           badgeLabel={headerBadge?.label}
           badgeTone={headerBadge?.tone}
           inSidePanel={inSidePanel}
@@ -500,7 +529,11 @@ export default function App() {
           />
         </main>
       ) : (
-        <main className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
+        <main
+          className={`flex-1 space-y-3 overflow-y-auto px-3.5 py-3 ${
+            isFillView ? 'autofy-auth-grid-bg' : 'autofy-warm-bg'
+          }`}
+        >
           <Banner
             tone="error"
             message={errorMessage}
@@ -516,12 +549,13 @@ export default function App() {
 
           {authState.loading ? (
             <LoadingState message="Restoring your session..." />
-          ) : activeView === 'fill' && homeFeature === 'fill' ? (
+          ) : isFillView ? (
             <FillScreen
               user={authState.user}
               resume={summaryData.resume}
               profile={summaryData.profile}
               preferences={preferences}
+              selectedJob={selectedJob}
               onAcceptConsent={handleAcceptConsent}
               onNavigate={navigate}
               onUnauthorized={handleUnauthorized}
@@ -544,15 +578,29 @@ export default function App() {
             />
           ) : activeView === 'fill' ? (
             <HomeScreen
-              onSelectFeature={(featureId) => {
+              user={authState.user}
+              resume={summaryData.resume}
+              onOpenJobInFill={(job) => {
                 clearGlobalBanners();
-                setHomeFeature(featureId);
+                setSelectedJob(job || null);
+                setHomeFeature('fill');
               }}
+              onPasteJobDescription={(jdText) => {
+                navigate('docs', { initialJobDescription: jdText || '' });
+              }}
+              onOpenAutoApply={() => {
+                clearGlobalBanners();
+                setHomeFeature('apply');
+              }}
+              onRequestSiteAccess={handleRequestSiteAccessFromHome}
+              onUnauthorized={handleUnauthorized}
+              onClearGlobalBanners={clearGlobalBanners}
             />
           ) : activeView === 'docs' ? (
             <DocsScreen
               resume={summaryData.resume}
               profile={summaryData.profile}
+              initialJobDescription={pastedJd}
               onBack={() => navigate('fill')}
               onUnauthorized={handleUnauthorized}
               onClearGlobalBanners={clearGlobalBanners}
@@ -580,8 +628,34 @@ export default function App() {
         </main>
       )}
 
-      {isSignedIn && (
-        <BottomNav activeView={activeView} onNavigate={navigate} />
+      {isHomeView && (
+        <footer
+          aria-label="Secondary actions"
+          className="grid shrink-0 grid-cols-2 gap-2 border-t border-[#e5dfd3] bg-[#f6f2e9] px-3.5 py-2.5"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              clearGlobalBanners();
+              setHomeFeature('email');
+            }}
+            className="flex h-9 items-center justify-center gap-1.5 rounded-[4px] border border-[#d8d1c4] bg-white px-3 text-[12px] font-semibold text-[#114239] transition hover:border-[#bfb6a5] hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+          >
+            <IconMail className="h-3.5 w-3.5" />
+            <span>Auto Email</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              clearGlobalBanners();
+              setHomeFeature('apply');
+            }}
+            className="flex h-9 items-center justify-center gap-1.5 rounded-[4px] border border-[#d8d1c4] bg-white px-3 text-[12px] font-semibold text-[#114239] transition hover:border-[#bfb6a5] hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+          >
+            <IconSearch className="h-3.5 w-3.5" />
+            <span>Auto Apply</span>
+          </button>
+        </footer>
       )}
     </div>
   );

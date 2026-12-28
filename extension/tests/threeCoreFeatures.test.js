@@ -13,24 +13,34 @@ function readExt(relPath) {
 }
 
 describe('Three Core Features Redesign — Home, Auto Email & Auto Apply wiring', () => {
-  it('renders exactly three primary actions on Home without repeating Profile/Docs content', () => {
+  it('renders job discovery feed on Home with Top match, For you/Saved tabs, Ctrl+V paste, and bottom Auto Email / Auto Apply actions', () => {
     const homeSrc = readExt('src/popup/components/home/HomeScreen.jsx');
+    const cardSrc = readExt('src/popup/components/home/JobCard.jsx');
+    const fillSrc = readExt('src/popup/components/fill/FillScreen.jsx');
     const appSrc = readExt('src/popup/App.jsx');
 
-    assert.match(homeSrc, /id:\s*'fill'/);
-    assert.match(homeSrc, /title:\s*'Fill Application'/);
-    assert.match(homeSrc, /id:\s*'email'/);
-    assert.match(homeSrc, /title:\s*'Auto Email'/);
-    assert.match(homeSrc, /id:\s*'apply'/);
-    assert.match(homeSrc, /title:\s*'Auto Apply'/);
-    assert.doesNotMatch(homeSrc, /Profile Readiness|Saved Answers|Recent Applications|Docs &amp; AI/i);
+    assert.match(homeSrc, /No job found on this page/);
+    assert.match(homeSrc, /Ctrl\+V/);
+    assert.match(homeSrc, /For you/);
+    assert.match(homeSrc, /Saved/);
+    assert.match(homeSrc, /discoverJobs/);
+    assert.match(cardSrc, /Top match/);
+    assert.match(cardSrc, /Open job/);
+    assert.doesNotMatch(homeSrc, /Needs Your Input|Profile Readiness/i);
+    assert.doesNotMatch(homeSrc, /19,146|19146|19,161|19161/);
 
-    assert.match(appSrc, /homeFeature === 'fill'/);
-    assert.match(appSrc, /homeFeature === 'email'/);
-    assert.match(appSrc, /homeFeature === 'apply'/);
+    assert.match(fillSrc, /Application form found/);
+    assert.match(fillSrc, /We fill it from your résumé\./);
+    assert.match(fillSrc, /Goes in with/);
+    assert.match(fillSrc, /Fill application →/);
+
+    assert.match(appSrc, /Auto Email/);
+    assert.match(appSrc, /Auto Apply/);
     assert.match(appSrc, /<HomeScreen/);
     assert.match(appSrc, /<AutoEmailScreen/);
     assert.match(appSrc, /<AutoApplyScreen/);
+    assert.match(appSrc, /isFillView/);
+    assert.doesNotMatch(appSrc, /<BottomNav/);
   });
 
   it('wires Auto Email Gmail compose-only draft flow and Auto Apply real discovery handoff', () => {

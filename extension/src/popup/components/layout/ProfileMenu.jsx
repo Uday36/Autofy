@@ -41,7 +41,7 @@ export default function ProfileMenu({
     { label: 'My Profile', action: () => onNavigate('profile', { profileTab: 'profile' }) },
     { label: 'Saved Answers', action: () => onNavigate('profile', { profileTab: 'answers' }) },
     { label: 'Resume', action: () => onNavigate('profile', { profileTab: 'resume' }) },
-    { label: 'Application History', action: () => (onOpenHistory ? onOpenHistory() : onNavigate('fill')) },
+    { label: 'Application History', action: () => (onOpenHistory ? onOpenHistory() : onNavigate('fill', { homeFeature: 'fill' })) },
     { label: 'Docs & Cover Letters', action: () => onNavigate('docs') },
     { label: 'Settings', action: () => onNavigate('settings') },
     { label: 'Help', action: () => onShowHelp && onShowHelp() },
@@ -56,21 +56,21 @@ export default function ProfileMenu({
         aria-label="Open account menu"
         title="Account & navigation"
         onClick={() => setOpen((prev) => !prev)}
-        className="flex h-8 min-w-[46px] items-center justify-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-semibold text-indigo-700 shadow-xs transition hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+        className="flex h-8 min-w-[46px] items-center justify-center gap-1 rounded-full border border-[#0f3d35]/20 bg-[#114239] px-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40"
       >
         <span>{initial}</span>
-        <span aria-hidden="true" className="text-[10px] leading-none text-indigo-500">▾</span>
+        <span aria-hidden="true" className="text-[10px] leading-none text-white/75">▾</span>
       </button>
 
       {open && (
         <div
           role="menu"
           aria-label="Account menu"
-          className="absolute right-0 top-9 z-40 w-44 rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+          className="absolute right-0 top-9 z-40 w-44 rounded-lg border border-[#ddd6c8] bg-white py-1 shadow-lg"
         >
           {userEmail && (
-            <div className="border-b border-slate-100 px-3 py-1.5">
-              <p className="truncate text-[10px] font-medium text-slate-600">{userEmail}</p>
+            <div className="border-b border-[#ece7dc] px-3 py-1.5">
+              <p className="truncate text-[10px] font-medium text-[#5c6662]">{userEmail}</p>
             </div>
           )}
           {items.map((item) => (
@@ -79,12 +79,12 @@ export default function ProfileMenu({
               type="button"
               role="menuitem"
               onClick={() => runAction(item.action)}
-              className="flex w-full items-center px-3 py-1.5 text-left text-[11px] font-medium text-slate-700 transition hover:bg-slate-50 hover:text-indigo-700 focus-visible:bg-slate-50 focus-visible:outline-none"
+              className="flex w-full items-center px-3 py-1.5 text-left text-[11px] font-medium text-[#27312e] transition hover:bg-[#f6f2e9] hover:text-[#114239] focus-visible:bg-[#f6f2e9] focus-visible:outline-none"
             >
               {item.label}
             </button>
           ))}
-          <div className="mt-1 border-t border-slate-100 pt-1">
+          <div className="mt-1 border-t border-[#ece7dc] pt-1">
             <button
               type="button"
               role="menuitem"

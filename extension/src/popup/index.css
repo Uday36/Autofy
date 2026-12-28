@@ -40,3 +40,7 @@ body,
   background-size: 120px 120px;
   background-position: center top;
 }
+
+.autofy-warm-bg {
+  background-color: #f6f2e9;
+}
