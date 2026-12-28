@@ -173,4 +173,23 @@ describe('Priority 7 P0 + P1 regression checks', () => {
       false
     );
   });
+
+  it('keeps AuthScreen minimal with Autofy branding, real auth providers only, and no micro-text', () => {
+    const authSrc = readPopupFile('components/auth/AuthScreen.jsx');
+    const appSrc = readPopupFile('App.jsx');
+    const cssSrc = readPopupFile('index.css');
+
+    assert.match(cssSrc, /\.autofy-auth-grid-bg/);
+    assert.match(appSrc, /autofy-auth-grid-bg/);
+    assert.match(authSrc, /Continue with Google/);
+    assert.match(authSrc, /Continue with email/);
+    assert.match(authSrc, /Verify & Sign In/);
+    assert.match(authSrc, /Terms of Service/);
+    assert.match(authSrc, /Privacy Policy/);
+    assert.doesNotMatch(authSrc, /Rezifi/i);
+    assert.doesNotMatch(authSrc, /Continue with GitHub/i);
+    assert.doesNotMatch(authSrc, /Continue with LinkedIn/i);
+    assert.doesNotMatch(authSrc, /href="#"/);
+    assert.doesNotMatch(authSrc, /text-\[[89]px\]/);
+  });
 });

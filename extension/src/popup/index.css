@@ -31,3 +31,12 @@ body,
 ::-webkit-scrollbar-thumb:hover {
   background-color: #94a3b8;
 }
+
+/* Warm off-white architectural graph-paper background for the auth screen */
+.autofy-auth-grid-bg {
+  background-color: #f6f2e9;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cpath d='M120 0H0V120' fill='none' stroke='%23dfd7c8' stroke-width='1'/%3E%3Cpath d='M0 20H120M0 40H120M0 60H120M0 80H120M0 100H120M20 0V120M40 0V120M60 0V120M80 0V120M100 0V120' fill='none' stroke='%23e9e2d4' stroke-width='0.75'/%3E%3Cpath d='M0 -4V4M-4 0H4M120 -4V4M116 0H124M0 116V124M-4 120H4' fill='none' stroke='%23cec4b1' stroke-width='1'/%3E%3C/svg%3E");
+  background-size: 120px 120px;
+  background-position: center top;
+}

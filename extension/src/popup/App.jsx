@@ -413,55 +413,73 @@ export default function App() {
     }
   };
 
+  const showAuthCanvas = !authState.loading && !isSignedIn;
+
   return (
     <div className={containerClass}>
-      <AppHeader
-        title={currentMeta.title}
-        subtitle={currentMeta.subtitle}
-        showBack={currentMeta.showBack}
-        onBack={() => navigate('fill')}
-        badgeLabel={headerBadge?.label}
-        badgeTone={headerBadge?.tone}
-        inSidePanel={inSidePanel}
-        onOpenSidePanel={!inSidePanel ? handleOpenSidePanel : null}
-        rightSlot={
-          isSignedIn ? (
-            <ProfileMenu
-              userEmail={authState.user?.email || ''}
-              onNavigate={navigate}
-              onOpenHistory={() => {
-                setHistoryOpenSignal((n) => n + 1);
-                navigate('fill', { homeFeature: 'fill' });
-              }}
-              onShowHelp={() => {
-                setErrorMessage('');
-                setSuccessMessage(
-                  'Open any job form and click Fill Application. Autofy never clicks Submit, never guesses sensitive fields, and keeps tokens in trusted Chrome storage.'
-                );
-              }}
-              onLogout={handleLogout}
-            />
-          ) : null
-        }
-      />
-
-      <main className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
-        <Banner
-          tone="error"
-          message={errorMessage}
-          onDismiss={() => setErrorMessage('')}
+      {!showAuthCanvas && (
+        <AppHeader
+          title={currentMeta.title}
+          subtitle={currentMeta.subtitle}
+          showBack={currentMeta.showBack}
+          onBack={() => navigate('fill')}
+          badgeLabel={headerBadge?.label}
+          badgeTone={headerBadge?.tone}
+          inSidePanel={inSidePanel}
+          onOpenSidePanel={!inSidePanel ? handleOpenSidePanel : null}
+          rightSlot={
+            isSignedIn ? (
+              <ProfileMenu
+                userEmail={authState.user?.email || ''}
+                onNavigate={navigate}
+                onOpenHistory={() => {
+                  setHistoryOpenSignal((n) => n + 1);
+                  navigate('fill', { homeFeature: 'fill' });
+                }}
+                onShowHelp={() => {
+                  setErrorMessage('');
+                  setSuccessMessage(
+                    'Open any job form and click Fill Application. Autofy never clicks Submit, never guesses sensitive fields, and keeps tokens in trusted Chrome storage.'
+                  );
+                }}
+                onLogout={handleLogout}
+              />
+            ) : null
+          }
         />
-        {!errorMessage && (
-          <Banner
-            tone="success"
-            message={successMessage}
-            onDismiss={() => setSuccessMessage('')}
-          />
-        )}
+      )}
 
-        {authState.loading ? (
-          <LoadingState message="Restoring your session..." />
-        ) : !isSignedIn ? (
+      {showAuthCanvas ? (
+        <main className="autofy-auth-grid-bg relative flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 py-6">
+          {!inSidePanel && handleOpenSidePanel && (
+            <button
+              type="button"
+              onClick={handleOpenSidePanel}
+              title="Open persistent side panel"
+              aria-label="Open persistent side panel"
+              className="absolute top-3 right-3 flex h-7 w-7 items-center justify-center rounded-[2px] border border-[#d8d1c4] bg-white/85 text-xs text-[#4c5652] transition hover:bg-white hover:text-[#114239] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+            >
+              ◫
+            </button>
+          )}
+
+          {(errorMessage || successMessage) && (
+            <div className="mb-3 w-full max-w-[336px]">
+              <Banner
+                tone="error"
+                message={errorMessage}
+                onDismiss={() => setErrorMessage('')}
+              />
+              {!errorMessage && (
+                <Banner
+                  tone="success"
+                  message={successMessage}
+                  onDismiss={() => setSuccessMessage('')}
+                />
+              )}
+            </div>
+          )}
+
           <AuthScreen
             emailStep={emailStep}
             email={email}
@@ -480,68 +498,87 @@ export default function App() {
             onSendOtp={handleSendOtp}
             onVerifyOtp={handleVerifyOtp}
           />
-        ) : activeView === 'fill' && homeFeature === 'fill' ? (
-          <FillScreen
-            user={authState.user}
-            resume={summaryData.resume}
-            profile={summaryData.profile}
-            preferences={preferences}
-            onAcceptConsent={handleAcceptConsent}
-            onNavigate={navigate}
-            onUnauthorized={handleUnauthorized}
-            onClearGlobalBanners={clearGlobalBanners}
-            historyOpenSignal={historyOpenSignal}
+        </main>
+      ) : (
+        <main className="flex-1 space-y-3 overflow-y-auto px-3.5 py-3">
+          <Banner
+            tone="error"
+            message={errorMessage}
+            onDismiss={() => setErrorMessage('')}
           />
-        ) : activeView === 'fill' && homeFeature === 'email' ? (
-          <AutoEmailScreen
-            resume={summaryData.resume}
-            onUnauthorized={handleUnauthorized}
-            onClearGlobalBanners={clearGlobalBanners}
-          />
-        ) : activeView === 'fill' && homeFeature === 'apply' ? (
-          <AutoApplyScreen
-            user={authState.user}
-            resume={summaryData.resume}
-            onStartFillOnNewTab={() => setHomeFeature('fill')}
-            onUnauthorized={handleUnauthorized}
-            onClearGlobalBanners={clearGlobalBanners}
-          />
-        ) : activeView === 'fill' ? (
-          <HomeScreen
-            onSelectFeature={(featureId) => {
-              clearGlobalBanners();
-              setHomeFeature(featureId);
-            }}
-          />
-        ) : activeView === 'docs' ? (
-          <DocsScreen
-            resume={summaryData.resume}
-            profile={summaryData.profile}
-            onBack={() => navigate('fill')}
-            onUnauthorized={handleUnauthorized}
-            onClearGlobalBanners={clearGlobalBanners}
-          />
-        ) : activeView === 'profile' ? (
-          <ProfileHubScreen
-            initialTab={profileInitialTab}
-            onBack={() => navigate('fill')}
-            onUnauthorized={handleUnauthorized}
-            onClearGlobalBanners={clearGlobalBanners}
-          />
-        ) : (
-          <SettingsScreen
-            user={authState.user}
-            preferences={preferences}
-            onUpdatePreference={handleUpdatePreference}
-            health={health}
-            onRefreshHealth={checkHealth}
-            busyAction={busyAction}
-            onLogout={handleLogout}
-            onUnauthorized={handleUnauthorized}
-            onClearGlobalBanners={clearGlobalBanners}
-          />
-        )}
-      </main>
+          {!errorMessage && (
+            <Banner
+              tone="success"
+              message={successMessage}
+              onDismiss={() => setSuccessMessage('')}
+            />
+          )}
+
+          {authState.loading ? (
+            <LoadingState message="Restoring your session..." />
+          ) : activeView === 'fill' && homeFeature === 'fill' ? (
+            <FillScreen
+              user={authState.user}
+              resume={summaryData.resume}
+              profile={summaryData.profile}
+              preferences={preferences}
+              onAcceptConsent={handleAcceptConsent}
+              onNavigate={navigate}
+              onUnauthorized={handleUnauthorized}
+              onClearGlobalBanners={clearGlobalBanners}
+              historyOpenSignal={historyOpenSignal}
+            />
+          ) : activeView === 'fill' && homeFeature === 'email' ? (
+            <AutoEmailScreen
+              resume={summaryData.resume}
+              onUnauthorized={handleUnauthorized}
+              onClearGlobalBanners={clearGlobalBanners}
+            />
+          ) : activeView === 'fill' && homeFeature === 'apply' ? (
+            <AutoApplyScreen
+              user={authState.user}
+              resume={summaryData.resume}
+              onStartFillOnNewTab={() => setHomeFeature('fill')}
+              onUnauthorized={handleUnauthorized}
+              onClearGlobalBanners={clearGlobalBanners}
+            />
+          ) : activeView === 'fill' ? (
+            <HomeScreen
+              onSelectFeature={(featureId) => {
+                clearGlobalBanners();
+                setHomeFeature(featureId);
+              }}
+            />
+          ) : activeView === 'docs' ? (
+            <DocsScreen
+              resume={summaryData.resume}
+              profile={summaryData.profile}
+              onBack={() => navigate('fill')}
+              onUnauthorized={handleUnauthorized}
+              onClearGlobalBanners={clearGlobalBanners}
+            />
+          ) : activeView === 'profile' ? (
+            <ProfileHubScreen
+              initialTab={profileInitialTab}
+              onBack={() => navigate('fill')}
+              onUnauthorized={handleUnauthorized}
+              onClearGlobalBanners={clearGlobalBanners}
+            />
+          ) : (
+            <SettingsScreen
+              user={authState.user}
+              preferences={preferences}
+              onUpdatePreference={handleUpdatePreference}
+              health={health}
+              onRefreshHealth={checkHealth}
+              busyAction={busyAction}
+              onLogout={handleLogout}
+              onUnauthorized={handleUnauthorized}
+              onClearGlobalBanners={clearGlobalBanners}
+            />
+          )}
+        </main>
+      )}
 
       {isSignedIn && (
         <BottomNav activeView={activeView} onNavigate={navigate} />
