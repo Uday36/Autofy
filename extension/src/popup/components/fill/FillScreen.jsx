@@ -117,7 +117,16 @@ export default function FillScreen({
   const [reviewStepKey, setReviewStepKey] = useState(null);
 
   const [mpSession, setMpSession] = useState(null);
-  const [jobMeta, setJobMeta] = useState(null);
+  const [jobMeta, setJobMeta] = useState(
+    fillContext?.job && (fillContext.job.title || fillContext.job.company || fillContext.extractedJd)
+      ? {
+          jobTitle: fillContext.job.title || '',
+          companyName: fillContext.job.company || '',
+          location: fillContext.job.location || '',
+          hasJd: Boolean(fillContext.extractedJd && fillContext.extractedJd.length >= 40),
+        }
+      : null
+  );
   const [recentApps, setRecentApps] = useState([]);
   const [lastApp, setLastApp] = useState(null);
   const [savedMemories, setSavedMemories] = useState([]);
@@ -134,6 +143,7 @@ export default function FillScreen({
   const syncRequestIdRef = useRef(0);
   const tabEventTimerRef = useRef(null);
   const aiDraftCacheRef = useRef({ key: '', answers: [] });
+  const autoStartKeyRef = useRef('');
 
   const userId = user?.id || user?._id || '';
   const hasResume = Boolean(resume);
@@ -888,6 +898,17 @@ export default function FillScreen({
       setBusy(null);
     }
   };
+
+  // When navigated here via "Fill Application →" on ApplicationFoundScreen,
+  // start filling the detected form exactly once (after consent).
+  useEffect(() => {
+    if (!fillContext?.autoStartFill) return;
+    if (!consentGranted || busy !== null || !activeTabId || !detection?.fields?.length) return;
+    const runKey = fillContext.detectionKey || `${activeTabId}::${fillContext.url || ''}`;
+    if (autoStartKeyRef.current === runKey) return;
+    autoStartKeyRef.current = runKey;
+    handlePrimaryAutofill();
+  }, [fillContext, consentGranted, busy, activeTabId, detection]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleApplyLastApplication = async (selectedItems) => {
     const targetTabId = activeTabIdRef.current;

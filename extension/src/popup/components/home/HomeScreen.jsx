@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { EXTENSION_MESSAGES } from '../../../../../shared/constants.js';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BROWSER_DISCOVERY_PORTALS } from '../../../content/discovery/portalExtractor.js';
 import {
   checkJobsAvailability,
@@ -17,11 +16,6 @@ import {
   getApplicationHistory,
   saveApplicationRecord,
 } from '../../../services/applicationHistory.js';
-import {
-  getActivePageDetectionResults,
-  runActivePageScan,
-} from '../../../services/formDetection.js';
-import { extractJobFromActiveTab } from '../../../services/jobAnalysis.js';
 import { getActivePageContext } from '../../../services/pageContext.js';
 import {
   getHiddenJobKeys,
@@ -64,8 +58,6 @@ export default function HomeScreen({
   user,
   resume = null,
   profile = null,
-  dismissedDetectionKey = '',
-  onFormDetected,
   onOpenJobInFill,
   onPasteJobDescription,
   onOpenAutoApply,
@@ -105,128 +97,36 @@ export default function HomeScreen({
   const [errorMessage, setErrorMessage] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
 
-  const activeTabIdRef = useRef(null);
-  const autoNavigatedKeyRef = useRef('');
-  const inspectTimerRef = useRef(null);
-  const delayedScanTimersRef = useRef([]);
-
-  const clearDelayedScans = useCallback(() => {
-    for (const tid of delayedScanTimersRef.current) {
-      clearTimeout(tid);
-    }
-    delayedScanTimersRef.current = [];
-  }, []);
-
-  const buildDetectionKey = (tabId, url, result) => {
-    const cleanUrl = String(url || '').split('#')[0];
-    const fp = String(result?.stepInfo?.stepFingerprint || '');
-    return `${tabId || 'tab'}::${cleanUrl}::${fp}`;
-  };
-
-  const maybeOpenDetectedForm = useCallback(
-    async ({ tabId, url, result, extracted = null }) => {
-      const hasForm = Boolean(result?.isApplicationPage && (result?.fields?.length || 0) >= 1);
-      if (!hasForm || !onFormDetected) return false;
-
-      const detKey = buildDetectionKey(tabId, url, result);
-      if (detKey === autoNavigatedKeyRef.current || detKey === dismissedDetectionKey) {
-        return false;
-      }
-      autoNavigatedKeyRef.current = detKey;
-
-      let jdInfo = extracted;
-      if (!jdInfo) {
-        try {
-          const res = await extractJobFromActiveTab();
-          if (res?.ok) jdInfo = res;
-        } catch {
-          jdInfo = null;
-        }
-      }
-
-      onFormDetected({
-        detectionKey: detKey,
-        tabId,
-        url,
-        detection: result,
-        job: {
-          title: jdInfo?.jobTitle || result?.jobTitle || '',
-          company: jdInfo?.companyName || result?.companyName || '',
-          location: jdInfo?.location || '',
-          url: url || '',
-          jobDescription: jdInfo?.jobDescription || '',
-        },
-        extractedJd: jdInfo?.jobDescription || '',
-      });
-      return true;
-    },
-    [dismissedDetectionKey, onFormDetected]
-  );
-
-  const inspectActiveTab = useCallback(
-    async ({ forceScan = false, allowAutoNavigate = true } = {}) => {
-      try {
-        const ctx = await getActivePageContext();
-        activeTabIdRef.current = Number.isInteger(ctx?.tabId) ? ctx.tabId : null;
-
-        if (!ctx || ctx.pageType === 'permission_required') {
-          setPageStatus({
-            checking: false,
-            hasJob: false,
-            permissionRequired: ctx?.pageType === 'permission_required',
-            title: '',
-            company: '',
-          });
-          return;
-        }
-        if (ctx.pageType !== 'web') {
-          setPageStatus({
-            checking: false,
-            hasJob: false,
-            permissionRequired: false,
-            title: '',
-            company: '',
-          });
-          return;
-        }
-
-        const cached = await getActivePageDetectionResults();
-        let result = cached?.ok ? cached.result : null;
-        if (forceScan || !result) {
-          const scanned = await runActivePageScan({ rescan: forceScan });
-          if (scanned?.ok) {
-            result = scanned.result;
-          }
-        }
-
-        const hasJob = Boolean(result?.isApplicationPage || result?.fields?.length);
-        setPageStatus({
-          checking: false,
-          hasJob,
-          permissionRequired: false,
-          title: result?.jobTitle || '',
-          company: result?.companyName || result?.domain || ctx.domain || '',
-        });
-
-        if (allowAutoNavigate && hasJob) {
-          await maybeOpenDetectedForm({
-            tabId: ctx.tabId,
-            url: ctx.url,
-            result,
-          });
-        }
-      } catch {
+  const inspectActiveTab = useCallback(async () => {
+    try {
+      const ctx = await getActivePageContext();
+      if (!ctx || ctx.pageType === 'permission_required') {
         setPageStatus({
           checking: false,
           hasJob: false,
-          permissionRequired: false,
+          permissionRequired: ctx?.pageType === 'permission_required',
           title: '',
           company: '',
         });
+        return;
       }
-    },
-    [maybeOpenDetectedForm]
-  );
+      setPageStatus({
+        checking: false,
+        hasJob: false,
+        permissionRequired: false,
+        title: '',
+        company: '',
+      });
+    } catch {
+      setPageStatus({
+        checking: false,
+        hasJob: false,
+        permissionRequired: false,
+        title: '',
+        company: '',
+      });
+    }
+  }, []);
 
   const loadJobs = useCallback(
     async ({ query = '', tab = 'for_you', activeFilters = INITIAL_FILTERS } = {}) => {
@@ -272,7 +172,7 @@ export default function HomeScreen({
   );
 
   useEffect(() => {
-    inspectActiveTab({ forceScan: false, allowAutoNavigate: true });
+    inspectActiveTab();
     loadJobs({ query: '', tab: 'for_you', activeFilters: INITIAL_FILTERS });
     if (userId) {
       Promise.all([
@@ -293,86 +193,7 @@ export default function HomeScreen({
         }
       });
     }
-    return () => {
-      clearDelayedScans();
-      if (inspectTimerRef.current !== null) {
-        clearTimeout(inspectTimerRef.current);
-      }
-    };
-  }, [clearDelayedScans, inspectActiveTab, loadJobs, userId]);
-
-  // Real-time form detection across tab switches, reloads, SPA route changes,
-  // and dynamic DOM updates — opens Fill Application automatically with zero manual refresh.
-  useEffect(() => {
-    if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) {
-      return undefined;
-    }
-
-    const scheduleInspect = (forceScan = false) => {
-      if (inspectTimerRef.current !== null) {
-        clearTimeout(inspectTimerRef.current);
-      }
-      inspectTimerRef.current = setTimeout(() => {
-        inspectTimerRef.current = null;
-        inspectActiveTab({ forceScan, allowAutoNavigate: true });
-      }, 150);
-
-      // Re-check briefly afterward for delayed React/Workday/SPA form mounts.
-      if (forceScan) {
-        clearDelayedScans();
-        for (const delay of [900, 2200]) {
-          const tid = setTimeout(() => {
-            inspectActiveTab({ forceScan: false, allowAutoNavigate: true });
-          }, delay);
-          delayedScanTimersRef.current.push(tid);
-        }
-      }
-    };
-
-    const handleRuntimeMessage = (message, sender) => {
-      if (message?.type === EXTENSION_MESSAGES.TAB_CONTEXT_CHANGED) {
-        const kind = message.changeKind;
-        if (kind === 'activated' || kind === 'permission_granted') {
-          autoNavigatedKeyRef.current = '';
-          scheduleInspect(kind === 'permission_granted');
-          return;
-        }
-        if (kind === 'url_changed' || kind === 'reloaded' || kind === 'spa_nav') {
-          if (!activeTabIdRef.current || message.tabId === activeTabIdRef.current) {
-            autoNavigatedKeyRef.current = '';
-            scheduleInspect(true);
-          }
-        }
-        return;
-      }
-
-      if (message?.type !== EXTENSION_MESSAGES.DETECTION_UPDATED) return;
-      if (activeTabIdRef.current && sender?.tab?.id && sender.tab.id !== activeTabIdRef.current) {
-        return;
-      }
-      if (!message.result?.ok) return;
-
-      const hasJob = Boolean(message.result?.isApplicationPage || message.result?.fields?.length);
-      setPageStatus({
-        checking: false,
-        hasJob,
-        permissionRequired: false,
-        title: message.result?.jobTitle || '',
-        company: message.result?.companyName || message.result?.domain || '',
-      });
-
-      if (hasJob) {
-        maybeOpenDetectedForm({
-          tabId: sender?.tab?.id || activeTabIdRef.current,
-          url: message.tabUrl || '',
-          result: message.result,
-        });
-      }
-    };
-
-    chrome.runtime.onMessage.addListener(handleRuntimeMessage);
-    return () => chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
-  }, [clearDelayedScans, inspectActiveTab, maybeOpenDetectedForm]);
+  }, [inspectActiveTab, loadJobs, userId]);
 
   // Check real availability of Saved Jobs when user opens the Saved tab.
   useEffect(() => {

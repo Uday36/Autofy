@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   APP_NAME,
   APP_SUBTITLE,
@@ -20,6 +20,12 @@ import {
   getPreferences,
   savePreferences,
 } from '../services/preferences.js';
+import {
+  getActivePageDetectionResults,
+  runActivePageScan,
+} from '../services/formDetection.js';
+import { extractJobFromActiveTab } from '../services/jobAnalysis.js';
+import { getActivePageContext } from '../services/pageContext.js';
 import { requestSiteAccessPermission } from '../services/permissions.js';
 import {
   closeAssistantWindow,
@@ -30,6 +36,7 @@ import AutoApplyScreen from './components/apply/AutoApplyScreen.jsx';
 import AuthScreen from './components/auth/AuthScreen.jsx';
 import DocsScreen from './components/docs/DocsScreen.jsx';
 import AutoEmailScreen from './components/email/AutoEmailScreen.jsx';
+import ApplicationFoundScreen from './components/fill/ApplicationFoundScreen.jsx';
 import FillScreen from './components/fill/FillScreen.jsx';
 import HomeScreen from './components/home/HomeScreen.jsx';
 import AppHeader from './components/layout/AppHeader.jsx';
@@ -39,7 +46,10 @@ import SettingsScreen from './components/settings/SettingsScreen.jsx';
 import Banner from './components/ui/Banner.jsx';
 import { IconMail, IconSearch } from './components/ui/Icons.jsx';
 import LoadingState from './components/ui/LoadingState.jsx';
-import { AI_ANSWERS_AVAILABLE } from './utils/fillWorkflow.js';
+import {
+  AI_ANSWERS_AVAILABLE,
+  isDetectedApplicationForm,
+} from './utils/fillWorkflow.js';
 
 const VIEW_META = {
   fill: { title: APP_NAME, subtitle: 'AI job application assistant', showBack: false },
@@ -49,6 +59,7 @@ const VIEW_META = {
 };
 
 const HOME_FEATURE_META = {
+  found: { title: APP_NAME, subtitle: 'Application form found', showBack: true },
   fill: { title: 'Fill Application', subtitle: 'Resume, profile & AI autofill', showBack: true },
   email: { title: 'Auto Email', subtitle: 'AI email & Gmail draft with resume', showBack: true },
   apply: { title: 'Auto Apply', subtitle: 'Live resume-matched job discovery', showBack: true },
@@ -62,11 +73,21 @@ export default function App() {
   });
 
   const [activeView, setActiveView] = useState('fill'); // 'fill' | 'docs' | 'profile' | 'settings'
-  const [homeFeature, setHomeFeature] = useState(null); // null | 'fill' | 'email' | 'apply'
+  const [homeFeature, setHomeFeature] = useState(null); // null | 'found' | 'fill' | 'email' | 'apply'
   const [selectedJob, setSelectedJob] = useState(null);
   const [fillSessionContext, setFillSessionContext] = useState(null);
   const [dismissedDetectionKey, setDismissedDetectionKey] = useState('');
   const [pastedJd, setPastedJd] = useState('');
+  const activeTabIdRef = useRef(null);
+  const autoOpenedKeyRef = useRef('');
+  const detectTimerRef = useRef(null);
+  const delayedDetectTimersRef = useRef([]);
+  const homeFeatureRef = useRef(null);
+  const activeViewRef = useRef('fill');
+  const dismissedKeyRef = useRef('');
+  homeFeatureRef.current = homeFeature;
+  activeViewRef.current = activeView;
+  dismissedKeyRef.current = dismissedDetectionKey;
   const [profileInitialTab, setProfileInitialTab] = useState('profile');
   const [historyOpenSignal, setHistoryOpenSignal] = useState(0);
   const inSidePanel = isRunningInSidePanel();
@@ -149,6 +170,169 @@ export default function App() {
     checkHealth();
     getPreferences().then(setPreferences);
   }, [loadSession, checkHealth]);
+
+  const openApplicationFound = useCallback(async ({ tabId, url, detection }) => {
+    if (!isDetectedApplicationForm(detection)) return false;
+    const cleanUrl = String(url || detection?.stepInfo?.sanitizedUrl || '').split('#')[0];
+    const fp = String(detection?.stepInfo?.stepFingerprint || '');
+    const detKey = `${tabId || 'tab'}::${cleanUrl}::${fp}`;
+
+    // Never hijack another active workflow (Fill, Auto Apply, Auto Email, Docs, Profile, Settings)
+    if (activeViewRef.current !== 'fill' || homeFeatureRef.current !== null) {
+      return false;
+    }
+    if (detKey === autoOpenedKeyRef.current || detKey === dismissedKeyRef.current) {
+      return false;
+    }
+
+    autoOpenedKeyRef.current = detKey;
+
+    let jdInfo = null;
+    try {
+      const res = await extractJobFromActiveTab();
+      if (res?.ok) jdInfo = res;
+    } catch {
+      jdInfo = null;
+    }
+
+    const ctxObj = {
+      detectionKey: detKey,
+      tabId: Number.isInteger(tabId) ? tabId : null,
+      url: url || detection?.stepInfo?.sanitizedUrl || '',
+      detection,
+      job: {
+        title: jdInfo?.jobTitle || detection?.jobTitle || '',
+        company: jdInfo?.companyName || detection?.companyName || '',
+        location: jdInfo?.location || '',
+        url: url || detection?.stepInfo?.sanitizedUrl || '',
+        jobDescription: jdInfo?.jobDescription || '',
+      },
+      extractedJd: jdInfo?.jobDescription || '',
+    };
+
+    setErrorMessage('');
+    setSuccessMessage('');
+    setFillSessionContext(ctxObj);
+    setSelectedJob(ctxObj.job);
+    setHomeFeature('found');
+    return true;
+  }, []);
+
+  const inspectForApplicationForm = useCallback(
+    async ({ forceScan = false } = {}) => {
+      if (!authState.authenticated) return;
+      try {
+        const ctx = await getActivePageContext();
+        activeTabIdRef.current = Number.isInteger(ctx?.tabId) ? ctx.tabId : null;
+        if (!ctx || ctx.pageType !== 'web') return;
+
+        const cached = await getActivePageDetectionResults();
+        let result = cached?.ok ? cached.result : null;
+        if (forceScan || !result) {
+          const scanned = await runActivePageScan({ rescan: forceScan });
+          if (scanned?.ok) {
+            result = scanned.result;
+          }
+        }
+
+        if (isDetectedApplicationForm(result)) {
+          await openApplicationFound({
+            tabId: ctx.tabId,
+            url: ctx.url,
+            detection: result,
+          });
+        }
+      } catch {
+        // Non-fatal: active tab may be restricted or navigating.
+      }
+    },
+    [authState.authenticated, openApplicationFound]
+  );
+
+  // Centralized real-time detection: Content Script -> DETECTION_UPDATED / TAB_CONTEXT_CHANGED
+  // -> automatically opens the dedicated Application Found screen with zero manual Refresh/Open.
+  useEffect(() => {
+    if (!authState.authenticated) return undefined;
+
+    const clearDelayed = () => {
+      for (const tid of delayedDetectTimersRef.current) {
+        clearTimeout(tid);
+      }
+      delayedDetectTimersRef.current = [];
+    };
+
+    const scheduleCheck = (forceScan = false) => {
+      if (detectTimerRef.current !== null) {
+        clearTimeout(detectTimerRef.current);
+      }
+      detectTimerRef.current = setTimeout(() => {
+        detectTimerRef.current = null;
+        inspectForApplicationForm({ forceScan });
+      }, 150);
+
+      if (forceScan) {
+        clearDelayed();
+        for (const delay of [900, 2200]) {
+          delayedDetectTimersRef.current.push(
+            setTimeout(() => inspectForApplicationForm({ forceScan: false }), delay)
+          );
+        }
+      }
+    };
+
+    // Initial check when extension opens or finishes restoring auth.
+    scheduleCheck(false);
+
+    if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) {
+      return () => {
+        clearDelayed();
+        if (detectTimerRef.current !== null) clearTimeout(detectTimerRef.current);
+      };
+    }
+
+    const handleRuntimeMessage = (message, sender) => {
+      if (message?.type === EXTENSION_MESSAGES.TAB_CONTEXT_CHANGED) {
+        const kind = message.changeKind;
+        if (kind === 'activated' || kind === 'permission_granted') {
+          autoOpenedKeyRef.current = '';
+          setDismissedDetectionKey('');
+          scheduleCheck(kind === 'permission_granted');
+          return;
+        }
+        if (kind === 'url_changed' || kind === 'reloaded' || kind === 'spa_nav') {
+          if (!activeTabIdRef.current || message.tabId === activeTabIdRef.current) {
+            autoOpenedKeyRef.current = '';
+            setDismissedDetectionKey('');
+            scheduleCheck(true);
+          }
+        }
+        return;
+      }
+
+      if (message?.type !== EXTENSION_MESSAGES.DETECTION_UPDATED) return;
+      if (activeTabIdRef.current && sender?.tab?.id && sender.tab.id !== activeTabIdRef.current) {
+        return;
+      }
+      if (!message.result?.ok) return;
+
+      if (isDetectedApplicationForm(message.result)) {
+        openApplicationFound({
+          tabId: sender?.tab?.id || activeTabIdRef.current,
+          url: message.tabUrl || '',
+          detection: message.result,
+        });
+      }
+    };
+
+    chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+    return () => {
+      chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
+      clearDelayed();
+      if (detectTimerRef.current !== null) {
+        clearTimeout(detectTimerRef.current);
+      }
+    };
+  }, [authState.authenticated, inspectForApplicationForm, openApplicationFound]);
 
   useEffect(() => {
     if (authState.authenticated && (activeView === 'fill' || activeView === 'docs')) {
@@ -409,6 +593,7 @@ export default function App() {
 
   const isSignedIn = authState.authenticated && Boolean(authState.user);
   const isHomeView = isSignedIn && activeView === 'fill' && !homeFeature;
+  const isFoundView = isSignedIn && activeView === 'fill' && homeFeature === 'found';
   const isFillView = isSignedIn && activeView === 'fill' && homeFeature === 'fill';
   const currentMeta = isSignedIn
     ? activeView === 'fill' && homeFeature
@@ -453,11 +638,11 @@ export default function App() {
     <div className={containerClass}>
       {!showAuthCanvas && (
         <AppHeader
-          variant={isHomeView || isFillView ? 'brand' : 'default'}
+          variant={isHomeView || isFoundView || isFillView ? 'brand' : 'default'}
           title={currentMeta.title}
           subtitle={currentMeta.subtitle}
-          showBack={!isHomeView && !isFillView && isSignedIn}
-          showHomeButton={isFillView}
+          showBack={!isHomeView && !isFoundView && !isFillView && isSignedIn}
+          showHomeButton={isFoundView || isFillView}
           onBack={() => navigate('fill')}
           onHome={() => navigate('fill')}
           badgeLabel={headerBadge?.label}
@@ -539,7 +724,7 @@ export default function App() {
       ) : (
         <main
           className={`flex-1 space-y-3 overflow-y-auto px-3.5 py-3 ${
-            isFillView ? 'autofy-auth-grid-bg' : 'autofy-warm-bg'
+            isFoundView || isFillView ? 'autofy-auth-grid-bg' : 'autofy-warm-bg'
           }`}
         >
           <Banner
@@ -557,6 +742,22 @@ export default function App() {
 
           {authState.loading ? (
             <LoadingState message="Restoring your session..." />
+          ) : isFoundView ? (
+            <ApplicationFoundScreen
+              resume={summaryData.resume}
+              fillContext={fillSessionContext}
+              onFillApplication={(ctx) => {
+                clearGlobalBanners();
+                setFillSessionContext({ ...ctx, autoStartFill: true });
+                if (ctx?.job) setSelectedJob(ctx.job);
+                setHomeFeature('fill');
+              }}
+              onChangeResume={() => navigate('profile', { profileTab: 'resume' })}
+              onTailorResume={(jdText) =>
+                navigate('docs', { initialJobDescription: jdText || '' })
+              }
+              onUnauthorized={handleUnauthorized}
+            />
           ) : isFillView ? (
             <FillScreen
               user={authState.user}
@@ -592,14 +793,6 @@ export default function App() {
               user={authState.user}
               resume={summaryData.resume}
               profile={summaryData.profile}
-              dismissedDetectionKey={dismissedDetectionKey}
-              onFormDetected={(ctx) => {
-                clearGlobalBanners();
-                setDismissedDetectionKey('');
-                setFillSessionContext(ctx);
-                setSelectedJob(ctx?.job || null);
-                setHomeFeature('fill');
-              }}
               onOpenJobInFill={(job) => {
                 clearGlobalBanners();
                 setFillSessionContext(null);

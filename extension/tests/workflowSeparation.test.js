@@ -15,6 +15,8 @@ import {
   saveApplicationRecord,
 } from '../src/services/applicationHistory.js';
 
+import { isDetectedApplicationForm } from '../src/popup/utils/fillWorkflow.js';
+
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const extensionRoot = path.resolve(currentDir, '..');
 
@@ -115,9 +117,13 @@ describe('Workflow separation — Fill Application vs Auto Apply', () => {
     assert.match(session.aiDecisions[0].reason, /sign in/i);
   });
 
-  it('removes manual Open & Refresh detection controls from Home and wires real-time auto-navigation', () => {
+  it('centralizes real-time detection in App.jsx, auto-opens ApplicationFoundScreen, and removes manual Open/Refresh controls', () => {
     const homeSrc = fs.readFileSync(
       path.resolve(extensionRoot, 'src/popup/components/home/HomeScreen.jsx'),
+      'utf8'
+    );
+    const foundSrc = fs.readFileSync(
+      path.resolve(extensionRoot, 'src/popup/components/fill/ApplicationFoundScreen.jsx'),
       'utf8'
     );
     const fillSrc = fs.readFileSync(
@@ -126,14 +132,39 @@ describe('Workflow separation — Fill Application vs Auto Apply', () => {
     );
     const appSrc = fs.readFileSync(path.resolve(extensionRoot, 'src/popup/App.jsx'), 'utf8');
 
-    assert.match(homeSrc, /EXTENSION_MESSAGES\.TAB_CONTEXT_CHANGED/);
-    assert.match(homeSrc, /EXTENSION_MESSAGES\.DETECTION_UPDATED/);
-    assert.match(homeSrc, /onFormDetected\(/);
+    // Shared detection helper stays consistent and rejects 1-input search bars
+    assert.equal(isDetectedApplicationForm({ ok: true, isApplicationPage: true, fields: [{ category: 'personal' }] }), true);
+    assert.equal(isDetectedApplicationForm({ ok: true, isApplicationPage: false, confidence: 0.35, fields: [{ category: 'personal' }, { category: 'contact' }] }), true);
+    assert.equal(isDetectedApplicationForm({ ok: true, isApplicationPage: false, confidence: 0.1, fields: [{ category: 'resume_upload' }] }), true);
+    assert.equal(isDetectedApplicationForm({ ok: true, isApplicationPage: false, confidence: 0.1, fields: [{ category: 'unknown' }] }), false);
+
+    // App.jsx is the single real-time listener opening ApplicationFoundScreen
+    assert.match(appSrc, /EXTENSION_MESSAGES\.TAB_CONTEXT_CHANGED/);
+    assert.match(appSrc, /EXTENSION_MESSAGES\.DETECTION_UPDATED/);
+    assert.match(appSrc, /isDetectedApplicationForm/);
+    assert.match(appSrc, /<ApplicationFoundScreen/);
+    assert.match(appSrc, /setHomeFeature\('found'\)/);
+    assert.match(appSrc, /autoStartFill:\s*true/);
+    assert.match(appSrc, /fillSessionContext/);
+    assert.match(appSrc, /dismissedDetectionKey/);
+
+    // ApplicationFoundScreen matches the reference layout in Autofy branding
+    assert.match(foundSrc, /Application form found/);
+    assert.match(foundSrc, /We found an application form on this page\./);
+    assert.match(foundSrc, /Goes in with/);
+    assert.match(foundSrc, /Fill Application/);
+    assert.match(foundSrc, /Tailor first\? Paste the job description/);
+    assert.match(foundSrc, /originalFileName/);
+    assert.doesNotMatch(foundSrc, /Rezifi|Last free application|mock|dummy/i);
+
+    // No manual Open/Refresh detection controls remain
     assert.doesNotMatch(homeSrc, /aria-label="Rescan active page"/);
     assert.doesNotMatch(homeSrc, /IconRefresh/);
     assert.doesNotMatch(fillSrc, /Scan this page/);
     assert.doesNotMatch(fillSrc, /then rescan this page/);
-    assert.match(appSrc, /fillSessionContext/);
-    assert.match(appSrc, /dismissedDetectionKey/);
+
+    // FillScreen triggers autofill once when opened from ApplicationFoundScreen
+    assert.match(fillSrc, /fillContext\?\.autoStartFill/);
+    assert.match(fillSrc, /handlePrimaryAutofill\(\)/);
   });
 });

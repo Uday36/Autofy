@@ -476,6 +476,23 @@ export function validateManualInlineValue(item, rawValue) {
 }
 
 /**
+ * Single source of truth for whether a content-script scan result represents a
+ * real job application form that should automatically open Application Found.
+ * Prevents status/navigation drift and avoids triggering on 1-input search bars.
+ */
+export function isDetectedApplicationForm(result) {
+  if (!result || result.ok === false) return false;
+  if (result.isApplicationPage === true) return true;
+  const fields = Array.isArray(result.fields) ? result.fields : [];
+  if (fields.length === 0) return false;
+  const hasResumeOrCover = fields.some(
+    (f) => f?.category === 'resume_upload' || f?.category === 'cover_letter'
+  );
+  if (hasResumeOrCover) return true;
+  return fields.length >= 2 && Number(result.confidence || 0) >= 0.3;
+}
+
+/**
  * Determines whether opening the popup should automatically perform a fresh scan
  * (never clicks Next/Submit; always uses existing activeTab + scripting permissions).
  */
