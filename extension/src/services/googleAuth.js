@@ -1,3 +1,4 @@
+import { GOOGLE_OAUTH_REDIRECT_PATH } from '../../../shared/constants.js';
 import { extensionConfig } from '../config/env.js';
 import { exchangeGoogleAuthCode } from './api.js';
 
@@ -49,7 +50,10 @@ function sanitizeDiagnosticMessage(rawMessage) {
  * via chrome.identity.launchWebAuthFlow. Designed to run in the background service worker
  * so closing the extension popup during sign-in does not interrupt the flow.
  */
-export async function startGoogleSignIn() {
+export async function startGoogleSignIn({
+  clientId = extensionConfig.googleClientId,
+  exchangeCode = exchangeGoogleAuthCode,
+} = {}) {
   if (
     typeof chrome === 'undefined' ||
     !chrome.identity ||
@@ -61,20 +65,20 @@ export async function startGoogleSignIn() {
     };
   }
 
-  if (!extensionConfig.googleClientId) {
+  if (!clientId) {
     return {
       ok: false,
       error: 'Google Sign-In is not configured. Set VITE_GOOGLE_CLIENT_ID in extension/.env and rebuild.',
     };
   }
 
-  const redirectUri = chrome.identity.getRedirectURL('google');
+  const redirectUri = chrome.identity.getRedirectURL(GOOGLE_OAUTH_REDIRECT_PATH);
   const state = generateRandomBase64Url(32);
   const codeVerifier = generateRandomBase64Url(32);
   const codeChallenge = await generatePkceChallenge(codeVerifier);
 
   const authUrl = new URL(GOOGLE_AUTH_ENDPOINT);
-  authUrl.searchParams.set('client_id', extensionConfig.googleClientId);
+  authUrl.searchParams.set('client_id', clientId);
   authUrl.searchParams.set('redirect_uri', redirectUri);
   authUrl.searchParams.set('response_type', 'code');
   authUrl.searchParams.set('scope', GOOGLE_SCOPES);
@@ -92,13 +96,16 @@ export async function startGoogleSignIn() {
   } catch (error) {
     const safeMessage = sanitizeDiagnosticMessage(error?.message);
     const cancelled = safeMessage.toLowerCase().includes('did not approve');
+    const isRedirectMismatch = safeMessage.toLowerCase().includes('redirect_uri_mismatch');
     return {
       ok: false,
       error: cancelled
         ? 'Google sign-in was cancelled.'
-        : safeMessage
-          ? `Google sign-in could not be completed: ${safeMessage}`
-          : 'Google sign-in could not be completed.',
+        : isRedirectMismatch
+          ? `Google OAuth redirect URI mismatch. Register ${redirectUri} in Google Cloud Console.`
+          : safeMessage
+            ? `Google sign-in could not be completed: ${safeMessage}`
+            : 'Google sign-in could not be completed.',
     };
   }
 
@@ -126,7 +133,9 @@ export async function startGoogleSignIn() {
       error:
         oauthError === 'access_denied'
           ? 'Google sign-in was cancelled.'
-          : `Google sign-in failed (${oauthError}). Please try again.`,
+          : oauthError === 'redirect_uri_mismatch'
+            ? `Google OAuth redirect URI mismatch. Register ${redirectUri} in Google Cloud Console.`
+            : `Google sign-in failed (${oauthError}). Please try again.`,
     };
   }
 
@@ -147,16 +156,20 @@ export async function startGoogleSignIn() {
     };
   }
 
-  const backendResult = await exchangeGoogleAuthCode({
+  const backendResult = await exchangeCode({
     code,
     codeVerifier,
     redirectUri,
   });
 
   if (!backendResult.ok) {
+    const errorMessage =
+      backendResult.code === 'INVALID_REDIRECT_URI'
+        ? `Google OAuth redirect URI (${redirectUri}) is not in the server allowlist.`
+        : backendResult.error || 'Failed to verify Google sign-in with the server.';
     return {
       ok: false,
-      error: backendResult.error || 'Failed to verify Google sign-in with the server.',
+      error: errorMessage,
       code: backendResult.code,
     };
   }

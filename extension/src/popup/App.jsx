@@ -64,6 +64,8 @@ export default function App() {
   const [activeView, setActiveView] = useState('fill'); // 'fill' | 'docs' | 'profile' | 'settings'
   const [homeFeature, setHomeFeature] = useState(null); // null | 'fill' | 'email' | 'apply'
   const [selectedJob, setSelectedJob] = useState(null);
+  const [fillSessionContext, setFillSessionContext] = useState(null);
+  const [dismissedDetectionKey, setDismissedDetectionKey] = useState('');
   const [pastedJd, setPastedJd] = useState('');
   const [profileInitialTab, setProfileInitialTab] = useState('profile');
   const [historyOpenSignal, setHistoryOpenSignal] = useState(0);
@@ -214,16 +216,22 @@ export default function App() {
       setProfileInitialTab(options.profileTab);
     }
     if (nextView === 'fill') {
-      setHomeFeature(options?.homeFeature ?? null);
-      if (!options?.homeFeature) {
+      const targetFeature = options?.homeFeature ?? null;
+      if (!targetFeature && fillSessionContext?.detectionKey) {
+        // User explicitly navigated back to Home from this form — do not bounce them back immediately.
+        setDismissedDetectionKey(fillSessionContext.detectionKey);
+      }
+      setHomeFeature(targetFeature);
+      if (!targetFeature) {
         setSelectedJob(null);
+        setFillSessionContext(null);
       }
     }
     if (nextView === 'docs' && options?.initialJobDescription !== undefined) {
       setPastedJd(options.initialJobDescription);
     }
     setActiveView(nextView);
-  }, [clearGlobalBanners]);
+  }, [clearGlobalBanners, fillSessionContext]);
 
   const handleUpdatePreference = async (partial) => {
     const safePartial = { ...partial };
@@ -556,6 +564,7 @@ export default function App() {
               profile={summaryData.profile}
               preferences={preferences}
               selectedJob={selectedJob}
+              fillContext={fillSessionContext}
               onAcceptConsent={handleAcceptConsent}
               onNavigate={navigate}
               onUnauthorized={handleUnauthorized}
@@ -583,8 +592,17 @@ export default function App() {
               user={authState.user}
               resume={summaryData.resume}
               profile={summaryData.profile}
+              dismissedDetectionKey={dismissedDetectionKey}
+              onFormDetected={(ctx) => {
+                clearGlobalBanners();
+                setDismissedDetectionKey('');
+                setFillSessionContext(ctx);
+                setSelectedJob(ctx?.job || null);
+                setHomeFeature('fill');
+              }}
               onOpenJobInFill={(job) => {
                 clearGlobalBanners();
+                setFillSessionContext(null);
                 setSelectedJob(job || null);
                 setHomeFeature('fill');
               }}

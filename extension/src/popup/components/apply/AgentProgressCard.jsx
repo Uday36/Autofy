@@ -3,7 +3,8 @@ import { AGENT_STAGES } from '../../../../../shared/constants.js';
 const STAGE_LABEL = {
   [AGENT_STAGES.OPENING_JOB]: 'Opening job page',
   [AGENT_STAGES.ANALYSING_JOB]: 'Analysing job description',
-  [AGENT_STAGES.CHECKING_LOGIN]: 'Checking login status',
+  [AGENT_STAGES.CHECKING_LOGIN]: 'Checking page',
+  [AGENT_STAGES.REASONING]: 'Analysing next step',
   [AGENT_STAGES.WAITING_FOR_LOGIN]: 'Sign-in required',
   [AGENT_STAGES.WAITING_FOR_CAPTCHA]: 'Verification required',
   [AGENT_STAGES.FINDING_FORM]: 'Finding application form',
@@ -22,6 +23,7 @@ const ACTIVE_STAGES = new Set([
   AGENT_STAGES.OPENING_JOB,
   AGENT_STAGES.ANALYSING_JOB,
   AGENT_STAGES.CHECKING_LOGIN,
+  AGENT_STAGES.REASONING,
   AGENT_STAGES.FINDING_FORM,
   AGENT_STAGES.FILLING_DETAILS,
   AGENT_STAGES.ANSWERING_QUESTIONS,
@@ -73,7 +75,10 @@ export default function AgentProgressCard({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded bg-[#114239] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+              Autonomous AI
+            </span>
             {isActive && (
               <span
                 aria-hidden="true"
@@ -101,6 +106,13 @@ export default function AgentProgressCard({
       </div>
 
       <p className="text-[11px] leading-snug text-[#4c5652]">{session.message}</p>
+
+      {Array.isArray(session.aiDecisions) && session.aiDecisions.length > 0 && (
+        <p className="rounded-[4px] border border-[#e6dfd2] bg-[#faf8f4] px-2 py-1 text-[10px] text-[#4c5652]">
+          <span className="font-semibold text-[#114239]">AI:</span>{' '}
+          {session.aiDecisions[session.aiDecisions.length - 1].reason}
+        </p>
+      )}
 
       {(session.stepCount > 0 || session.filledTotal > 0) && (
         <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] font-medium text-[#5c6562]">

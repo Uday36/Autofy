@@ -1,5 +1,6 @@
 export const APP_NAME = 'Autofy';
 export const APP_SUBTITLE = 'AI Job Application Assistant';
+export const GOOGLE_OAUTH_REDIRECT_PATH = 'google';
 
 export const API_PATHS = {
   HEALTH: '/api/health',
@@ -28,6 +29,7 @@ export const API_PATHS = {
   JOB_REFRESH: '/api/jobs/refresh',
   JOB_CHECK_AVAILABILITY: '/api/jobs/check-availability',
   JOB_BROWSER_INGEST: '/api/jobs/browser-ingest',
+  AGENT_REASON: '/api/agent/reason',
   ACCOUNT: '/api/account',
   ACCOUNT_EXPORT: '/api/account/export',
 };
@@ -119,6 +121,7 @@ export const AGENT_STAGES = {
   OPENING_JOB: 'opening_job',
   ANALYSING_JOB: 'analysing_job',
   CHECKING_LOGIN: 'checking_login',
+  REASONING: 'reasoning',
   WAITING_FOR_LOGIN: 'waiting_for_login',
   WAITING_FOR_CAPTCHA: 'waiting_for_captcha',
   FINDING_FORM: 'finding_form',

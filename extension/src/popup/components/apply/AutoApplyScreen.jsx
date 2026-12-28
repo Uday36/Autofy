@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AGENT_STAGES } from '../../../../../shared/constants.js';
-import { getPlatformCompatibilityMatrix } from '../../../content/adapters/index.js';
 import { runAutonomousApplication } from '../../../services/agentOrchestrator.js';
 import {
   clearAgentSession,
@@ -9,6 +8,7 @@ import {
 import { discoverJobs } from '../../../services/api.js';
 import {
   APPLICATION_STATUS,
+  APPLICATION_WORKFLOWS,
   buildApplicationRecord,
   getApplicationHistory,
   saveApplicationRecord,
@@ -46,11 +46,7 @@ export default function AutoApplyScreen({
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState('');
   const [jobs, setJobs] = useState([]);
-  const [sources, setSources] = useState([]);
-  const [derivedSkills, setDerivedSkills] = useState([]);
-  const [queryUsed, setQueryUsed] = useState('');
   const [appliedUrls, setAppliedUrls] = useState(new Set());
-  const [showPlatforms, setShowPlatforms] = useState(false);
 
   const [agentSession, setAgentSession] = useState(null);
   const [agentRunning, setAgentRunning] = useState(false);
@@ -60,8 +56,6 @@ export default function AutoApplyScreen({
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
-
-  const platforms = getPlatformCompatibilityMatrix();
 
   const runSearch = useCallback(
     async ({ q = '', loc = '' } = {}) => {
@@ -76,15 +70,11 @@ export default function AutoApplyScreen({
             onUnauthorized(res.error);
             return;
           }
-          setErrorMessage(res.error || 'Could not fetch live job openings.');
+          setErrorMessage(res.error || 'Could not load jobs right now.');
           setJobs([]);
-          setSources([]);
           return;
         }
         setJobs(Array.isArray(res.data?.jobs) ? res.data.jobs : []);
-        setSources(Array.isArray(res.data?.sources) ? res.data.sources : []);
-        setDerivedSkills(Array.isArray(res.data?.derivedSkills) ? res.data.derivedSkills : []);
-        setQueryUsed(res.data?.queryUsed || '');
       } finally {
         setLoading(false);
       }
@@ -95,7 +85,7 @@ export default function AutoApplyScreen({
   useEffect(() => {
     runSearch();
     if (userId) {
-      getApplicationHistory(userId).then((history) => {
+      getApplicationHistory(userId, { workflow: APPLICATION_WORKFLOWS.AUTO_APPLY }).then((history) => {
         const urls = new Set(
           (history || [])
             .map((item) => String(item.url || '').toLowerCase())
@@ -133,10 +123,11 @@ export default function AutoApplyScreen({
       try {
         domain = new URL(job.url).hostname.replace(/^www\./i, '');
       } catch {
-        domain = job.source || '';
+        domain = '';
       }
       const record = buildApplicationRecord({
         userId,
+        workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
         url: job.url,
         domain,
         companyName: job.company,
@@ -147,7 +138,9 @@ export default function AutoApplyScreen({
         plan: [],
         fillResults: [],
       });
-      await saveApplicationRecord(userId, record);
+      await saveApplicationRecord(userId, record, {
+        workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
+      });
       setAppliedUrls((prev) => new Set([...prev, job.url.toLowerCase()]));
     }
 
@@ -244,75 +237,25 @@ export default function AutoApplyScreen({
           className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[4px] bg-[#114239] px-3 text-xs font-semibold text-white transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60"
         >
           <IconSearch className="h-3.5 w-3.5" />
-          {loading ? 'Searching live jobs...' : 'Find Matching Jobs'}
+          {loading ? 'Searching jobs...' : 'Find Matching Jobs'}
         </button>
-
-        <div className="flex items-center justify-between gap-2 text-[10px] text-[#5c6562]">
-          <span className="truncate">
-            {queryUsed ? `Matched: ${queryUsed}` : 'Matches against saved profile & resume'}
-            {derivedSkills.length > 0 ? ` · ${derivedSkills.slice(0, 3).join(', ')}` : ''}
-          </span>
-          <button
-            type="button"
-            onClick={() => setShowPlatforms((prev) => !prev)}
-            className="shrink-0 font-semibold text-[#114239] hover:underline"
-          >
-            {showPlatforms ? 'Hide platforms' : 'Platforms'}
-          </button>
-        </div>
-
-        {showPlatforms && (
-          <ul className="max-h-36 space-y-1 overflow-y-auto rounded-[4px] border border-[#ece6da] bg-[#faf8f4] p-2 text-[10px]">
-            {platforms.map((p) => (
-              <li key={p.id} className="flex items-center justify-between gap-2">
-                <span className="truncate font-medium text-[#18221f]">{p.id}</span>
-                <span
-                  className={
-                    p.supportTier === 'supported_generic'
-                      ? 'text-[#14532d]'
-                      : p.supportTier === 'unsupported'
-                        ? 'text-rose-700'
-                        : 'text-amber-800'
-                  }
-                >
-                  {p.supportTier === 'supported_generic'
-                    ? 'Supported (generic)'
-                    : p.supportTier === 'unsupported'
-                      ? 'Unsupported'
-                      : 'Partial'}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {sources.length > 0 && (
-          <div className="flex flex-wrap gap-1">
-            {sources.map((src) => (
-              <StatusBadge
-                key={src.id}
-                label={`${src.name}: ${src.ok ? src.count : 'offline'}`}
-                tone={src.ok ? 'emerald' : 'amber'}
-                dot={false}
-              />
-            ))}
-          </div>
-        )}
       </form>
 
       {loading ? (
-        <LoadingState message="Finding real job openings matching your resume..." />
+        <LoadingState message="Finding jobs..." />
       ) : jobs.length === 0 ? (
-        <div className="rounded-[4px] border border-[#dcd5c8] bg-white p-4 text-center">
-          <p className="text-xs font-semibold text-[#18221f]">No live matching jobs found</p>
-          <p className="mt-1 text-[10px] text-[#5c6562]">
-            Try a broader keyword or clear the location filter. Autofy only displays real job listings from live sources.
+        <div className="rounded-[4px] border border-[#dcd5c8] bg-white p-5 text-center">
+          <p className="text-[12px] font-medium text-[#5c6562]">
+            {query.trim() || location.trim() ? 'No matching jobs found.' : 'No jobs found yet.'}
           </p>
         </div>
       ) : (
         <ul className="space-y-2">
           {jobs.map((job) => {
             const opened = appliedUrls.has(String(job.url || '').toLowerCase());
+            const numericScore = Number(job.matchScore);
+            const hasScore = Number.isFinite(numericScore) && numericScore > 0;
+            const subtitle = [job.company, job.location].filter(Boolean).join(' · ');
             return (
               <li
                 key={job.id}
@@ -323,15 +266,17 @@ export default function AutoApplyScreen({
                     <h3 className="text-xs font-bold leading-snug text-[#18221f]">
                       {job.title}
                     </h3>
-                    <p className="truncate text-[10px] text-[#5c6562]">
-                      {job.company} · {job.location}
-                    </p>
+                    {subtitle && (
+                      <p className="truncate text-[10px] text-[#5c6562]">{subtitle}</p>
+                    )}
                   </div>
-                  <StatusBadge
-                    label={`${job.matchScore}% match`}
-                    tone={job.matchScore >= 60 ? 'emerald' : job.matchScore >= 30 ? 'indigo' : 'slate'}
-                    dot={false}
-                  />
+                  {hasScore && (
+                    <StatusBadge
+                      label={`${Math.round(numericScore)}%`}
+                      tone={numericScore >= 60 ? 'emerald' : numericScore >= 30 ? 'indigo' : 'slate'}
+                      dot={false}
+                    />
+                  )}
                 </div>
 
                 {job.descriptionExcerpt && (
@@ -340,24 +285,23 @@ export default function AutoApplyScreen({
                   </p>
                 )}
 
-                <div className="flex flex-wrap items-center gap-1">
-                  <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 text-[10px] font-medium text-[#3b4441]">
-                    {job.source}
-                  </span>
-                  {job.postedAt && (
-                    <span className="text-[10px] text-[#6a726f]">
-                      {formatShortDate(job.postedAt)}
-                    </span>
-                  )}
-                  {(job.matchedSkills || []).slice(0, 3).map((skill) => (
-                    <span
-                      key={skill}
-                      className="rounded bg-[#edf7f0] px-1.5 py-0.5 text-[10px] font-medium text-[#14532d]"
-                    >
-                      {skill}
-                    </span>
-                  ))}
-                </div>
+                {(job.postedAt || (job.matchedSkills || []).length > 0) && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {job.postedAt && (
+                      <span className="text-[10px] text-[#6a726f]">
+                        {formatShortDate(job.postedAt)}
+                      </span>
+                    )}
+                    {(job.matchedSkills || []).slice(0, 3).map((skill) => (
+                      <span
+                        key={skill}
+                        className="rounded bg-[#edf7f0] px-1.5 py-0.5 text-[10px] font-medium text-[#14532d]"
+                      >
+                        {skill}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 <button
                   type="button"

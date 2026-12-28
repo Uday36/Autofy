@@ -8,15 +8,17 @@
 - **Cause:** Atlas Network Access blocked Render's dynamic outbound IP, or `MONGODB_URI` credentials changed after rotation.
 - **Fix:** In MongoDB Atlas → **Network Access**, allow Render's published `oregon` outbound CIDR ranges (or temporary `0.0.0.0/0` with a strong least-privilege DB user). Confirm `MONGODB_URI` in Render Dashboard matches the active Atlas user.
 
-## 3. Google Sign-In Fails (`INVALID_REDIRECT_URI` or CORS `403`)
-- **Cause:** Your loaded Extension ID does not match Render's `CLIENT_ORIGIN` or `GOOGLE_ALLOWED_REDIRECT_URIS`, or the redirect URI is missing in Google Cloud Console.
+## 3. Google Sign-In or Gmail Draft Fails (`redirect_uri_mismatch`, `INVALID_REDIRECT_URI`, or CORS `403`)
+- **Cause:** Your loaded Extension ID does not match Render's `CLIENT_ORIGIN` or `GOOGLE_ALLOWED_REDIRECT_URIS`, or the redirect URI is missing in Google Cloud Console. Because `manifest.json` has no fixed `key` field, Chrome computes an unpacked extension's ID from the **exact folder path** (e.g., `C:\Users\HP5CD\Desktop\Autofy\extension\dist` → `dffcbapgnplmdaalbgegmljbjhcdehnf`). Loading the extension from a different folder generates a different Extension ID and triggers `Error 400: redirect_uri_mismatch`.
+- **Note:** Both **Google Sign-In** and **Gmail Draft (`gmail.compose`)** share the single redirect URI `https://<EXTENSION_ID>.chromiumapp.org/google`.
 - **Fix:**
   1. Check your Extension ID at `chrome://extensions` (current personal ID: `dffcbapgnplmdaalbgegmljbjhcdehnf`).
   2. Confirm Render env vars contain:
      - `CLIENT_ORIGIN=chrome-extension://dffcbapgnplmdaalbgegmljbjhcdehnf`
      - `GOOGLE_ALLOWED_REDIRECT_URIS=https://dffcbapgnplmdaalbgegmljbjhcdehnf.chromiumapp.org/google`
-  3. Confirm Google Cloud Console → **Credentials → OAuth 2.0 Client** lists that exact redirect URI.
-  4. If the OAuth consent screen is in *Testing* mode, confirm your Google account email is listed under **Test users**.
+  3. Confirm Google Cloud Console → **Credentials → OAuth 2.0 Client (Web application)** lists that exact redirect URI (`https://<YOUR_EXTENSION_ID>.chromiumapp.org/google`).
+  4. Always load the unpacked extension from the **same** folder path so the Extension ID stays unchanged.
+  5. If the OAuth consent screen is in *Testing* mode, confirm your Google account email is listed under **Test users**.
 
 ## 4. Email OTP Does Not Arrive or Returns `EMAIL_DELIVERY_FAILED`
 - **Cause:** Resend's free testing sender (`onboarding@resend.dev`) only delivers emails to the verified Resend account owner address. It cannot send OTPs to arbitrary external email addresses without verifying a custom domain.

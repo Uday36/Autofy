@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { beforeEach, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   __resetSavedJobsMemoryForTests,
   getHiddenJobKeys,
@@ -65,7 +68,7 @@ describe('Home job discovery helpers', () => {
       'You have 2 of 5 skills'
     );
     assert.equal(getSkillFitSentence({ matchedSkills: ['React'] }), '1 matched skill');
-    assert.equal(getSkillFitSentence({}), 'Matches your profile keywords');
+    assert.equal(getSkillFitSentence({}), '');
 
     const av = getCompanyAvatarTheme('Acme Corp');
     assert.equal(av.letter, 'A');
@@ -73,12 +76,26 @@ describe('Home job discovery helpers', () => {
 
     assert.deepEqual(
       buildFeedFooterText({ shownCount: 25, totalFound: 112, totalAvailable: 420 }),
-      { primary: "That's your top 25.", secondary: 'All 420 live jobs' }
+      { primary: "That's your top 25.", secondary: 'All 420 jobs' }
     );
     assert.deepEqual(
       buildFeedFooterText({ shownCount: 12, totalFound: 12, totalAvailable: 12 }),
-      { primary: 'Showing all 12 live jobs.', secondary: '' }
+      { primary: 'Showing all 12 jobs.', secondary: '' }
     );
+  });
+
+  it('keeps Home and Auto Apply free of technical source UI and verbose empty states', () => {
+    const testDir = path.dirname(fileURLToPath(import.meta.url));
+    const homeSrc = fs.readFileSync(path.resolve(testDir, '../src/popup/components/home/HomeScreen.jsx'), 'utf8');
+    const cardSrc = fs.readFileSync(path.resolve(testDir, '../src/popup/components/home/JobCard.jsx'), 'utf8');
+    const applySrc = fs.readFileSync(path.resolve(testDir, '../src/popup/components/apply/AutoApplyScreen.jsx'), 'utf8');
+
+    assert.doesNotMatch(homeSrc, /BrowserDiscoveryCard|Source integration status|sourceRegistry|Needs API key|Rate-limited|Partner API|Blocked \(403\)|>Portals<|>Sources<|No verified closing deadlines|All sources|Amazon Careers|Arbeitnow/);
+    assert.doesNotMatch(cardSrc, /job\.source|Recheck/);
+    assert.doesNotMatch(applySrc, /getPlatformCompatibilityMatrix|Supported \(generic\)|>Platforms<|job\.source/);
+    assert.match(homeSrc, /No jobs found yet\./);
+    assert.match(homeSrc, /No saved jobs yet\./);
+    assert.match(homeSrc, /No matching jobs found\./);
   });
 });
 

@@ -25,6 +25,7 @@ import {
 import { getLocalSavedAnswers } from '../../../services/userAnswersStore.js';
 import {
   APPLICATION_STATUS,
+  APPLICATION_WORKFLOWS,
   buildApplicationRecord,
   buildReusePreview,
   deleteApplicationRecord,
@@ -87,18 +88,23 @@ export default function FillScreen({
   profile,
   preferences,
   selectedJob = null,
+  fillContext = null,
   onAcceptConsent,
   onNavigate,
   onUnauthorized,
   onClearGlobalBanners,
   historyOpenSignal = 0,
 }) {
-  const [pageContext, setPageContext] = useState(null);
-  const [detection, setDetection] = useState(null);
-  const [observing, setObserving] = useState(false);
-  const [activeTabId, setActiveTabId] = useState(null);
+  const [pageContext, setPageContext] = useState(
+    fillContext?.url
+      ? { tabId: fillContext.tabId || null, url: fillContext.url, pageType: 'web' }
+      : null
+  );
+  const [detection, setDetection] = useState(fillContext?.detection || null);
+  const [observing, setObserving] = useState(Boolean(fillContext?.detection));
+  const [activeTabId, setActiveTabId] = useState(fillContext?.tabId || null);
 
-  const [initializing, setInitializing] = useState(true);
+  const [initializing, setInitializing] = useState(!fillContext?.detection);
   const [busy, setBusy] = useState(null); // 'scan' | 'fill' | 'ai' | 'transition' | 'stop' | 'prepare' | null
   const [automationStage, setAutomationStage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -538,6 +544,7 @@ export default function FillScreen({
       }
       const record = buildApplicationRecord({
         userId,
+        workflow: APPLICATION_WORKFLOWS.FILL_ASSISTED,
         url: pageContext?.url || detection?.stepInfo?.sanitizedUrl || '',
         domain: detection?.domain || pageContext?.domain || '',
         companyName: detection?.companyName || mpSessionRef.current?.companyName || '',
@@ -547,7 +554,9 @@ export default function FillScreen({
         plan: planSnapshot,
         fillResults: resultsSnapshot,
       });
-      await saveApplicationRecord(userId, record);
+      await saveApplicationRecord(userId, record, {
+        workflow: APPLICATION_WORKFLOWS.FILL_ASSISTED,
+      });
       await refreshHistory(pageContext?.url || '');
     },
     [detection, pageContext, refreshHistory, resume, userId]
@@ -1311,7 +1320,7 @@ export default function FillScreen({
                         ? 'Only custom or unsupported controls were detected.'
                         : selectedJob?.company
                           ? `Opened ${selectedJob.title} at ${selectedJob.company}.`
-                          : 'Open a job application form, then rescan this page.'}
+                          : 'Waiting for an application form to appear.'}
                   </p>
 
                   {(jobTitle || companyName) && (
@@ -1394,15 +1403,6 @@ export default function FillScreen({
                     ? `Review & fill (${readyCount}) →`
                     : 'Fill application →'}
               </span>
-            </button>
-          ) : !hasDetectedFields ? (
-            <button
-              type="button"
-              disabled={busy !== null}
-              onClick={handleRescan}
-              className="flex h-10 w-full items-center justify-center rounded-[2px] bg-[#114239] px-3 text-[13px] font-semibold text-white transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60"
-            >
-              {busy === 'scan' ? 'Scanning page...' : 'Scan this page'}
             </button>
           ) : null}
 

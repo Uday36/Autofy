@@ -9,7 +9,13 @@ import { deriveOriginFromUrl } from '../content/multipage/progressStore.js';
 import { sanitizeStepUrl } from '../content/multipage/stepDetector.js';
 
 const HISTORY_KEY_PREFIX = 'autofy_app_history:';
+const AUTO_APPLY_HISTORY_KEY_PREFIX = 'autofy_auto_apply_history:';
 const MAX_HISTORY_PER_USER = 20;
+
+export const APPLICATION_WORKFLOWS = Object.freeze({
+  FILL_ASSISTED: 'fill_assisted',
+  AUTO_APPLY: 'auto_apply',
+});
 
 // In-memory fallback used only in Node unit tests / standalone Vite preview.
 const memoryHistoryByUser = new Map();
@@ -54,9 +60,14 @@ function getChromeApi(overrideChrome) {
   return overrideChrome || (typeof globalThis.chrome !== 'undefined' ? globalThis.chrome : undefined);
 }
 
-function getStorageKey(userId) {
+function getStorageKey(userId, workflow = APPLICATION_WORKFLOWS.FILL_ASSISTED) {
   const safeId = String(userId || '').trim();
-  return safeId ? `${HISTORY_KEY_PREFIX}${safeId}` : null;
+  if (!safeId) return null;
+  const prefix =
+    workflow === APPLICATION_WORKFLOWS.AUTO_APPLY
+      ? AUTO_APPLY_HISTORY_KEY_PREFIX
+      : HISTORY_KEY_PREFIX;
+  return `${prefix}${safeId}`;
 }
 
 function normalizeLabel(label) {
@@ -151,6 +162,7 @@ export function normalizeApplicationStatus(rawStatus = '') {
 
 export function buildApplicationRecord({
   userId,
+  workflow = APPLICATION_WORKFLOWS.FILL_ASSISTED,
   url = '',
   domain = '',
   companyName = '',
@@ -164,6 +176,10 @@ export function buildApplicationRecord({
   fillResults = [],
   now = new Date().toISOString(),
 } = {}) {
+  const normalizedWorkflow =
+    workflow === APPLICATION_WORKFLOWS.AUTO_APPLY
+      ? APPLICATION_WORKFLOWS.AUTO_APPLY
+      : APPLICATION_WORKFLOWS.FILL_ASSISTED;
   const safeUrl = sanitizeStepUrl(url) || '';
   const origin = deriveOriginFromUrl(url) || '';
   const planById = new Map();
@@ -255,12 +271,16 @@ export function buildApplicationRecord({
     skippedCount,
     reusableFields: reusableFields.slice(0, 25),
     contextDependentFields: contextDependentFields.slice(0, 15),
-    source: 'autofill_session',
+    workflow: normalizedWorkflow,
+    source: normalizedWorkflow === APPLICATION_WORKFLOWS.AUTO_APPLY ? 'auto_apply_agent' : 'autofill_session',
   };
 }
 
-export async function getApplicationHistory(userId, { chromeApi = getChromeApi() } = {}) {
-  const key = getStorageKey(userId);
+export async function getApplicationHistory(
+  userId,
+  { workflow = APPLICATION_WORKFLOWS.FILL_ASSISTED, chromeApi = getChromeApi() } = {}
+) {
+  const key = getStorageKey(userId, workflow);
   if (!key) return [];
 
   if (!chromeApi?.storage?.local) {
@@ -278,17 +298,29 @@ export async function getApplicationHistory(userId, { chromeApi = getChromeApi()
   }
 }
 
-export async function saveApplicationRecord(userId, record, { chromeApi = getChromeApi() } = {}) {
-  const key = getStorageKey(userId);
+export async function saveApplicationRecord(
+  userId,
+  record,
+  { workflow = record?.workflow || APPLICATION_WORKFLOWS.FILL_ASSISTED, chromeApi = getChromeApi() } = {}
+) {
+  const key = getStorageKey(userId, workflow);
   if (!key || !record || typeof record !== 'object') {
     return [];
   }
 
-  const existing = await getApplicationHistory(userId, { chromeApi });
+  const normalizedRecord = {
+    ...record,
+    workflow:
+      workflow === APPLICATION_WORKFLOWS.AUTO_APPLY
+        ? APPLICATION_WORKFLOWS.AUTO_APPLY
+        : APPLICATION_WORKFLOWS.FILL_ASSISTED,
+  };
+
+  const existing = await getApplicationHistory(userId, { workflow, chromeApi });
   const filtered = existing.filter(
-    (entry) => !(record.stableKey && entry.stableKey === record.stableKey)
+    (entry) => !(normalizedRecord.stableKey && entry.stableKey === normalizedRecord.stableKey)
   );
-  const next = [record, ...filtered].slice(0, MAX_HISTORY_PER_USER);
+  const next = [normalizedRecord, ...filtered].slice(0, MAX_HISTORY_PER_USER);
 
   memoryHistoryByUser.set(key, next);
   if (chromeApi?.storage?.local) {
@@ -321,18 +353,22 @@ export async function updateApplicationStatus(
   userId,
   recordId,
   nextStatus,
-  { userConfirmed = false, chromeApi = getChromeApi() } = {}
+  {
+    workflow = APPLICATION_WORKFLOWS.FILL_ASSISTED,
+    userConfirmed = false,
+    chromeApi = getChromeApi(),
+  } = {}
 ) {
-  const key = getStorageKey(userId);
+  const key = getStorageKey(userId, workflow);
   if (!key || !recordId) return [];
 
   // Never allow marking an application submitted without explicit user confirmation.
   const normalized = normalizeApplicationStatus(nextStatus);
   if (normalized === APPLICATION_STATUS.SUBMITTED_BY_USER && !userConfirmed) {
-    return getApplicationHistory(userId, { chromeApi });
+    return getApplicationHistory(userId, { workflow, chromeApi });
   }
 
-  const existing = await getApplicationHistory(userId, { chromeApi });
+  const existing = await getApplicationHistory(userId, { workflow, chromeApi });
   const now = new Date().toISOString();
   const next = existing.map((entry) =>
     entry.id === recordId
@@ -358,11 +394,15 @@ export async function updateApplicationStatus(
   return next;
 }
 
-export async function deleteApplicationRecord(userId, recordId, { chromeApi = getChromeApi() } = {}) {
-  const key = getStorageKey(userId);
+export async function deleteApplicationRecord(
+  userId,
+  recordId,
+  { workflow = APPLICATION_WORKFLOWS.FILL_ASSISTED, chromeApi = getChromeApi() } = {}
+) {
+  const key = getStorageKey(userId, workflow);
   if (!key || !recordId) return [];
 
-  const existing = await getApplicationHistory(userId, { chromeApi });
+  const existing = await getApplicationHistory(userId, { workflow, chromeApi });
   const next = existing.filter((entry) => entry.id !== recordId);
 
   memoryHistoryByUser.set(key, next);
@@ -376,8 +416,11 @@ export async function deleteApplicationRecord(userId, recordId, { chromeApi = ge
   return next;
 }
 
-export async function clearApplicationHistory(userId, { chromeApi = getChromeApi() } = {}) {
-  const key = getStorageKey(userId);
+export async function clearApplicationHistory(
+  userId,
+  { workflow = APPLICATION_WORKFLOWS.FILL_ASSISTED, chromeApi = getChromeApi() } = {}
+) {
+  const key = getStorageKey(userId, workflow);
   if (!key) return;
   memoryHistoryByUser.delete(key);
   if (chromeApi?.storage?.local) {

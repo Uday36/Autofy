@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import accountRoutes from './accountRoutes.js';
+import agentRoutes from './agentRoutes.js';
 import {
   answerMemoryRouter,
   applicationAnswersRouter,
@@ -27,6 +28,7 @@ router.use('/application-answers', applicationAnswersRouter);
 router.use('/answer-memory', answerMemoryRouter);
 router.use('/application-emails', applicationEmailRoutes);
 router.use('/jobs', jobDiscoveryRoutes);
+router.use('/agent', agentRoutes);
 router.use('/account', accountRoutes);
 
 export default router;

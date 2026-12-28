@@ -12,9 +12,11 @@ import {
 import {
   fetchAnswerMemories,
   generateApplicationAnswers,
+  requestAgentDecision,
 } from './api.js';
 import {
   APPLICATION_STATUS,
+  APPLICATION_WORKFLOWS,
   buildApplicationRecord,
   saveApplicationRecord,
 } from './applicationHistory.js';
@@ -104,14 +106,43 @@ export async function runAutonomousApplication(
     return [...localList, ...remoteList];
   });
   const generateAiFn = deps.generateAiAnswers || generateApplicationAnswers;
-  const saveHistoryFn = deps.saveHistory || ((record) => saveApplicationRecord(userId, record));
+  const reasonFn = deps.requestDecision || requestAgentDecision;
+  const saveHistoryFn =
+    deps.saveHistory ||
+    ((record) =>
+      saveApplicationRecord(userId, record, {
+        workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
+      }));
   const waitTabFn = deps.waitForTabReady || ((tid) => waitForTabReady(tid, { chromeApi }));
   const sleepFn = deps.sleepFn || sleep;
   const saveSessionFn = deps.saveSession || ((s) => saveAgentSession(s, { chromeApi }));
 
   let session = existingSession
-    ? { ...existingSession }
+    ? {
+        ...existingSession,
+        workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
+        aiDecisions: Array.isArray(existingSession.aiDecisions) ? existingSession.aiDecisions : [],
+        filledValues: Array.isArray(existingSession.filledValues) ? existingSession.filledValues : [],
+        actionSignatures: Array.isArray(existingSession.actionSignatures)
+          ? existingSession.actionSignatures
+          : [],
+      }
     : createAgentSession({ userId, job });
+
+  const recordDecision = async (decision, stepFp = '') => {
+    const entry = {
+      step: session.stepCount + 1,
+      pagePurpose: decision?.pagePurpose || 'other',
+      nextAction: decision?.nextAction || '',
+      targetLabel: decision?.targetLabel || '',
+      reason: String(decision?.reason || '').slice(0, 240),
+      stepFingerprint: stepFp,
+      timestamp: new Date().toISOString(),
+    };
+    const nextDecisions = [...(session.aiDecisions || []), entry].slice(-20);
+    await emit({ aiDecisions: nextDecisions });
+    return entry;
+  };
 
   const emit = async (patch = {}) => {
     session = { ...session, ...patch };
@@ -241,7 +272,64 @@ export async function runAutonomousApplication(
       if (state.loginRequired) {
         return emit({
           stage: AGENT_STAGES.WAITING_FOR_LOGIN,
+          pauseReason: state.loginReason || 'login_required',
           message: state.loginReason || 'Sign in on the page, then click Resume.',
+        });
+      }
+
+      // OBSERVE -> REASON (Gemini contextual decision with strict safety guardrails & graceful fallback)
+      const stepFpEarly = state.scan?.stepInfo?.stepFingerprint || `step_${session.stepCount + 1}`;
+      let aiDecision = null;
+      if (state.observation && reasonFn) {
+        await emit({
+          stage: AGENT_STAGES.REASONING,
+          message: 'Understanding page structure and next step...',
+        });
+        try {
+          const decisionRes = await reasonFn({
+            observation: state.observation,
+            jobContext: {
+              jobTitle: session.job.title,
+              companyName: session.job.company,
+              location: session.job.location,
+              jobDescription: String(session.job.jobDescription || '').slice(0, 3500),
+            },
+            history: (session.aiDecisions || []).slice(-8).map((d) => ({
+              step: d.step,
+              pagePurpose: d.pagePurpose,
+              nextAction: d.nextAction,
+              targetLabel: d.targetLabel,
+              stepFingerprint: d.stepFingerprint || '',
+            })),
+          });
+          if (decisionRes?.ok && decisionRes.data?.decision) {
+            aiDecision = decisionRes.data.decision;
+            await recordDecision(aiDecision, stepFpEarly);
+          }
+        } catch {
+          // Graceful fallback to deterministic safety rules if AI endpoint is unavailable.
+        }
+      }
+
+      if (aiDecision?.nextAction === 'stop_unsupported') {
+        return emit({
+          stage: AGENT_STAGES.UNSUPPORTED,
+          pauseReason: 'unsupported',
+          message: aiDecision.reason || 'This application requires manual completion.',
+        });
+      }
+      if (aiDecision?.nextAction === 'pause_captcha') {
+        return emit({
+          stage: AGENT_STAGES.WAITING_FOR_CAPTCHA,
+          pauseReason: 'captcha',
+          message: aiDecision.reason || 'Complete verification on the page, then click Resume.',
+        });
+      }
+      if (aiDecision?.nextAction === 'pause_login') {
+        return emit({
+          stage: AGENT_STAGES.WAITING_FOR_LOGIN,
+          pauseReason: 'login_required',
+          message: aiDecision.reason || 'Sign in on the page, then click Resume.',
         });
       }
 
@@ -323,12 +411,22 @@ export async function runAutonomousApplication(
 
       const payload = buildDirectAutofillPayload(plan, { allowAiAnswers });
       let stepFilled = 0;
+      const stepFilledSummary = [];
       if (payload.length > 0) {
         const execRes = await execAutofillFn(tabId, payload);
         if (execRes?.ok) {
           const results = execRes.results || [];
           allResults.push(...results);
-          stepFilled = results.filter((r) => r.verified && r.outcome === 'filled').length;
+          for (const r of results) {
+            if (r.verified && r.outcome === 'filled') {
+              stepFilled += 1;
+              stepFilledSummary.push({
+                fieldId: r.fieldId,
+                label: r.label || r.fieldId,
+                verified: true,
+              });
+            }
+          }
         }
       }
 
@@ -363,12 +461,15 @@ export async function runAutonomousApplication(
           filledCount: stepFilled,
         },
       ];
+      const nextFilledValues = [...(session.filledValues || []), ...stepFilledSummary].slice(-100);
 
       await emit({
         stepCount: session.stepCount + 1,
         filledTotal: nextFilledTotal,
+        filledValues: nextFilledValues,
         completedSteps: nextCompletedSteps,
         manualItems: manualNotes,
+        verificationStatus: validationErrors.length > 0 ? 'validation_errors' : 'verified',
       });
 
       // STEP 8 — Stop before final Submit/Apply control
@@ -381,6 +482,7 @@ export async function runAutonomousApplication(
         await saveHistoryFn(
           buildApplicationRecord({
             userId,
+            workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
             url: currentUrl,
             companyName: session.job.company,
             jobTitle: session.job.title,
@@ -393,6 +495,7 @@ export async function runAutonomousApplication(
         );
         return emit({
           stage: AGENT_STAGES.READY_FOR_REVIEW,
+          verificationStatus: validationErrors.length > 0 ? 'needs_review' : 'verified',
           message:
             nextFilledTotal > 0
               ? `Ready for final review — ${nextFilledTotal} field${nextFilledTotal === 1 ? '' : 's'} verified. Review on the page and click Submit manually.`
@@ -400,8 +503,12 @@ export async function runAutonomousApplication(
         });
       }
 
-      // Loop prevention: never click Next twice for the same step fingerprint
-      if (session.clickedNextFingerprints.includes(stepFp)) {
+      // Loop prevention: never repeat the same (url, stepFingerprint, next) action signature
+      const actionSig = `${currentUrl}|${stepFp}|click_next`;
+      if (
+        session.clickedNextFingerprints.includes(stepFp) ||
+        (session.actionSignatures || []).includes(actionSig)
+      ) {
         return emit({
           stage: AGENT_STAGES.READY_FOR_REVIEW,
           message: 'Stopped to avoid repeating the same step. Review the page and continue manually.',
@@ -411,6 +518,7 @@ export async function runAutonomousApplication(
       if (validationErrors.length > 0) {
         return emit({
           stage: AGENT_STAGES.READY_FOR_REVIEW,
+          verificationStatus: 'validation_errors',
           message: `Paused for review — fix validation error(s) before continuing: ${validationErrors.slice(0, 3).join(', ')}.`,
         });
       }
@@ -420,6 +528,7 @@ export async function runAutonomousApplication(
         stage: AGENT_STAGES.NEXT_STEP,
         message: 'Processing next step...',
         clickedNextFingerprints: [...session.clickedNextFingerprints, stepFp],
+        actionSignatures: [...(session.actionSignatures || []), actionSig].slice(-40),
       });
 
       const nextRes = await sendMessageFn(tabId, {

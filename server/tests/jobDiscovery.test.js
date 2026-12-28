@@ -7,7 +7,12 @@ import {
   checkSingleJobAvailability,
   ingestBrowserDiscoveredJobs,
 } from '../src/services/jobCatalogService.js';
-import { discoverJobsForUser } from '../src/services/jobDiscoveryService.js';
+import {
+  discoverJobsForUser,
+  extractCandidateProfile,
+  matchWholeSkill,
+  scoreJobMatch,
+} from '../src/services/jobDiscoveryService.js';
 import { SOURCE_REGISTRY } from '../src/services/jobSources/index.js';
 
 function withConnectedDb(fn) {
@@ -145,19 +150,40 @@ describe('Upgraded Job Discovery Engine — multi-source, dedupe, expiry, matchi
         }
       );
 
-      assert.equal(result.jobs.length, 2, 'Should dedupe Acme React Dev and drop expired OldCo role');
+      assert.equal(result.jobs.length, 1, 'Should dedupe Acme React Dev, drop expired OldCo role, and filter out over-leveled Staff role');
       assert.equal(
         result.jobs[0].url,
         'https://boards.greenhouse.io/acme/jobs/1',
         'Should prefer direct official ATS link over aggregator'
       );
+      assert.equal(result.categoryCounts.closingSoon, 1);
+      assert.equal(result.totalAvailable, 1, 'Should report actual unique relevant active count');
+
+      // Explicit keyword search surfaces Staff React Architect below React Developer, capped <= 28.
+      const explicitReact = await discoverJobsForUser(
+        { userId: '507f1f77bcf86cd799439011', query: 'React', tab: 'for_you', limit: 20 },
+        {
+          ProfileModel: {
+            findOne: () => ({
+              lean: async () => ({
+                skills: { frameworks: ['React', 'Node.js'] },
+                experience: [],
+                internships: [{ jobTitle: 'Frontend Intern' }],
+              }),
+            }),
+          },
+          ResumeModel: { findOne: () => ({ lean: async () => null }) },
+          JobModel: { countDocuments: async () => 0 },
+          adapters: fakeAdapters,
+          preferLiveOnly: true,
+        }
+      );
+      assert.equal(explicitReact.jobs.length, 2);
       assert.ok(
-        result.jobs[0].matchScore > result.jobs[1].matchScore,
+        explicitReact.jobs[0].matchScore > explicitReact.jobs[1].matchScore,
         'Senior role must not outrank entry-level fit for an early-career candidate'
       );
-      assert.ok(result.jobs[1].matchScore <= 28, 'Senior role must be capped for early-career profiles');
-      assert.equal(result.categoryCounts.closingSoon, 1);
-      assert.equal(result.totalAvailable, 2, 'Should report actual unique active count, not inflated upstream sums');
+      assert.ok(explicitReact.jobs[1].matchScore <= 28, 'Senior role must be capped for early-career profiles');
 
       const closingTab = await discoverJobsForUser(
         { userId: '507f1f77bcf86cd799439011', tab: 'closing_soon' },
@@ -284,6 +310,129 @@ describe('Upgraded Job Discovery Engine — multi-source, dedupe, expiry, matchi
     assert.equal(res.saved, 1);
     assert.equal(bulkOps.length, 1);
     assert.equal(bulkOps[0].updateOne.update.$set.sourceName, 'Internshala');
+  }));
+
+  it('strictly matches jobs to resume skills, roles, projects & experience and filters unrelated roles', withConnectedDb(async () => {
+    // Whole-word skill matching avoids Java->JavaScript, C->CSS, Go->Google, R->React false positives.
+    assert.equal(matchWholeSkill('Senior JavaScript Engineer', 'Java'), false);
+    assert.equal(matchWholeSkill('Java Backend Developer', 'Java'), true);
+    assert.equal(matchWholeSkill('CSS Styling Specialist', 'C'), false);
+    assert.equal(matchWholeSkill('C++ Systems Engineer', 'C++'), true);
+    assert.equal(matchWholeSkill('Google Workspace Admin', 'Go'), false);
+    assert.equal(matchWholeSkill('React Frontend Intern', 'R'), false);
+    assert.equal(matchWholeSkill('Node.js API Engineer', 'Node.js'), true);
+
+    const candidate = extractCandidateProfile(
+      {
+        skills: { programming: ['Java'], frameworks: ['React', 'Node.js'], databases: ['MongoDB'] },
+        experience: [],
+        internships: [{ jobTitle: 'Software Developer Intern' }],
+        education: [{ degree: 'B.Tech', fieldOfStudy: 'Computer Science' }],
+      },
+      {
+        skills: ['Java', 'React', 'Node.js', 'MongoDB'],
+        projects: [{ name: 'Task API', description: 'Built REST APIs with Java, Node.js, React and MongoDB' }],
+        summary: 'Software Developer building full stack web applications.',
+      }
+    );
+
+    const strongFit = scoreJobMatch(
+      {
+        title: 'Software Developer (Java, React, Node.js)',
+        company: 'Acme',
+        location: 'Bengaluru, India',
+        experienceLevel: 'entry',
+        skills: ['Java', 'React', 'Node.js', 'MongoDB'],
+        descriptionExcerpt: 'Build full stack REST APIs using Java, React, Node.js and MongoDB for software applications.',
+      },
+      candidate
+    );
+    const unrelatedNurse = scoreJobMatch(
+      {
+        title: 'Registered Nurse — ICU',
+        company: 'Hospital Inc',
+        location: 'Bengaluru, India',
+        experienceLevel: 'entry',
+        skills: ['Patient Care', 'ICU'],
+        descriptionExcerpt: 'Provide bedside clinical care.',
+      },
+      candidate
+    );
+    const overLeveled = scoreJobMatch(
+      {
+        title: 'Staff Java Developer',
+        company: 'BigCorp',
+        location: 'Bengaluru, India',
+        experienceLevel: 'senior',
+        skills: ['Java'],
+        descriptionExcerpt: 'Requires 7+ years of experience designing distributed systems.',
+      },
+      candidate
+    );
+
+    assert.ok(strongFit.matchScore >= 85, `Expected strong match >= 85, got ${strongFit.matchScore}`);
+    assert.ok(unrelatedNurse.matchScore < 15, `Unrelated nurse role must score low, got ${unrelatedNurse.matchScore}`);
+    assert.ok(overLeveled.matchScore <= 28, `Senior 7+ yr role must be capped, got ${overLeveled.matchScore}`);
+
+    // Unrelated roles are excluded from the feed when no explicit search keyword is supplied.
+    const feed = await discoverJobsForUser(
+      { userId: '507f1f77bcf86cd799439011', tab: 'for_you', limit: 20 },
+      {
+        ProfileModel: { findOne: () => ({ lean: async () => null }) },
+        ResumeModel: {
+          findOne: () => ({
+            lean: async () => ({
+              parsedData: {
+                skills: ['Java', 'React', 'Node.js', 'MongoDB'],
+                experience: [],
+                projects: [{ name: 'Web App', description: 'Built with React and Node.js' }],
+                education: [{ degree: 'B.Tech Computer Science' }],
+              },
+            }),
+          }),
+        },
+        adapters: [
+          {
+            id: 'mixed',
+            name: 'Mixed',
+            isOfficialAts: true,
+            fetch: async () => ({
+              totalAvailable: 2,
+              jobs: [
+                {
+                  externalId: 'dev1',
+                  title: 'Full Stack Developer',
+                  company: 'TechCo',
+                  location: 'Remote',
+                  experienceLevel: 'entry',
+                  applyUrl: 'https://example.com/dev1',
+                  sourceId: 'mixed',
+                  sourceName: 'Mixed',
+                  skills: ['React', 'Node.js', 'MongoDB'],
+                  descriptionExcerpt: 'Full stack role using Java, React, Node.js, MongoDB.',
+                },
+                {
+                  externalId: 'sales1',
+                  title: 'Sales Executive',
+                  company: 'SalesCo',
+                  location: 'Bengaluru, India',
+                  experienceLevel: 'entry',
+                  applyUrl: 'https://example.com/sales1',
+                  sourceId: 'mixed',
+                  sourceName: 'Mixed',
+                  skills: ['Cold Calling', 'CRM'],
+                  descriptionExcerpt: 'Meet monthly outbound sales targets.',
+                },
+              ],
+            }),
+          },
+        ],
+        preferLiveOnly: true,
+      }
+    );
+
+    assert.equal(feed.jobs.length, 1);
+    assert.equal(feed.jobs[0].title, 'Full Stack Developer');
   }));
 
   it('protects all /api/jobs endpoints with 401 authentication', async () => {

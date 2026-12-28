@@ -717,6 +717,14 @@ export function ingestBrowserJobs(jobs = []) {
   });
 }
 
+export function requestAgentDecision(payload) {
+  return authenticatedRequestJson(API_PATHS.AGENT_REASON, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: AI_REQUEST_TIMEOUT_MS,
+  });
+}
+
 export function exportUserData() {
   return authenticatedDownloadBlob(API_PATHS.ACCOUNT_EXPORT, 'autofy-data-export.json');
 }

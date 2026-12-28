@@ -159,11 +159,11 @@ export function buildFeedFooterText({ shownCount = 0, totalFound = 0, totalAvail
   if (available > shown) {
     return {
       primary: `That's your top ${shown}.`,
-      secondary: `All ${available.toLocaleString()} live jobs`,
+      secondary: `All ${available.toLocaleString()} jobs`,
     };
   }
   return {
-    primary: `Showing all ${shown} live job${shown === 1 ? '' : 's'}.`,
+    primary: `Showing all ${shown} job${shown === 1 ? '' : 's'}.`,
     secondary: '',
   };
 }
@@ -178,7 +178,7 @@ export function getSkillFitSentence(job = {}) {
   if (matched > 0) {
     return `${matched} matched skill${matched === 1 ? '' : 's'}`;
   }
-  return 'Matches your profile keywords';
+  return '';
 }
 
 export function formatCompanySubtitle(company = '', location = '') {

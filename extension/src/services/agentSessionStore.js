@@ -16,6 +16,7 @@ export function createAgentSession({ userId, job = {}, tabId = null } = {}) {
   const now = new Date().toISOString();
   return {
     id: `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    workflow: 'auto_apply',
     userId: String(userId || ''),
     tabId: Number.isInteger(tabId) ? tabId : null,
     job: {
@@ -36,8 +37,13 @@ export function createAgentSession({ userId, job = {}, tabId = null } = {}) {
     entryHops: 0,
     filledTotal: 0,
     clickedNextFingerprints: [],
+    actionSignatures: [],
     completedSteps: [],
+    filledValues: [],
+    aiDecisions: [],
     manualItems: [],
+    pauseReason: '',
+    verificationStatus: 'pending',
     requiresFileUpload: false,
     startedAt: now,
     updatedAt: now,

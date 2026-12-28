@@ -199,6 +199,45 @@ export function inspectAgentPageState({
   const isFinalReviewStep =
     hasApplicationForm && Boolean(controls.hasSubmitControl) && !controls.hasNextControl;
 
+  const headings = safeQueryAll(doc, 'h1, h2, h3, [role="heading"]')
+    .filter((el) => isVisible(el, win))
+    .slice(0, 10)
+    .map((el) => cleanSafeText(el.textContent || '', 120))
+    .filter(Boolean);
+
+  const visibleButtons = Array.from(
+    new Set(
+      safeQueryAll(doc, 'button, a[role="button"], [role="button"], input[type="button"], input[type="submit"], a[href]')
+        .filter((el) => isVisible(el, win))
+        .map((el) => getClickableText(el))
+        .filter((txt) => txt && txt.length >= 2 && txt.length <= 60)
+    )
+  ).slice(0, 25);
+
+  const fieldSummaries = editableFields.slice(0, 25).map((f) => ({
+    label: cleanSafeText(f.label || f.name || f.id || 'Field', 90),
+    type: String(f.type || 'text').slice(0, 32),
+    required: Boolean(f.required),
+    hasValue: Boolean(String(f.currentValue || '').trim()),
+  }));
+
+  const observation = {
+    url: String(url || '').slice(0, 900),
+    pageTitle: cleanSafeText(doc?.title || '', 200),
+    headings,
+    visibleButtons,
+    fieldCount: editableFields.length,
+    requiredEmptyCount: validation.emptyRequired.length,
+    hasApplicationForm,
+    hasNextControl: Boolean(controls.hasNextControl),
+    hasSubmitControl: Boolean(controls.hasSubmitControl),
+    loginRequired: login.loginRequired,
+    captchaDetected,
+    validationErrors: validation.invalidFields.slice(0, 8),
+    fieldSummaries,
+    stepFingerprint: String(scan?.stepInfo?.stepFingerprint || '').slice(0, 150),
+  };
+
   return {
     ok: true,
     url,
@@ -217,6 +256,7 @@ export function inspectAgentPageState({
     controls,
     isFinalReviewStep,
     validation,
+    observation,
     scan,
   };
 }

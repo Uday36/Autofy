@@ -43,13 +43,16 @@ export function TopMatchCard({
   onCopyLink,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const fit = getFitMeta(job.matchScore);
+  const numericScore = Number(job.matchScore);
+  const hasScore = Number.isFinite(numericScore) && numericScore > 0;
+  const fit = hasScore ? getFitMeta(numericScore) : null;
   const postedLabel = formatPostingAge(job.postedAt);
   const closing = formatClosingLabel(job.closesAt);
   const subtitle = formatCompanySubtitle(job.company, job.location);
   const workModeLabel = formatWorkModeLabel(job.workMode);
   const expLabel = formatExperienceLabel(job.experienceLevel);
   const skillSentence = job.matchReason || getSkillFitSentence(job);
+  const hasMeta = Boolean(job.salary || workModeLabel || expLabel || postedLabel);
 
   return (
     <article className="relative rounded-[6px] border border-[#e0d9cc] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,66,57,0.04)]">
@@ -81,27 +84,26 @@ export function TopMatchCard({
           {subtitle && (
             <p className="mt-0.5 truncate text-[12px] text-[#5c6562]">{subtitle}</p>
           )}
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-            {job.salary && (
-              <span className="font-semibold text-[#1f2926]">{job.salary}</span>
-            )}
-            {workModeLabel && (
-              <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 text-[10px] font-medium text-[#3b4441]">
-                {workModeLabel}
-              </span>
-            )}
-            {expLabel && (
-              <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 text-[10px] font-medium text-[#3b4441]">
-                {expLabel}
-              </span>
-            )}
-            {postedLabel && (
-              <span className="text-[#727b77]">{postedLabel}</span>
-            )}
-            {job.source && (
-              <span className="text-[#727b77]">· {job.source}</span>
-            )}
-          </div>
+          {hasMeta && (
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+              {job.salary && (
+                <span className="font-semibold text-[#1f2926]">{job.salary}</span>
+              )}
+              {workModeLabel && (
+                <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 text-[10px] font-medium text-[#3b4441]">
+                  {workModeLabel}
+                </span>
+              )}
+              {expLabel && (
+                <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 text-[10px] font-medium text-[#3b4441]">
+                  {expLabel}
+                </span>
+              )}
+              {postedLabel && (
+                <span className="text-[#727b77]">{postedLabel}</span>
+              )}
+            </div>
+          )}
           {closing && (
             <p className="mt-0.5 text-[11px] font-medium text-[#b45309]">
               {closing.full}
@@ -110,17 +112,25 @@ export function TopMatchCard({
         </div>
       </div>
 
-      <div className="mt-3 flex items-center gap-1.5 text-[12px]">
-        <span
-          aria-hidden="true"
-          className={`inline-block h-3.5 w-3.5 shrink-0 rounded-full border-2 ${fit.ringClass}`}
-        />
-        <span className={`font-semibold ${fit.textClass}`}>
-          {fit.label} ({Math.round(Number(job.matchScore) || 0)}%)
-        </span>
-        <span className="text-[#7d8582]">·</span>
-        <span className="truncate text-[#4f5956]">{skillSentence}</span>
-      </div>
+      {(hasScore || skillSentence) && (
+        <div className="mt-3 flex items-center gap-1.5 text-[12px]">
+          {hasScore && fit && (
+            <>
+              <span
+                aria-hidden="true"
+                className={`inline-block h-3.5 w-3.5 shrink-0 rounded-full border-2 ${fit.ringClass}`}
+              />
+              <span className={`font-semibold ${fit.textClass}`}>
+                {fit.label} ({Math.round(numericScore)}%)
+              </span>
+            </>
+          )}
+          {hasScore && skillSentence && <span className="text-[#7d8582]">·</span>}
+          {skillSentence && (
+            <span className="truncate text-[#4f5956]">{skillSentence}</span>
+          )}
+        </div>
+      )}
 
       {Array.isArray(job.matchedSkills) && job.matchedSkills.length > 0 && (
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -209,12 +219,23 @@ export function CompactJobCard({
   onOpenJob,
   onToggleSave,
 }) {
-  const fit = getFitMeta(job.matchScore);
+  const numericScore = Number(job.matchScore);
+  const hasScore = Number.isFinite(numericScore) && numericScore > 0;
+  const fit = hasScore ? getFitMeta(numericScore) : null;
   const postedLabel = formatPostingAge(job.postedAt);
   const closing = formatClosingLabel(job.closesAt);
   const subtitle = formatCompanySubtitle(job.company, job.location);
   const workModeLabel = formatWorkModeLabel(job.workMode);
   const expLabel = formatExperienceLabel(job.experienceLevel);
+  const hasMeta = Boolean(
+    job.salary ||
+      workModeLabel ||
+      expLabel ||
+      postedLabel ||
+      closing ||
+      availabilityStatus === 'closed' ||
+      (opened && availabilityStatus !== 'closed')
+  );
 
   return (
     <li className="group flex items-start gap-2.5 border-b border-[#ece6da] bg-white px-3 py-2.5 transition hover:bg-[#fcfbf8] last:border-b-0">
@@ -222,7 +243,7 @@ export function CompactJobCard({
         type="button"
         onClick={() => onOpenJob(job)}
         className="flex min-w-0 flex-1 items-start gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
-        aria-label={`Open job ${job.title} at ${job.company}`}
+        aria-label={`Open job ${job.title}${job.company ? ` at ${job.company}` : ''}`}
       >
         <CompanyAvatar company={job.company} logoUrl={job.companyLogo} />
 
@@ -233,45 +254,39 @@ export function CompactJobCard({
           {subtitle && (
             <p className="truncate text-[11px] text-[#5c6562]">{subtitle}</p>
           )}
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
-            {job.salary && (
-              <span className="font-semibold text-[#232d2a]">{job.salary}</span>
-            )}
-            {workModeLabel && (
-              <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 font-medium text-[#3b4441]">
-                {workModeLabel}
-              </span>
-            )}
-            {expLabel && (
-              <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 font-medium text-[#3b4441]">
-                {expLabel}
-              </span>
-            )}
-            {job.source && (
-              <span className="text-[#727b77]">{job.source}</span>
-            )}
-            {postedLabel && (
-              <span className="text-[#727b77]">{postedLabel}</span>
-            )}
-            {closing && (
-              <span className="font-medium text-[#b45309]">{closing.short}</span>
-            )}
-            {availabilityStatus === 'closed' && (
-              <span className="rounded bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700">
-                Closed
-              </span>
-            )}
-            {availabilityStatus === 'needs_recheck' && (
-              <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">
-                Recheck
-              </span>
-            )}
-            {opened && availabilityStatus !== 'closed' && (
-              <span className="rounded bg-[#edf7f0] px-1.5 py-0.5 font-medium text-[#14532d]">
-                Opened
-              </span>
-            )}
-          </div>
+          {hasMeta && (
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
+              {job.salary && (
+                <span className="font-semibold text-[#232d2a]">{job.salary}</span>
+              )}
+              {workModeLabel && (
+                <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 font-medium text-[#3b4441]">
+                  {workModeLabel}
+                </span>
+              )}
+              {expLabel && (
+                <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 font-medium text-[#3b4441]">
+                  {expLabel}
+                </span>
+              )}
+              {postedLabel && (
+                <span className="text-[#727b77]">{postedLabel}</span>
+              )}
+              {closing && (
+                <span className="font-medium text-[#b45309]">{closing.short}</span>
+              )}
+              {availabilityStatus === 'closed' && (
+                <span className="rounded bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700">
+                  Closed
+                </span>
+              )}
+              {opened && availabilityStatus !== 'closed' && (
+                <span className="rounded bg-[#edf7f0] px-1.5 py-0.5 font-medium text-[#14532d]">
+                  Opened
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </button>
 
@@ -288,17 +303,17 @@ export function CompactJobCard({
           <IconBookmark className="h-3.5 w-3.5" filled={saved} />
         </button>
 
-        <div className="flex items-center gap-1 whitespace-nowrap">
-          <span
-            aria-hidden="true"
-            className={`inline-block h-3 w-3 rounded-full border-2 ${fit.ringClass}`}
-          />
-          <span className={`text-[11px] font-semibold ${fit.textClass}`}>
-            {Number.isFinite(Number(job.matchScore)) && Number(job.matchScore) > 0
-              ? `${Math.round(Number(job.matchScore))}%`
-              : fit.short}
-          </span>
-        </div>
+        {hasScore && fit && (
+          <div className="flex items-center gap-1 whitespace-nowrap">
+            <span
+              aria-hidden="true"
+              className={`inline-block h-3 w-3 rounded-full border-2 ${fit.ringClass}`}
+            />
+            <span className={`text-[11px] font-semibold ${fit.textClass}`}>
+              {Math.round(numericScore)}%
+            </span>
+          </div>
+        )}
       </div>
     </li>
   );

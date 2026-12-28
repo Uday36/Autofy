@@ -1,3 +1,4 @@
+import { GOOGLE_OAUTH_REDIRECT_PATH } from '../../../shared/constants.js';
 import { extensionConfig } from '../config/env.js';
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -25,7 +26,9 @@ function sanitizeMessage(raw) {
  * via chrome.identity.launchWebAuthFlow so Autofy can create drafts (never read inbox
  * or auto-send emails). Token is returned in memory only and never persisted.
  */
-export async function requestGmailComposeToken() {
+export async function requestGmailComposeToken({
+  clientId = extensionConfig.googleClientId,
+} = {}) {
   if (
     typeof chrome === 'undefined' ||
     !chrome.identity ||
@@ -37,18 +40,18 @@ export async function requestGmailComposeToken() {
     };
   }
 
-  if (!extensionConfig.googleClientId) {
+  if (!clientId) {
     return {
       ok: false,
       error: 'Google OAuth Client ID is not configured in extension/.env.',
     };
   }
 
-  const redirectUri = chrome.identity.getRedirectURL('gmail');
+  const redirectUri = chrome.identity.getRedirectURL(GOOGLE_OAUTH_REDIRECT_PATH);
   const state = generateState();
 
   const authUrl = new URL(GOOGLE_AUTH_ENDPOINT);
-  authUrl.searchParams.set('client_id', extensionConfig.googleClientId);
+  authUrl.searchParams.set('client_id', clientId);
   authUrl.searchParams.set('redirect_uri', redirectUri);
   authUrl.searchParams.set('response_type', 'token');
   authUrl.searchParams.set('scope', GMAIL_COMPOSE_SCOPE);
@@ -64,13 +67,16 @@ export async function requestGmailComposeToken() {
   } catch (error) {
     const safe = sanitizeMessage(error?.message);
     const cancelled = safe.toLowerCase().includes('did not approve');
+    const isRedirectMismatch = safe.toLowerCase().includes('redirect_uri_mismatch');
     return {
       ok: false,
       error: cancelled
         ? 'Gmail authorization was cancelled.'
-        : safe
-          ? `Gmail authorization failed: ${safe}`
-          : 'Gmail authorization could not be completed.',
+        : isRedirectMismatch
+          ? `Gmail OAuth redirect URI mismatch. Register ${redirectUri} in Google Cloud Console.`
+          : safe
+            ? `Gmail authorization failed: ${safe}`
+            : 'Gmail authorization could not be completed.',
     };
   }
 
@@ -93,7 +99,9 @@ export async function requestGmailComposeToken() {
       error:
         oauthError === 'access_denied'
           ? 'Gmail authorization was cancelled.'
-          : `Gmail authorization failed (${oauthError}).`,
+          : oauthError === 'redirect_uri_mismatch'
+            ? `Gmail OAuth redirect URI mismatch. Register ${redirectUri} in Google Cloud Console.`
+            : `Gmail authorization failed (${oauthError}).`,
     };
   }
 
