@@ -110,8 +110,6 @@ describe('Priority 7 P0 + P1 regression checks', () => {
       'components/profile/AnswerMemorySection.jsx',
       'components/profile/OriginBadge.jsx',
       'components/profile/ResumeSyncModal.jsx',
-      'components/fill/NeedsInputList.jsx',
-      'components/fill/FilledFieldsDrawer.jsx',
       'components/fill/FillScreen.jsx',
       'components/fill/FirstRunConsentCard.jsx',
       'components/assistant/JobAnalysisPanel.jsx',
@@ -131,9 +129,8 @@ describe('Priority 7 P0 + P1 regression checks', () => {
     }
   });
 
-  it('wires edit input aria-labels, aria-describedby, and banner auto-dismiss', () => {
+  it('wires edit input aria-labels and banner auto-dismiss', () => {
     const memorySrc = readPopupFile('components/profile/AnswerMemorySection.jsx');
-    const needsSrc = readPopupFile('components/fill/NeedsInputList.jsx');
     const bannerSrc = readPopupFile('components/ui/Banner.jsx');
     const appSrc = readPopupFile('App.jsx');
 
@@ -141,13 +138,27 @@ describe('Priority 7 P0 + P1 regression checks', () => {
     assert.match(memorySrc, /aria-label="Edit saved answer"/);
     assert.match(memorySrc, /aria-label="Edit optional context hint"/);
 
-    assert.match(needsSrc, /aria-describedby=\{describedBy\}/);
-    assert.match(needsSrc, /aria-invalid=\{Boolean\(errorMsg\)\}/);
-
     assert.match(bannerSrc, /getBannerAutoDismissMs/);
     assert.match(bannerSrc, /setTimeout\(/);
     assert.match(appSrc, /\{!errorMessage && \(/);
     assert.match(appSrc, /onClearGlobalBanners=\{clearGlobalBanners\}/);
+  });
+
+  it('removes Needs Your Input, Form Details, and Skipped UI across application screens', () => {
+    const fillSrc = readPopupFile('components/fill/FillScreen.jsx');
+    const previewSrc = readPopupFile('components/assistant/AutofillPreview.jsx');
+    assert.doesNotMatch(fillSrc, /NeedsInputList|Needs Your Input/i);
+    assert.doesNotMatch(fillSrc, /FilledFieldsDrawer|Form details/i);
+    assert.doesNotMatch(fillSrc, /skippedCount|\bskipped\b/i);
+    assert.doesNotMatch(previewSrc, /label:\s*'Skipped'/);
+    assert.equal(
+      fs.existsSync(path.resolve(extensionRoot, 'src/popup/components/fill/NeedsInputList.jsx')),
+      false
+    );
+    assert.equal(
+      fs.existsSync(path.resolve(extensionRoot, 'src/popup/components/fill/FilledFieldsDrawer.jsx')),
+      false
+    );
   });
 
   it('removes mode selector UI and header close button while enlarging the Profile trigger', () => {

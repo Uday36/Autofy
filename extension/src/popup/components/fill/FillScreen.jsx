@@ -18,16 +18,11 @@ import {
 } from '../../../content/multipage/progressStore.js';
 import { sanitizeStepUrl } from '../../../content/multipage/stepDetector.js';
 import {
-  createAnswerMemory,
   downloadResumeFile,
   fetchAnswerMemories,
   generateApplicationAnswers,
 } from '../../../services/api.js';
-import {
-  getLocalSavedAnswers,
-  isBlockedFromLocalMemory,
-  saveLocalSavedAnswer,
-} from '../../../services/userAnswersStore.js';
+import { getLocalSavedAnswers } from '../../../services/userAnswersStore.js';
 import {
   APPLICATION_STATUS,
   buildApplicationRecord,
@@ -82,11 +77,9 @@ import MultiPageProgressCard from '../assistant/MultiPageProgressCard.jsx';
 import Banner from '../ui/Banner.jsx';
 import { IconDownload, IconFormDoc } from '../ui/Icons.jsx';
 import LoadingState from '../ui/LoadingState.jsx';
-import FilledFieldsDrawer from './FilledFieldsDrawer.jsx';
 import FirstRunConsentCard from './FirstRunConsentCard.jsx';
 import HomeOverviewCard from './HomeOverviewCard.jsx';
 import LastApplicationReuseCard from './LastApplicationReuseCard.jsx';
-import NeedsInputList from './NeedsInputList.jsx';
 
 export default function FillScreen({
   user,
@@ -108,7 +101,6 @@ export default function FillScreen({
   const [initializing, setInitializing] = useState(true);
   const [busy, setBusy] = useState(null); // 'scan' | 'fill' | 'ai' | 'transition' | 'stop' | 'prepare' | null
   const [automationStage, setAutomationStage] = useState('');
-  const [busyFieldId, setBusyFieldId] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
 
@@ -957,120 +949,6 @@ export default function FillScreen({
     }
   };
 
-  const handleSaveToMemory = async (questionText, answerText, source = 'user_edited') => {
-    const contextParts = [
-      detection?.jobTitle || mpSessionRef.current?.jobTitle || '',
-      detection?.companyName || mpSessionRef.current?.companyName || '',
-    ].filter(Boolean);
-    const jobContextHint =
-      contextParts.length === 2
-        ? `${contextParts[0]} @ ${contextParts[1]}`
-        : contextParts[0] || '';
-
-    const res = await createAnswerMemory({
-      questionText,
-      answerText,
-      source,
-      jobContextHint,
-    });
-    if (!res.ok) {
-      if (res.status === 401 && onUnauthorized) {
-        onUnauthorized(res.error);
-        return false;
-      }
-      setErrorMessage(res.error || 'Could not save answer to memory.');
-      return false;
-    }
-    await refreshSavedMemories();
-    setInfoMessage('Saved answer to reusable Answer Memory.');
-    return true;
-  };
-
-  const handleInlineFill = async (item, value, { saveToMemory = false } = {}) => {
-    const targetTabId = activeTabIdRef.current;
-    if (!targetTabId) return;
-    if (onClearGlobalBanners) onClearGlobalBanners();
-    setErrorMessage('');
-    setBusyFieldId(item.fieldId);
-    try {
-      const res = await executeAutofillOnTab(targetTabId, [
-        {
-          fieldId: item.fieldId,
-          label: item.label,
-          expectedType: item.expectedType || item.type || '',
-          expectedName: item.expectedName || '',
-          expectedLabel: item.expectedLabel || item.label || '',
-          matchSource: item.matchSource || null,
-          approved: true,
-          value,
-          allowOverwrite: true,
-          reason: 'Entered or edited by user in Autofy.',
-        },
-      ]);
-
-      if (!res.ok) {
-        setErrorMessage(res.error || `Unable to fill "${item.label}".`);
-        return;
-      }
-
-      const newEntries = res.results || [];
-      setFillResults((prev) => {
-        const filtered = prev.filter((r) => r.fieldId !== item.fieldId);
-        return [...filtered, ...newEntries];
-      });
-
-      if (mpSessionRef.current && currentStepKey && newEntries.length > 0) {
-        const updatedSession = recordStepFillOutcome(
-          mpSessionRef.current,
-          currentStepKey,
-          newEntries,
-          { stoppedEarly: false }
-        );
-        await commitSession(updatedSession);
-      }
-
-      if (saveToMemory && item.allowSaveToMemory && !isBlockedFromLocalMemory(item.label)) {
-        // Save locally first so even non-regulated preferences (phone, availability, duration, relocation)
-        // are reused immediately across future Google Forms and ATS pages.
-        await saveLocalSavedAnswer(userId, {
-          questionText: item.label,
-          answerText: value,
-          fieldType: item.type || 'text',
-        });
-
-        // Also persist non-sensitive reusable Q&A in backend AnswerMemory when allowed.
-        if (item.matchSource !== 'manual_only_question') {
-          const source =
-            item.aiAnswer && value.trim() === item.aiAnswer.trim()
-              ? 'user_approved'
-              : 'user_edited';
-          const contextParts = [
-            detection?.jobTitle || mpSessionRef.current?.jobTitle || '',
-            detection?.companyName || mpSessionRef.current?.companyName || '',
-          ].filter(Boolean);
-          const jobContextHint =
-            contextParts.length === 2
-              ? `${contextParts[0]} @ ${contextParts[1]}`
-              : contextParts[0] || '';
-          const memRes = await createAnswerMemory({
-            questionText: item.label,
-            answerText: value,
-            source,
-            jobContextHint,
-          });
-          if (!memRes.ok && memRes.status === 401 && onUnauthorized) {
-            onUnauthorized(memRes.error);
-          }
-        }
-
-        await refreshSavedMemories();
-        setInfoMessage('Filled and saved to memory for future applications.');
-      }
-    } finally {
-      setBusyFieldId(null);
-    }
-  };
-
   const handleExecutePreview = async () => {
     const targetTabId = activeTabIdRef.current;
     if (!reviewPlan || !targetTabId || !consentGranted) {
@@ -1349,18 +1227,13 @@ export default function FillScreen({
     !hasEditableFields && Boolean(detection?.unsupportedFields?.length);
   const hasDetectedFields = hasEditableFields || hasUnsupportedOnly;
   const readyCount = autoFillItems.length;
-  const needsCount = partitioned.needsInput.length;
   const filledCount = partitioned.filled.length;
-  const skippedCount = partitioned.skipped.length;
   const isFinalStep =
     Boolean(detection?.stepInfo?.hasSubmitControl) &&
     !detection?.stepInfo?.hasNextControl;
-  const isJobDetected = Boolean(detection?.isApplicationPage || hasEditableFields);
   const isFillingActive = busy === 'fill' || busy === 'ai';
-  const isCompletionState = Boolean(
-    lastSummary && !isFillingActive && (filledCount > 0 || skippedCount > 0)
-  );
-  const totalTracked = Math.max(1, filledCount + needsCount + skippedCount);
+  const isCompletionState = Boolean(lastSummary && !isFillingActive);
+  const totalTracked = Math.max(1, filledCount + readyCount);
   const fillProgressPct = Math.min(100, Math.round((filledCount / totalTracked) * 100));
   const primaryCount =
     effectiveMode === 'ask_first'
@@ -1538,9 +1411,11 @@ export default function FillScreen({
             {isFillingActive
               ? automationStage || 'Filling and verifying supported fields...'
               : isCompletionState
-                ? isFinalStep
-                  ? `${filledCount} verified · Review everything and click Submit manually.`
-                  : `${filledCount} verified, ${skippedCount} skipped · Review remaining items below.`
+                ? filledCount > 0
+                  ? isFinalStep
+                    ? `${filledCount} field${filledCount === 1 ? '' : 's'} filled · Review on the page and click Submit manually.`
+                    : `${filledCount} field${filledCount === 1 ? '' : 's'} filled · Review the page before continuing.`
+                  : 'All available profile fields are already filled. Review the page manually.'
                 : detection?.stepInfo?.captchaDetected
                   ? 'CAPTCHA detected — complete manually.'
                   : hasEditableFields
@@ -1638,37 +1513,7 @@ export default function FillScreen({
         />
       )}
 
-      {/* Attention Queue (only on Application screen, NEVER on Home) */}
-      {consentGranted && partitioned.needsInput.length > 0 && (
-        <NeedsInputList
-          items={partitioned.needsInput}
-          hasUploadedResume={hasResume}
-          busyFieldId={busyFieldId}
-          onInlineFill={handleInlineFill}
-          onHighlightField={handleHighlightField}
-          onDownloadResume={handleDownloadSavedResume}
-        />
-      )}
-
-      {/* Collapsed Filled Fields & Technical Details */}
-      {(hasDetectedFields || filledCount > 0) && (
-        <FilledFieldsDrawer
-          filled={partitioned.filled}
-          skipped={partitioned.skipped}
-          detection={detection}
-          displayDomain={displayDomain}
-          observing={observing}
-          busy={busy !== null}
-          onRescan={handleRescan}
-          onOpenFullPreview={consentGranted && detection?.fields?.length ? handleOpenFullPreview : null}
-          onStopDetection={handleStopDetection}
-          onSaveFilledToMemory={(item) =>
-            handleSaveToMemory(item.label, item.value, 'user_approved')
-          }
-        />
-      )}
-
-      {/* Application History modal-like drawer only when opened from Profile Menu */}
+      {/* Application History drawer only when opened from Profile Menu */}
       {showHomeOverview && (
         <HomeOverviewCard
           hasResume={hasResume}

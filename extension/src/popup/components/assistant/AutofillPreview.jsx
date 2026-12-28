@@ -10,7 +10,7 @@ const STATUS_META = {
   [MATCH_STATUS.ALREADY_POPULATED]: { label: 'Already set', tone: 'slate' },
   [MATCH_STATUS.CONFLICT_EXISTING]: { label: 'Has value', tone: 'amber' },
   [MATCH_STATUS.MANUAL_ACTION_REQUIRED]: { label: 'Manual', tone: 'indigo' },
-  [MATCH_STATUS.SKIPPED]: { label: 'Skipped', tone: 'slate' },
+  [MATCH_STATUS.SKIPPED]: { label: 'Unmatched', tone: 'slate' },
 };
 
 export default function AutofillPreview({
