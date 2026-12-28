@@ -709,6 +709,14 @@ export function checkJobsAvailability(urls = []) {
   });
 }
 
+export function ingestBrowserJobs(jobs = []) {
+  return authenticatedRequestJson(API_PATHS.JOB_BROWSER_INGEST, {
+    method: 'POST',
+    body: { jobs },
+    timeoutMs: 25000,
+  });
+}
+
 export function exportUserData() {
   return authenticatedDownloadBlob(API_PATHS.ACCOUNT_EXPORT, 'autofy-data-export.json');
 }

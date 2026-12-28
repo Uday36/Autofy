@@ -582,6 +582,7 @@ export default function App() {
             <HomeScreen
               user={authState.user}
               resume={summaryData.resume}
+              profile={summaryData.profile}
               onOpenJobInFill={(job) => {
                 clearGlobalBanners();
                 setSelectedJob(job || null);

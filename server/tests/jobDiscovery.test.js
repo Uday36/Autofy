@@ -3,7 +3,10 @@ import http from 'node:http';
 import mongoose from 'mongoose';
 import { describe, it } from 'node:test';
 import { createApp } from '../src/app.js';
-import { checkSingleJobAvailability } from '../src/services/jobCatalogService.js';
+import {
+  checkSingleJobAvailability,
+  ingestBrowserDiscoveredJobs,
+} from '../src/services/jobCatalogService.js';
 import { discoverJobsForUser } from '../src/services/jobDiscoveryService.js';
 import { SOURCE_REGISTRY } from '../src/services/jobSources/index.js';
 
@@ -242,6 +245,47 @@ describe('Upgraded Job Discovery Engine — multi-source, dedupe, expiry, matchi
     assert.equal(byId.fiverr.status, 'unsupported');
   });
 
+  it('ingests valid browser-discovered jobs via allowlist, rejects expired deadlines/unknown portals, and protects endpoint with 401', withConnectedDb(async () => {
+    const bulkOps = [];
+    const res = await ingestBrowserDiscoveredJobs(
+      [
+        {
+          sourceId: 'internshala',
+          title: 'React Intern',
+          company: 'Acme India',
+          location: 'Indore',
+          applyUrl: 'https://internshala.com/internship/1',
+        },
+        {
+          sourceId: 'evil_portal',
+          title: 'Rejected',
+          company: 'Bad',
+          applyUrl: 'https://evil.example/1',
+        },
+        {
+          sourceId: 'unstop',
+          title: 'Expired Role',
+          company: 'OldCo',
+          applyUrl: 'https://unstop.com/jobs/1',
+          closesAt: new Date(Date.now() - 86400000).toISOString(),
+        },
+      ],
+      {
+        JobModel: {
+          bulkWrite: async (ops) => {
+            bulkOps.push(...ops);
+            return { upsertedCount: ops.length, modifiedCount: 0 };
+          },
+        },
+      }
+    );
+
+    assert.equal(res.ok, true);
+    assert.equal(res.saved, 1);
+    assert.equal(bulkOps.length, 1);
+    assert.equal(bulkOps[0].updateOne.update.$set.sourceName, 'Internshala');
+  }));
+
   it('protects all /api/jobs endpoints with 401 authentication', async () => {
     const app = createApp();
     const server = http.createServer(app);
@@ -253,6 +297,7 @@ describe('Upgraded Job Discovery Engine — multi-source, dedupe, expiry, matchi
         ['GET', '/api/jobs/sources'],
         ['POST', '/api/jobs/refresh'],
         ['POST', '/api/jobs/check-availability'],
+        ['POST', '/api/jobs/browser-ingest'],
       ]) {
         const res = await fetch(`${base}${endpoint}`, { method });
         assert.equal(res.status, 401, `${method} ${endpoint} must require auth`);

@@ -1,5 +1,6 @@
 import {
   checkUrlsAvailability,
+  ingestBrowserDiscoveredJobs,
   refreshJobCatalog,
 } from '../services/jobCatalogService.js';
 import { discoverJobsForUser } from '../services/jobDiscoveryService.js';
@@ -44,6 +45,16 @@ export async function handleCheckJobAvailability(req, res, next) {
     const rawUrls = Array.isArray(req.body?.urls) ? req.body.urls : [];
     const results = await checkUrlsAvailability(rawUrls);
     res.status(200).json({ ok: true, results });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function handleIngestBrowserJobs(req, res, next) {
+  try {
+    const rawJobs = Array.isArray(req.body?.jobs) ? req.body.jobs : [];
+    const result = await ingestBrowserDiscoveredJobs(rawJobs);
+    res.status(result.ok ? 200 : 503).json(result);
   } catch (error) {
     next(error);
   }

@@ -5,6 +5,7 @@ import {
   clickSafeNextStepControl,
   inspectAgentPageState,
 } from './agent/pageActions.js';
+import { extractJobsFromPortalPage } from './discovery/portalExtractor.js';
 import {
   createAutofillController,
   findElementByFieldId,
@@ -344,6 +345,17 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
         doc: globalThis.document,
         win: globalThis.window,
         url: globalThis.location?.href || '',
+      });
+      sendResponse(outcome);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.DISCOVERY_EXTRACT_PORTAL) {
+      const outcome = extractJobsFromPortalPage({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+        portalId: message?.portalId || '',
       });
       sendResponse(outcome);
       return false;

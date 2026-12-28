@@ -277,3 +277,113 @@ export function stopJobRefreshScheduler() {
     refreshTimer = null;
   }
 }
+
+const ALLOWED_BROWSER_PORTAL_IDS = new Set([
+  'unstop',
+  'internshala',
+  'naukri',
+  'indeed',
+  'apna',
+  'linkedin',
+]);
+
+const PORTAL_DISPLAY_NAMES = {
+  unstop: 'Unstop',
+  internshala: 'Internshala',
+  naukri: 'Naukri.com',
+  indeed: 'Indeed',
+  apna: 'Apna',
+  linkedin: 'LinkedIn Jobs',
+};
+
+/**
+ * Saves genuine jobs discovered by the user-controlled Browser Discovery Agent into
+ * the existing DiscoveredJob MongoDB catalog, deduplicating against all API and browser sources.
+ */
+export async function ingestBrowserDiscoveredJobs(
+  rawJobs = [],
+  { JobModel = DiscoveredJob } = {}
+) {
+  if (!isDbConnected()) {
+    return { ok: false, reason: 'db_unavailable', saved: 0, skipped: 0 };
+  }
+
+  const now = new Date();
+  const seenKeys = new Set();
+  const ops = [];
+
+  for (const item of Array.isArray(rawJobs) ? rawJobs.slice(0, 100) : []) {
+    const sourceId = String(item?.sourceId || '').toLowerCase().trim();
+    const title = String(item?.title || '').trim().slice(0, 240);
+    const company = String(item?.company || '').trim().slice(0, 180);
+    const applyUrl = sanitizeHttpUrl(item?.applyUrl || item?.url || '');
+    if (!ALLOWED_BROWSER_PORTAL_IDS.has(sourceId) || !title || !company || !applyUrl) {
+      continue;
+    }
+
+    const dedupeKey = `${company.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}::${title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`.slice(0, 300);
+    const externalId = String(item.externalId || applyUrl).trim().slice(0, 260);
+    const runKey = `${sourceId}:${externalId}`;
+    if (seenKeys.has(runKey)) continue;
+    seenKeys.add(runKey);
+
+    const postedDate = item.postedAt ? new Date(item.postedAt) : null;
+    const closesDate = item.closesAt ? new Date(item.closesAt) : null;
+    const validPosted = postedDate && !Number.isNaN(postedDate.getTime()) ? postedDate : null;
+    const validCloses = closesDate && !Number.isNaN(closesDate.getTime()) ? closesDate : null;
+
+    if (validCloses && validCloses.getTime() <= now.getTime()) {
+      continue;
+    }
+
+    ops.push({
+      updateOne: {
+        filter: { sourceId, externalId },
+        update: {
+          $set: {
+            dedupeKey,
+            title,
+            company,
+            companyLogo: sanitizeHttpUrl(item.companyLogo || ''),
+            location: String(item.location || 'India').trim().slice(0, 200),
+            workMode: ['remote', 'hybrid', 'onsite', 'unknown'].includes(item.workMode)
+              ? item.workMode
+              : 'unknown',
+            jobType: String(item.jobType || '').trim().slice(0, 80),
+            experienceLevel: ['intern', 'fresher', 'entry', 'mid', 'senior', 'unknown'].includes(item.experienceLevel)
+              ? item.experienceLevel
+              : 'unknown',
+            salary: String(item.salary || '').trim().slice(0, 120),
+            descriptionExcerpt: String(item.descriptionExcerpt || '').trim().slice(0, 400),
+            skills: Array.isArray(item.skills) ? item.skills.map(String).slice(0, 12) : [],
+            sourceId,
+            sourceName: PORTAL_DISPLAY_NAMES[sourceId] || sourceId,
+            isOfficialAts: false,
+            sourceUrl: sanitizeHttpUrl(item.sourceUrl || applyUrl) || applyUrl,
+            applyUrl,
+            postedAt: validPosted,
+            closesAt: validCloses,
+            status: 'active',
+            statusReason: 'Discovered via Browser Agent',
+            lastSeenAt: now,
+            lastCheckedAt: now,
+          },
+        },
+        upsert: true,
+      },
+    });
+  }
+
+  if (ops.length === 0) {
+    return { ok: true, saved: 0, skipped: Array.isArray(rawJobs) ? rawJobs.length : 0 };
+  }
+
+  const bulkRes = await JobModel.bulkWrite(ops, { ordered: false });
+  const saved = (bulkRes?.upsertedCount || 0) + (bulkRes?.modifiedCount || 0);
+  return {
+    ok: true,
+    saved,
+    received: ops.length,
+    skipped: Math.max(0, (Array.isArray(rawJobs) ? rawJobs.length : 0) - ops.length),
+  };
+}

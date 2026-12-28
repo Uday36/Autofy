@@ -33,6 +33,7 @@ import {
   IconRefresh,
   IconSearch,
 } from '../ui/Icons.jsx';
+import BrowserDiscoveryCard from './BrowserDiscoveryCard.jsx';
 import { CompactJobCard, TopMatchCard } from './JobCard.jsx';
 
 const FEED_TABS = [
@@ -55,6 +56,7 @@ const INITIAL_FILTERS = {
 export default function HomeScreen({
   user,
   resume = null,
+  profile = null,
   onOpenJobInFill,
   onPasteJobDescription,
   onOpenAutoApply,
@@ -69,6 +71,7 @@ export default function HomeScreen({
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   const [showFilters, setShowFilters] = useState(false);
   const [showSources, setShowSources] = useState(false);
+  const [showBrowserAgent, setShowBrowserAgent] = useState(false);
 
   const [pageStatus, setPageStatus] = useState({
     checking: true,
@@ -645,6 +648,12 @@ export default function HomeScreen({
             <option value="remotive">Remotive</option>
             <option value="arbeitnow">Arbeitnow</option>
             <option value="jobicy">Jobicy</option>
+            <option value="unstop">Unstop (Browser)</option>
+            <option value="internshala">Internshala (Browser)</option>
+            <option value="naukri">Naukri (Browser)</option>
+            <option value="indeed">Indeed (Browser)</option>
+            <option value="apna">Apna (Browser)</option>
+            <option value="linkedin">LinkedIn (Browser)</option>
           </select>
           {activeFilterCount > 0 && (
             <button
@@ -697,14 +706,36 @@ export default function HomeScreen({
           })}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowSources((prev) => !prev)}
-          className="shrink-0 text-[10px] font-semibold text-[#114239] hover:underline"
-        >
-          Sources
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowBrowserAgent((prev) => !prev)}
+            className="text-[10px] font-semibold text-[#114239] hover:underline"
+          >
+            Portals
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSources((prev) => !prev)}
+            className="text-[10px] font-semibold text-[#5c6562] hover:text-[#114239] hover:underline"
+          >
+            Sources
+          </button>
+        </div>
       </div>
+
+      {/* Browser Discovery Agent (works alongside the 15 live API sources) */}
+      {showBrowserAgent && (
+        <BrowserDiscoveryCard
+          userId={userId}
+          profile={profile}
+          resume={resume}
+          onJobsDiscovered={() =>
+            loadJobs({ query: searchText, tab: activeTab === 'saved' ? 'for_you' : activeTab, activeFilters: filters })
+          }
+          onClose={() => setShowBrowserAgent(false)}
+        />
+      )}
 
       {/* Honest Source Coverage Registry */}
       {showSources && (
