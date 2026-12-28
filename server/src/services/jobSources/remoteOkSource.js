@@ -21,7 +21,7 @@ export const remoteOkSource = {
   integrationStatus: 'integrated',
   note: 'Public RemoteOK JSON job feed with salaries, tags, and dates.',
   async fetch({ fetchImpl = globalThis.fetch } = {}) {
-    const data = await fetchJsonWithTimeout('https://remoteok.com/api', fetchImpl);
+    const data = await fetchJsonWithTimeout('https://remoteok.com/api', fetchImpl, 16000);
     const raw = Array.isArray(data) ? data.slice(1, 101) : [];
     const jobs = raw
       .map((item) => {

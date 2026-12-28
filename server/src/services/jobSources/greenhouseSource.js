@@ -27,7 +27,9 @@ export const GREENHOUSE_COMPANIES = Object.freeze([
   { slug: 'discord', name: 'Discord' },
 ]);
 
-const MAX_PER_COMPANY = 40;
+const MAX_GLOBAL_PER_COMPANY = 40;
+const INDIA_LOC_RE = /\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|ncr|noida|gurgaon|gurugram|chennai|indore|bhopal|kolkata|ahmedabad|jaipur|kochi|remote\s*[-–,]?\s*india)\b/i;
+const EARLY_TITLE_RE = /\b(intern|internship|fresher|graduate|new\s+grad|university\s+grad|entry[- ]?level|junior|jr\.?|associate|trainee)\b/i;
 
 export const greenhouseSource = {
   id: 'greenhouse',
@@ -35,7 +37,7 @@ export const greenhouseSource = {
   category: 'ats',
   isOfficialAts: true,
   integrationStatus: 'integrated',
-  note: 'Direct official Greenhouse career board API across 15 verified companies (Stripe, Databricks, Anthropic, Cloudflare, MongoDB, Datadog, Elastic, GitLab, Coinbase, Airbnb, Figma, Twilio, Dropbox, Robinhood, Discord).',
+  note: 'Direct official Greenhouse career board API across 15 verified companies (retains all India & early-career postings plus recent roles).',
   async fetch({ fetchImpl = globalThis.fetch, companies = GREENHOUSE_COMPANIES } = {}) {
     const settled = await Promise.allSettled(
       companies.map(async (co) => {
@@ -56,14 +58,27 @@ export const greenhouseSource = {
       const { company, raw, total } = outcome.value;
       totalAvailable += total;
 
-      // Keep newest postings per company to stay fast and memory-friendly on free tier.
+      // Always keep ALL India and early-career postings (never drop them via a global slice!).
       const sorted = [...raw].sort((a, b) => {
         const tA = Date.parse(a.updated_at || a.first_published || '') || 0;
         const tB = Date.parse(b.updated_at || b.first_published || '') || 0;
         return tB - tA;
       });
+      const kept = [];
+      let globalCount = 0;
+      for (const item of sorted) {
+        const loc = String(item.location?.name || '');
+        const title = String(item.title || '');
+        const isPriority = INDIA_LOC_RE.test(loc) || EARLY_TITLE_RE.test(title);
+        if (isPriority) {
+          kept.push(item);
+        } else if (globalCount < MAX_GLOBAL_PER_COMPANY) {
+          kept.push(item);
+          globalCount += 1;
+        }
+      }
 
-      for (const item of sorted.slice(0, MAX_PER_COMPANY)) {
+      for (const item of kept) {
         const applyUrl = sanitizeHttpUrl(item.absolute_url);
         if (!applyUrl || !item.title) continue;
         const title = String(item.title).trim();

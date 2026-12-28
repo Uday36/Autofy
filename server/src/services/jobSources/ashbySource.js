@@ -18,7 +18,9 @@ export const ASHBY_COMPANIES = Object.freeze([
   { slug: 'linear', name: 'Linear' },
 ]);
 
-const MAX_PER_COMPANY = 40;
+const MAX_GLOBAL_PER_COMPANY = 40;
+const INDIA_LOC_RE = /\b(india|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|ncr|noida|gurgaon|gurugram|chennai|indore|bhopal|kolkata|ahmedabad|jaipur|kochi|remote\s*[-–,]?\s*india)\b/i;
+const EARLY_TITLE_RE = /\b(intern|internship|fresher|graduate|new\s+grad|university\s+grad|entry[- ]?level|junior|jr\.?|associate|trainee)\b/i;
 
 export const ashbySource = {
   id: 'ashby',
@@ -26,7 +28,7 @@ export const ashbySource = {
   category: 'ats',
   isOfficialAts: true,
   integrationStatus: 'integrated',
-  note: 'Direct official Ashby career API (OpenAI, Ramp, Notion, Supabase, Replit, Linear).',
+  note: 'Direct official Ashby career API (retains all India & early-career postings plus recent roles).',
   async fetch({ fetchImpl = globalThis.fetch, companies = ASHBY_COMPANIES } = {}) {
     const settled = await Promise.allSettled(
       companies.map(async (co) => {
@@ -53,8 +55,20 @@ export const ashbySource = {
         const tB = Date.parse(b.publishedAt || '') || 0;
         return tB - tA;
       });
+      const kept = [];
+      let globalCount = 0;
+      for (const item of sorted) {
+        const loc = String(item.location || '');
+        const title = String(item.title || '');
+        if (INDIA_LOC_RE.test(loc) || EARLY_TITLE_RE.test(title)) {
+          kept.push(item);
+        } else if (globalCount < MAX_GLOBAL_PER_COMPANY) {
+          kept.push(item);
+          globalCount += 1;
+        }
+      }
 
-      for (const item of sorted.slice(0, MAX_PER_COMPANY)) {
+      for (const item of kept) {
         const applyUrl = sanitizeHttpUrl(item.applyUrl || item.jobUrl);
         if (!applyUrl || !item.title) continue;
         const title = String(item.title).trim();

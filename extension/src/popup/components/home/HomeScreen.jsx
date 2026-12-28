@@ -83,6 +83,9 @@ export default function HomeScreen({
   });
 
   const [jobs, setJobs] = useState([]);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [totalFound, setTotalFound] = useState(0);
   const [totalAvailable, setTotalAvailable] = useState(0);
   const [categoryCounts, setCategoryCounts] = useState(null);
@@ -129,9 +132,19 @@ export default function HomeScreen({
   }, []);
 
   const loadJobs = useCallback(
-    async ({ query = '', tab = 'for_you', activeFilters = INITIAL_FILTERS } = {}) => {
+    async ({
+      query = '',
+      tab = 'for_you',
+      activeFilters = INITIAL_FILTERS,
+      nextPage = 1,
+      append = false,
+    } = {}) => {
       if (tab === 'saved') return;
-      setLoadingJobs(true);
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLoadingJobs(true);
+      }
       setErrorMessage('');
       try {
         const res = await discoverJobs({
@@ -142,6 +155,7 @@ export default function HomeScreen({
           jobType: activeFilters.jobType,
           postedWithinDays: Number(activeFilters.postedWithinDays) || 0,
           tab,
+          page: nextPage,
           limit: 40,
         });
         if (!res.ok) {
@@ -150,13 +164,22 @@ export default function HomeScreen({
             return;
           }
           setErrorMessage(res.error || 'Could not load jobs right now.');
-          setJobs([]);
-          setTotalFound(0);
-          setTotalAvailable(0);
+          if (!append) {
+            setJobs([]);
+            setTotalFound(0);
+            setTotalAvailable(0);
+            setHasMore(false);
+          }
           return;
         }
         const incoming = Array.isArray(res.data?.jobs) ? res.data.jobs : [];
-        setJobs(incoming);
+        setJobs((prev) => {
+          if (!append) return incoming;
+          const seen = new Set(prev.map((j) => j.id || j.url));
+          return [...prev, ...incoming.filter((j) => !seen.has(j.id || j.url))];
+        });
+        setPage(Number(res.data?.page) || nextPage);
+        setHasMore(Boolean(res.data?.hasMore));
         setTotalFound(Number(res.data?.totalFound) || incoming.length);
         setTotalAvailable(
           Number(res.data?.totalAvailable) || Number(res.data?.totalFound) || incoming.length
@@ -166,6 +189,7 @@ export default function HomeScreen({
         }
       } finally {
         setLoadingJobs(false);
+        setLoadingMore(false);
       }
     },
     [onUnauthorized]
@@ -821,6 +845,25 @@ export default function HomeScreen({
                 />
               ))}
             </ul>
+          )}
+
+          {hasMore && (
+            <button
+              type="button"
+              disabled={loadingMore}
+              onClick={() =>
+                loadJobs({
+                  query: searchText,
+                  tab: activeTab,
+                  activeFilters: filters,
+                  nextPage: page + 1,
+                  append: true,
+                })
+              }
+              className="h-9 w-full rounded-[4px] border border-[#d8d1c4] bg-white px-3 text-[12px] font-semibold text-[#114239] transition hover:bg-[#faf8f4] disabled:opacity-60"
+            >
+              {loadingMore ? 'Loading more...' : 'Load more jobs'}
+            </button>
           )}
 
           {footerMeta && (

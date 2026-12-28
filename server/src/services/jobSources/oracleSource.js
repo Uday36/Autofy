@@ -10,7 +10,7 @@ import {
 
 const ORACLE_INDIA_LOCATION_ID = '300000000106947';
 const PAGE_SIZE = 50;
-const MAX_PAGES = 2;
+const MAX_PAGES = 10; // Covers all ~433 Oracle India postings with verified deadlines
 
 /**
  * Direct official Oracle Cloud HCM Recruiting API adapter (India jobs).

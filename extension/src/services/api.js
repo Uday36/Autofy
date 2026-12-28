@@ -675,7 +675,8 @@ export function discoverJobs({
   source = '',
   postedWithinDays = 0,
   tab = 'for_you',
-  limit = 30,
+  page = 1,
+  limit = 40,
 } = {}) {
   const params = new URLSearchParams();
   if (query) params.set('q', query);
@@ -687,6 +688,7 @@ export function discoverJobs({
   if (source && source !== 'all') params.set('source', source);
   if (postedWithinDays > 0) params.set('postedWithinDays', String(postedWithinDays));
   if (tab) params.set('tab', tab);
+  if (page > 1) params.set('page', String(page));
   params.set('limit', String(limit));
   return authenticatedRequestJson(`${API_PATHS.JOB_DISCOVER}?${params.toString()}`, {
     method: 'GET',

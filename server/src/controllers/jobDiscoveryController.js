@@ -19,7 +19,8 @@ export async function handleDiscoverJobs(req, res, next) {
       source: String(req.query?.source || '').trim().slice(0, 40),
       postedWithinDays: Number(req.query?.postedWithinDays) || 0,
       tab: String(req.query?.tab || 'for_you').trim().slice(0, 30),
-      limit: Number(req.query?.limit) || 30,
+      page: Number(req.query?.page) || 1,
+      limit: Number(req.query?.limit) || 40,
     });
     res.status(200).json({ ok: true, ...result });
   } catch (error) {

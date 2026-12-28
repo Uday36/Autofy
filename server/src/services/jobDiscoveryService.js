@@ -17,10 +17,32 @@ const STOP_WORDS = new Set([
   'like', 'across', 'including', 'also', 'responsibilities', 'requirements',
 ]);
 
+export const CAREER_LEVELS = Object.freeze({
+  FRESHER: 'fresher',
+  ENTRY_LEVEL: 'entry_level',
+  JUNIOR: 'junior',
+  MID_LEVEL: 'mid_level',
+  SENIOR: 'senior',
+  LEAD: 'lead',
+  PRINCIPAL: 'principal',
+  MANAGER: 'manager',
+});
+
+const CAREER_LEVEL_RANK = {
+  [CAREER_LEVELS.FRESHER]: 0,
+  [CAREER_LEVELS.ENTRY_LEVEL]: 1,
+  [CAREER_LEVELS.JUNIOR]: 2,
+  [CAREER_LEVELS.MID_LEVEL]: 3,
+  [CAREER_LEVELS.SENIOR]: 4,
+  [CAREER_LEVELS.LEAD]: 5,
+  [CAREER_LEVELS.PRINCIPAL]: 6,
+  [CAREER_LEVELS.MANAGER]: 5,
+};
+
 const ROLE_FAMILIES = [
   {
     id: 'software_engineering',
-    patterns: /\b(software\s+(?:engineer|developer|dev|intern)|swe|sde|programmer|application\s+developer|associate\s+engineer|graduate\s+engineer\s+trainee|full[\s-]?stack|backend|back[\s-]?end|frontend|front[\s-]?end|web\s+developer|java\s+developer|node\.?js\s+developer|react\s+developer|python\s+developer|mern|mean|golang\s+developer|api\s+developer)\b/i,
+    patterns: /\b(software\s+(?:engineer|developer|dev|intern)|swe|sde|programmer|application\s+developer|associate\s+engineer|graduate\s+engineer\s+trainee|full[\s-]?stack|backend|back[\s-]?end|frontend|front[\s-]?end|web\s+developer|java\s+developer|node\.?js\s+developer|react\s+developer|python\s+developer|mern|mean|golang\s+developer|api\s+developer|software\s+development\s+engineer|engineering\s+manager|vp\s+of\s+engineering|cto)\b/i,
   },
   {
     id: 'mobile',
@@ -72,7 +94,6 @@ const ROLE_FAMILIES = [
   },
 ];
 
-// Technical families that legitimately share transferable coding/engineering overlap.
 const COMPATIBLE_FAMILIES = {
   software_engineering: new Set(['software_engineering', 'mobile', 'devops_cloud', 'qa', 'data_ml']),
   mobile: new Set(['mobile', 'software_engineering']),
@@ -80,13 +101,44 @@ const COMPATIBLE_FAMILIES = {
   devops_cloud: new Set(['devops_cloud', 'software_engineering', 'security']),
   qa: new Set(['qa', 'software_engineering']),
   security: new Set(['security', 'devops_cloud', 'software_engineering']),
+  product: new Set(['product', 'software_engineering']),
 };
 
-const TECH_EDUCATION_RE =
-  /\b(computer\s+science|information\s+technology|software|b\.?\s*tech|b\.?\s*e\b|bachelor\s+of\s+technology|bachelor\s+of\s+engineering|m\.?\s*tech|mca|bca|msc\s+(?:cs|it|computer)|bsc\s+(?:cs|it|computer)|electrical|electronics|ece|cse)\b/i;
+const COUNTRY_PATTERNS = [
+  { code: 'IN', re: /\b(india|\bind\b|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|ncr|gurgaon|gurugram|noida|chennai|indore|bhopal|kolkata|ahmedabad|jaipur|kochi|chandigarh|coimbatore|nagpur|lucknow|thiruvananthapuram|trivandrum|visakhapatnam|vadodara|surat|mysuru|mysore|mohali)\b/i },
+  { code: 'US', re: /\b(united\s+states|usa|\bu\.s\.a?\.?\b|new\s+york|san\s+francisco|seattle|austin|boston|chicago|los\s+angeles|california|texas|florida|virginia|washington)\b/i },
+  { code: 'UK', re: /\b(united\s+kingdom|\buk\b|london|manchester|edinburgh|birmingham|bristol|cambridge|oxford|england|scotland)\b/i },
+  { code: 'CA', re: /\b(canada|toronto|vancouver|montreal|ottawa|calgary|waterloo|ontario)\b/i },
+  { code: 'DE', re: /\b(germany|berlin|munich|hamburg|frankfurt|stuttgart|cologne)\b/i },
+  { code: 'FR', re: /\b(france|paris|lyon|toulouse|marseille)\b/i },
+  { code: 'NL', re: /\b(netherlands|amsterdam|rotterdam|utrecht|eindhoven)\b/i },
+  { code: 'AU', re: /\b(australia|sydney|melbourne|brisbane|perth|adelaide)\b/i },
+  { code: 'SG', re: /\b(singapore)\b/i },
+  { code: 'RU', re: /\b(russia|moscow|saint\s+petersburg|st\.?\s*petersburg|novosibirsk)\b/i },
+  { code: 'EU', re: /\b(europe|european\s+union|\beu\b|emea)\b/i },
+];
 
-const INDIA_LOCATION_PATTERN =
-  /\b(india|ind|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|ncr|gurgaon|gurugram|noida|chennai|indore|bhopal|kolkata|ahmedabad|remote\s*[-–,]?\s*india)\b/i;
+const REMOTE_WORLDWIDE_RE = /\b(worldwide|anywhere|global\s+remote|remote\s*[-–,]?\s*global|work\s+from\s+anywhere)\b/i;
+
+const REGION_AUTH_RESTRICTIONS = [
+  { codes: ['US'], re: /\b(us\s+citizen(?:ship)?\s+required|security\s+clearance\s+required|green\s+card\s+required|must\s+(?:be\s+located|reside)\s+in\s+(?:the\s+)?(?:us|usa|united\s+states))\b/i },
+  { codes: ['UK'], re: /\b(must\s+(?:be\s+located|reside)\s+in\s+(?:the\s+)?(?:uk|united\s+kingdom)|uk\s+(?:work\s+authorization|right\s+to\s+work)\s+required)\b/i },
+  { codes: ['CA'], re: /\b(must\s+(?:be\s+located|reside)\s+in\s+canada|canadian\s+citizen(?:ship)?\s+required)\b/i },
+  { codes: ['DE', 'FR', 'NL', 'EU'], re: /\b(eu\s+work\s+authorization\s+required|must\s+(?:be\s+located|reside)\s+in\s+(?:the\s+)?(?:eu|europe|germany|france|netherlands))\b/i },
+  { codes: ['AU'], re: /\b(must\s+(?:be\s+located|reside)\s+in\s+australia|australian\s+citizen(?:ship)?\s+required)\b/i },
+  { codes: ['IN'], re: /\b(must\s+(?:be\s+located|reside)\s+in\s+india|indian\s+citizen(?:ship)?\s+required)\b/i },
+];
+
+const MANAGER_RE = /\b(engineering\s+manager|vp\s+of\s+engineering|vice\s+president|director\s+of|head\s+of|\bmanager\b)\b/i;
+const PRINCIPAL_RE = /\b(principal|distinguished|fellow|chief\s+architect|\bcto\b|\bcpo\b|l7|l8)\b/i;
+const LEAD_RE = /\b(tech(?:nical)?\s+lead|team\s+lead|staff\s+(?:engineer|developer|software)|architect|\blead\b|l6)\b/i;
+const SENIOR_RE = /\b(senior|sr\.?|sde[- ]?(?:iii|3|ii|2)|software\s+(?:dev(?:elopment)?\s+)?engineer\s+(?:iii|3|ii|2)|software\s+developer\s+(?:iii|3|ii|2)|l4|l5)\b/i;
+const JUNIOR_RE = /\b(junior|jr\.?|sde[- ]?(?:i|1)|software\s+(?:dev(?:elopment)?\s+)?engineer\s+(?:i|1)|associate)\b/i;
+const ENTRY_RE = /\b(entry[- ]?level|graduate|new\s+grad|university\s+grad|campus|trainee|early\s+career)\b/i;
+const FRESHER_INTERN_RE = /\b(fresher|intern|internship|apprentice|co-?op)\b/i;
+
+export const INDIA_CATALOG_REGEX =
+  /india|\bind\b|bengaluru|bangalore|hyderabad|pune|mumbai|delhi|ncr|gurgaon|gurugram|noida|chennai|indore|bhopal|kolkata|ahmedabad|jaipur|kochi|chandigarh|coimbatore|nagpur|lucknow|thiruvananthapuram|trivandrum|visakhapatnam|vadodara|surat|mysuru|mysore|mohali/i;
 
 function assertDatabaseConnected() {
   if (mongoose.connection.readyState !== 1) {
@@ -100,19 +152,61 @@ function escapeRegex(value = '') {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * Checks whether a skill literally appears in text on safe token boundaries.
- * Prevents false substring matches such as "Java" matching "JavaScript",
- * "C" matching "CSS", "Go" matching "Google", or "R" matching "React".
- */
 export function matchWholeSkill(text = '', skill = '') {
   const hay = String(text || '');
   const needle = String(skill || '').trim();
   if (!hay || needle.length < 1) return false;
   const escaped = escapeRegex(needle);
-  // Treat letters/digits/#/+ as word characters so C++, C#, Node.js match cleanly.
   const re = new RegExp(`(?<![A-Za-z0-9_+#])${escaped}(?![A-Za-z0-9_+#])`, 'i');
   return re.test(hay);
+}
+
+function detectCountryCodes(text = '') {
+  const str = String(text || '');
+  const codes = [];
+  for (const item of COUNTRY_PATTERNS) {
+    if (item.re.test(str)) codes.push(item.code);
+  }
+  return codes;
+}
+
+/**
+ * Classifies job location dynamically relative to the candidate's own location
+ * without hardcoding India or mislabeling "Remote Worldwide" as a specific country.
+ */
+export function classifyJobLocation(location = '', workMode = '', candidateLocation = null) {
+  const loc = String(location || '').trim();
+  const isRemote = workMode === 'remote' || /\b(remote|wfh|work\s+from\s+home)\b/i.test(loc);
+  const jobCountries = detectCountryCodes(loc);
+  const isWorldwide = REMOTE_WORLDWIDE_RE.test(loc);
+
+  const candCity = String(candidateLocation?.city || '').trim().toLowerCase();
+  const candCountryCode = String(candidateLocation?.countryCode || '').trim().toUpperCase();
+
+  let region = 'international';
+  let locationScore = 2;
+
+  if (candCity && candCity.length >= 3 && loc.toLowerCase().includes(candCity)) {
+    region = 'same_city';
+    locationScore = 10;
+  } else if (candCountryCode && jobCountries.includes(candCountryCode)) {
+    region = isRemote ? 'same_country_remote' : 'same_country';
+    locationScore = isRemote ? 10 : 7;
+  } else if (isWorldwide) {
+    region = 'remote_worldwide';
+    locationScore = 5;
+  } else if (!candCountryCode && isRemote) {
+    region = 'remote_unspecified';
+    locationScore = 5;
+  }
+
+  return {
+    region,
+    jobCountries,
+    isIndia: jobCountries.includes('IN'),
+    locationScore,
+    normalizedLabel: loc || (isRemote ? 'Remote' : 'Unspecified'),
+  };
 }
 
 function detectRoleFamilies(text = '') {
@@ -126,12 +220,31 @@ function detectRoleFamilies(text = '') {
   return families;
 }
 
-function parseYearsRequired(text = '') {
+/**
+ * Parses mandatory minimum years of experience from job description/title.
+ */
+export function parseMinimumYearsRequired(text = '') {
   const str = String(text || '');
-  const match = /\b(\d{1,2})\s*(?:\+|plus|or\s+more)?\s*(?:-\s*\d{1,2}\s*)?years?\s+(?:of\s+)?(?:professional\s+|relevant\s+|work\s+)?experience\b/i.exec(str);
-  if (!match) return 0;
-  const yrs = Number(match[1]);
-  return Number.isFinite(yrs) && yrs > 0 && yrs <= 20 ? yrs : 0;
+  const rangeMatch = /\b(\d{1,2})\s*(?:-|to|–)\s*(\d{1,2})\s*years?\b/i.exec(str);
+  if (rangeMatch) {
+    const min = Number(rangeMatch[1]);
+    if (Number.isFinite(min) && min >= 0 && min <= 25) {
+      return { min, isRange: true, isFlexible: min <= 2 };
+    }
+  }
+
+  const singleMatch = /\b(\d{1,2})\s*(?:\+|plus|or\s+more)?\s*years?\s+(?:of\s+)?(?:professional\s+|relevant\s+|work\s+|software\s+|industry\s+|engineering\s+|management\s+)?experience\b/i.exec(str);
+  if (singleMatch) {
+    const min = Number(singleMatch[1]);
+    if (Number.isFinite(min) && min >= 0 && min <= 25) {
+      const ctxStart = Math.max(0, singleMatch.index - 35);
+      const prefix = str.slice(ctxStart, singleMatch.index);
+      const isPreferredOnly = /\b(preferred|nice\s+to\s+have|bonus|ideally)\b/i.test(prefix);
+      return { min, isRange: false, isFlexible: isPreferredOnly };
+    }
+  }
+
+  return { min: 0, isRange: false, isFlexible: true };
 }
 
 function estimateCandidateYears(experience = [], internships = []) {
@@ -146,19 +259,67 @@ function estimateCandidateYears(experience = [], internships = []) {
         ? Date.now()
         : Date.parse(String(entry.endDate));
     if (!Number.isNaN(start) && !Number.isNaN(end) && end > start) {
-      totalMonths += Math.min(180, Math.round((end - start) / (30.44 * 86400000)));
-    } else if (entry?.jobTitle) {
+      totalMonths += Math.min(240, Math.round((end - start) / (30.44 * 86400000)));
+    } else if (entry?.jobTitle || entry?.role || entry?.title) {
       totalMonths += 12;
     }
   }
 
-  // Internships count toward early exposure (~0.35 yrs each capped at 1 yr).
   const internList = Array.isArray(internships) ? internships : [];
   if (totalMonths === 0 && internList.length > 0) {
     totalMonths = Math.min(12, internList.length * 4);
   }
 
   return Math.round((totalMonths / 12) * 10) / 10;
+}
+
+/**
+ * Dynamically determines the candidate's career level strictly from their own
+ * experience duration and job titles (never hardcoded for any single user).
+ */
+export function classifyCareerLevel({ estimatedYears = 0, roles = [], headline = '', hasInternships = false } = {}) {
+  const titleBlob = `${headline || ''} ${(roles || []).join(' ')}`;
+
+  if (MANAGER_RE.test(titleBlob) && estimatedYears >= 3) {
+    return CAREER_LEVELS.MANAGER;
+  }
+  if (PRINCIPAL_RE.test(titleBlob) || estimatedYears >= 11) {
+    return CAREER_LEVELS.PRINCIPAL;
+  }
+  if (LEAD_RE.test(titleBlob) || estimatedYears >= 8) {
+    return CAREER_LEVELS.LEAD;
+  }
+  if (estimatedYears >= 5 || (SENIOR_RE.test(titleBlob) && estimatedYears >= 3)) {
+    return CAREER_LEVELS.SENIOR;
+  }
+  if (estimatedYears >= 2.5) {
+    return CAREER_LEVELS.MID_LEVEL;
+  }
+  if (estimatedYears >= 1.2) {
+    return CAREER_LEVELS.JUNIOR;
+  }
+  if (estimatedYears > 0 || hasInternships) {
+    return CAREER_LEVELS.ENTRY_LEVEL;
+  }
+  return CAREER_LEVELS.FRESHER;
+}
+
+/**
+ * Determines a job's seniority level dynamically from its title, metadata, and years required.
+ */
+function classifyJobLevel(job = {}, yearsReq = { min: 0 }) {
+  const title = String(job.title || '');
+  const exp = String(job.experienceLevel || '').toLowerCase();
+
+  if (FRESHER_INTERN_RE.test(title) || exp === 'intern') return CAREER_LEVELS.FRESHER;
+  if (MANAGER_RE.test(title)) return CAREER_LEVELS.MANAGER;
+  if (PRINCIPAL_RE.test(title) || yearsReq.min >= 11) return CAREER_LEVELS.PRINCIPAL;
+  if (LEAD_RE.test(title) || yearsReq.min >= 8) return CAREER_LEVELS.LEAD;
+  if (SENIOR_RE.test(title) || exp === 'senior' || yearsReq.min >= 5) return CAREER_LEVELS.SENIOR;
+  if (exp === 'mid' || yearsReq.min >= 3) return CAREER_LEVELS.MID_LEVEL;
+  if (JUNIOR_RE.test(title) || (yearsReq.min >= 1 && yearsReq.min <= 2)) return CAREER_LEVELS.JUNIOR;
+  if (ENTRY_RE.test(title) || exp === 'entry' || exp === 'fresher') return CAREER_LEVELS.ENTRY_LEVEL;
+  return null; // unspecified
 }
 
 function extractDomainTerms(texts = []) {
@@ -179,11 +340,11 @@ function extractDomainTerms(texts = []) {
 }
 
 /**
- * Extracts a structured, resume-primary candidate representation.
- * Saved resume parsedData is treated as primary, supplemented by verified profile edits.
+ * Extracts a fully dynamic, resume-primary candidate representation scoped
+ * exclusively to the single authenticated user.
  */
 export function extractCandidateProfile(profile = null, resumeParsedData = null) {
-  const skillSet = new Map(); // lower -> display
+  const skillSet = new Map();
   const addSkill = (raw) => {
     const clean = String(raw || '').trim();
     if (!clean || clean.length < 1 || clean.length > 48) return;
@@ -191,12 +352,10 @@ export function extractCandidateProfile(profile = null, resumeParsedData = null)
     if (!skillSet.has(key)) skillSet.set(key, clean);
   };
 
-  // 1. Resume parsed skills (PRIMARY)
   for (const s of resumeParsedData?.skills || []) {
     if (typeof s === 'string') addSkill(s);
     else if (s?.name) addSkill(s.name);
   }
-  // 2. Profile skills (supplementary)
   for (const cat of SKILL_CATEGORIES) {
     for (const s of profile?.skills?.[cat] || []) {
       addSkill(s);
@@ -221,8 +380,8 @@ export function extractCandidateProfile(profile = null, resumeParsedData = null)
     const title = String(entry?.jobTitle || entry?.role || entry?.title || '').trim();
     if (title.length >= 3) roleSet.add(title);
   }
-  if (profile?.headline) roleSet.add(String(profile.headline).trim());
-  if (resumeParsedData?.headline) roleSet.add(String(resumeParsedData.headline).trim());
+  const headline = String(profile?.headline || resumeParsedData?.headline || '').trim();
+  if (headline) roleSet.add(headline);
 
   const summaryText = [resumeParsedData?.summary || '', profile?.summary || '']
     .filter(Boolean)
@@ -236,51 +395,70 @@ export function extractCandidateProfile(profile = null, resumeParsedData = null)
   const eduText = education
     .map((e) => [e?.degree || '', e?.fieldOfStudy || e?.major || '', e?.specialization || ''].join(' '))
     .join(' ');
+  const eduKeywords = extractDomainTerms([eduText]).slice(0, 8);
 
   const roles = Array.from(roleSet).slice(0, 8);
   const skills = Array.from(skillSet.values()).slice(0, 40);
 
-  // Detect candidate role families from actual titles, summary, and skills.
   const roleContextText = `${roles.join(' ')} ${summaryText} ${eduText}`;
   const roleFamilies = detectRoleFamilies(roleContextText);
-  const hasTechEdu = TECH_EDUCATION_RE.test(eduText);
 
-  // Infer software engineering family ONLY if resume clearly lists software/coding skills.
   if (roleFamilies.size === 0 && skills.length > 0) {
     const devSkillHits = skills.filter((s) =>
       /^(javascript|typescript|java|python|react|node\.?js|angular|vue|express|mongodb|sql|postgres|mysql|spring|django|flask|c\+\+|c#|golang|go|kotlin|swift|html|css|next\.?js|git)$/i.test(s)
     ).length;
-    if (devSkillHits >= 2 || hasTechEdu) {
+    if (devSkillHits >= 2) {
       roleFamilies.add('software_engineering');
     }
   }
 
   const estimatedYears = estimateCandidateYears(experience, internships);
-  const isEarlyCareer = estimatedYears < 2;
+  const careerLevel = classifyCareerLevel({
+    estimatedYears,
+    roles,
+    headline,
+    hasInternships: internships.length > 0,
+  });
+  const careerRank = CAREER_LEVEL_RANK[careerLevel] ?? 0;
+  const isEarlyCareer = careerRank <= CAREER_LEVEL_RANK[CAREER_LEVELS.JUNIOR];
+
   const domainTerms = extractDomainTerms([summaryText, ...projectTexts, ...expTexts, eduText]);
-  const hasEvidence = Boolean(skills.length > 0 || roles.length > 0 || domainTerms.length > 0 || hasTechEdu);
-  const fallbackQuery = roles[0] || skills.slice(0, 2).join(' ') || 'software developer';
+  const hasEvidence = Boolean(skills.length > 0 || roles.length > 0 || domainTerms.length > 0 || eduText.trim());
+  const fallbackQuery = roles[0] || skills.slice(0, 2).join(' ') || '';
+
+  const city = String(profile?.personal?.city || '').split(',')[0].trim();
+  const rawLoc = [
+    profile?.personal?.country,
+    profile?.personal?.city,
+    profile?.personal?.state,
+    profile?.personal?.location,
+    resumeParsedData?.location,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const detectedCountries = detectCountryCodes(rawLoc);
+  const countryCode = detectedCountries[0] || '';
 
   return {
     skills,
     roles,
     roleFamilies,
     domainTerms,
-    hasTechEdu,
+    eduKeywords,
+    eduText,
     estimatedYears,
+    careerLevel,
+    careerRank,
     isEarlyCareer,
+    location: { city, countryCode, raw: rawLoc },
     hasEvidence,
     fallbackQuery,
   };
 }
 
-function isIndiaLocation(location = '') {
-  return INDIA_LOCATION_PATTERN.test(String(location || ''));
-}
-
 function extractMandatorySkillsFromDescription(description = '') {
   const str = String(description || '');
-  const section = /(?:required|requirements|must\s+have|qualifications)[:\s-]+([^.\n]{10,220})/i.exec(str);
+  const section = /(?:required|requirements|must\s+have|basic\s+qualifications|qualifications)[:\s-]+([^.\n]{10,240})/i.exec(str);
   if (!section) return [];
   const techTokens = section[1].match(
     /\b(?:javascript|typescript|java|python|golang|rust|ruby|php|swift|kotlin|c\+\+|c#|react|angular|vue|next\.?js|node\.?js|express|django|flask|spring\s*boot|mongodb|postgresql|postgres|mysql|redis|aws|azure|gcp|docker|kubernetes|terraform|graphql|tableau|salesforce|sap|excel|autocad|figma|shopify|wordpress)\b/gi
@@ -289,17 +467,129 @@ function extractMandatorySkillsFromDescription(description = '') {
 }
 
 /**
- * Computes an honest, evidence-backed job relevance score (0–100) using ONLY
- * real candidate resume/profile evidence. Never inflates unrelated roles.
+ * Dynamic HARD ELIGIBILITY GATE tailored to each user's actual career level
+ * (0-yr fresher through 10+ yr Principal / Manager), domain, and country.
  */
-export function scoreJobMatch(job, candidate, { query = '' } = {}) {
+export function evaluateJobEligibility(job, candidate) {
+  const titleText = String(job.title || '');
+  const tags = Array.isArray(job.tags) ? job.tags : Array.isArray(job.skills) ? job.skills : [];
+  const descText = String(job.descriptionExcerpt || '');
+  const fullText = `${titleText} ${tags.join(' ')} ${descText}`;
+
+  const candidateYears = Number(candidate?.estimatedYears) || 0;
+  const candidateRank = Number.isFinite(candidate?.careerRank) ? candidate.careerRank : 0;
+  const careerLevel = candidate?.careerLevel || CAREER_LEVELS.FRESHER;
+  const reasons = [];
+
+  // 1. Dynamic experience & seniority gate across ALL 8 career levels
+  const yearsReq = parseMinimumYearsRequired(fullText);
+  const jobLevel = classifyJobLevel(job, yearsReq);
+  const jobRank = jobLevel ? CAREER_LEVEL_RANK[jobLevel] : null;
+  let experienceFit = 'unknown';
+
+  // Hard mandatory years check scaled to candidate's actual years
+  if (yearsReq.min > 0 && !yearsReq.isFlexible) {
+    const allowedStretch = candidateRank <= 1 ? 1.5 : 2;
+    if (candidateYears + allowedStretch < yearsReq.min) {
+      reasons.push(`Requires ${yearsReq.min}+ years of experience`);
+      return { status: 'not_eligible', experienceFit: 'ineligible', jobLevel, reasons };
+    }
+  }
+
+  if (jobRank !== null) {
+    const gap = jobRank - candidateRank; // positive = job is higher; negative = job is lower
+
+    // Early-career candidates (fresher / entry_level) cannot apply to Senior / SDE II / Lead / Principal / Manager roles
+    if (candidateRank <= CAREER_LEVEL_RANK[CAREER_LEVELS.ENTRY_LEVEL] && jobRank >= CAREER_LEVEL_RANK[CAREER_LEVELS.SENIOR]) {
+      reasons.push('Senior-level role');
+      return { status: 'not_eligible', experienceFit: 'ineligible', jobLevel, reasons };
+    }
+
+    // Any candidate: reject roles 2+ full levels above them
+    if (gap >= 2 && !(candidateLevelAllowsManager(careerLevel) && jobLevel === CAREER_LEVELS.MANAGER)) {
+      reasons.push('Requires higher seniority');
+      return { status: 'not_eligible', experienceFit: 'ineligible', jobLevel, reasons };
+    }
+
+    // Senior/Lead/Principal/Manager (8+ yrs): exclude undergraduate internships & campus fresher roles
+    if (
+      candidateRank >= CAREER_LEVEL_RANK[CAREER_LEVELS.SENIOR] &&
+      jobLevel === CAREER_LEVELS.FRESHER &&
+      FRESHER_INTERN_RE.test(titleText)
+    ) {
+      reasons.push('Entry/internship role below your experience level');
+      return { status: 'not_eligible', experienceFit: 'ineligible', jobLevel, reasons };
+    }
+
+    if (gap === 0 || gap === -1) {
+      experienceFit = 'strong';
+    } else if (gap === 1 || (gap === -2 && candidateRank <= CAREER_LEVEL_RANK[CAREER_LEVELS.MID_LEVEL])) {
+      experienceFit = 'acceptable';
+    } else {
+      experienceFit = 'stretch';
+    }
+  } else {
+    experienceFit = yearsReq.min <= candidateYears + 1 ? 'strong' : 'acceptable';
+  }
+
+  // 2. Role family / domain gate (works for any profession, not just software!)
+  const candidateFamilies =
+    candidate?.roleFamilies instanceof Set ? candidate.roleFamilies : new Set();
+  const jobFamilies = detectRoleFamilies(`${titleText} ${tags.join(' ')}`);
+  if (candidateFamilies.size > 0 && jobFamilies.size > 0) {
+    let compatible = false;
+    for (const jf of jobFamilies) {
+      if (candidateFamilies.has(jf)) {
+        compatible = true;
+        break;
+      }
+      for (const cf of candidateFamilies) {
+        if (COMPATIBLE_FAMILIES[cf]?.has(jf)) {
+          compatible = true;
+          break;
+        }
+      }
+    }
+    if (!compatible) {
+      reasons.push('Unrelated role domain');
+      return { status: 'not_eligible', experienceFit, jobLevel, reasons };
+    }
+  }
+
+  // 3. Dynamic residency / work-authorization gate relative to candidate's actual country
+  const candCountry = String(candidate?.location?.countryCode || '').toUpperCase();
+  if (candCountry) {
+    for (const rule of REGION_AUTH_RESTRICTIONS) {
+      if (rule.re.test(descText) && !rule.codes.includes(candCountry)) {
+        reasons.push('Requires work authorization outside your location');
+        return { status: 'not_eligible', experienceFit, jobLevel, reasons };
+      }
+    }
+  }
+
+  if (jobFamilies.size === 0 && !descText && tags.length === 0) {
+    return { status: 'unknown', experienceFit, jobLevel, reasons: [] };
+  }
+
+  return { status: 'eligible', experienceFit, jobLevel, reasons: [] };
+}
+
+function candidateLevelAllowsManager(level) {
+  return level === CAREER_LEVELS.SENIOR || level === CAREER_LEVELS.LEAD || level === CAREER_LEVELS.MANAGER;
+}
+
+/**
+ * Evidence-based 0–100 relevance scoring separated from hard eligibility.
+ * Works identically for every user independently (fresher through 10+ yr Principal/Manager).
+ */
+export function scoreJobMatch(job, candidate, { query = '', eligibility = null } = {}) {
+  const elig = eligibility || evaluateJobEligibility(job, candidate);
   const skills = Array.isArray(candidate?.skills) ? candidate.skills : [];
   const roles = Array.isArray(candidate?.roles) ? candidate.roles : [];
   const candidateFamilies =
     candidate?.roleFamilies instanceof Set ? candidate.roleFamilies : new Set();
   const domainTerms = Array.isArray(candidate?.domainTerms) ? candidate.domainTerms : [];
-  const estimatedYears = Number(candidate?.estimatedYears) || 0;
-  const isEarlyCareer = Boolean(candidate?.isEarlyCareer);
+  const eduKeywords = Array.isArray(candidate?.eduKeywords) ? candidate.eduKeywords : [];
 
   const tags = Array.isArray(job.tags) ? job.tags : Array.isArray(job.skills) ? job.skills : [];
   const titleText = String(job.title || '');
@@ -307,53 +597,46 @@ export function scoreJobMatch(job, candidate, { query = '' } = {}) {
   const descText = String(job.descriptionExcerpt || '');
   const fullHaystack = `${titleText} ${tagsText} ${descText}`;
 
-  // 1. Strict word-boundary skill matching (up to 48 points)
+  const locInfo = classifyJobLocation(job.location, job.workMode, candidate?.location);
+
+  // 1. Word-boundary skill matching (0–40)
   const matchedSkills = [];
-  let weightedSkillHits = 0;
+  let weightedHits = 0;
   for (const skill of skills) {
     if (matchWholeSkill(titleText, skill)) {
       matchedSkills.push(skill);
-      weightedSkillHits += 1.6;
+      weightedHits += 1.5;
     } else if (matchWholeSkill(tagsText, skill)) {
       matchedSkills.push(skill);
-      weightedSkillHits += 1.25;
+      weightedHits += 1.2;
     } else if (matchWholeSkill(descText, skill)) {
       matchedSkills.push(skill);
-      weightedSkillHits += 0.85;
+      weightedHits += 0.9;
     }
   }
-  const skillDenominator = Math.max(1, Math.min(skills.length, 4));
+  const denom = Math.max(1, Math.min(skills.length, 4));
   const skillScore =
-    skills.length > 0 ? Math.min(48, Math.round((weightedSkillHits / skillDenominator) * 48)) : 0;
+    skills.length > 0 ? Math.min(40, Math.round((weightedHits / denom) * 40)) : 0;
 
-  // 2. Role relevance & family compatibility (up to 28 points)
+  // 2. Role/title relevance (0–24)
   const jobFamilies = detectRoleFamilies(`${titleText} ${tagsText}`);
-  let familyRelation = 'unknown'; // 'exact' | 'compatible' | 'mismatch' | 'unknown'
-  if (candidateFamilies.size > 0 && jobFamilies.size > 0) {
-    let exactHit = false;
-    let compatHit = false;
-    for (const jf of jobFamilies) {
-      if (candidateFamilies.has(jf)) {
-        exactHit = true;
-        break;
-      }
+  let exactFamily = false;
+  let compatFamily = false;
+  for (const jf of jobFamilies) {
+    if (candidateFamilies.has(jf)) exactFamily = true;
+    else {
       for (const cf of candidateFamilies) {
-        if (COMPATIBLE_FAMILIES[cf]?.has(jf)) {
-          compatHit = true;
-        }
+        if (COMPATIBLE_FAMILIES[cf]?.has(jf)) compatFamily = true;
       }
     }
-    familyRelation = exactHit ? 'exact' : compatHit ? 'compatible' : 'mismatch';
   }
 
   let roleScore = 0;
-  let roleMatched = false;
   const titleLower = titleText.toLowerCase();
   for (const role of roles) {
     const cleanRole = role.toLowerCase();
     if (cleanRole.length >= 4 && titleLower.includes(cleanRole)) {
-      roleScore = 28;
-      roleMatched = true;
+      roleScore = 24;
       break;
     }
     const parts = cleanRole
@@ -362,98 +645,68 @@ export function scoreJobMatch(job, candidate, { query = '' } = {}) {
     if (parts.length > 0) {
       const hits = parts.filter((p) => matchWholeSkill(titleText, p)).length;
       if (hits > 0) {
-        const candidateScore = Math.min(24, Math.round((hits / parts.length) * 24));
-        if (candidateScore > roleScore) {
-          roleScore = candidateScore;
-          roleMatched = true;
-        }
+        roleScore = Math.max(roleScore, Math.min(20, Math.round((hits / parts.length) * 20)));
       }
     }
   }
-  if (familyRelation === 'exact' && roleScore < 24) {
-    roleScore = Math.max(roleScore, 24);
-    roleMatched = true;
-  } else if (familyRelation === 'compatible' && roleScore < 14) {
-    roleScore = Math.max(roleScore, 14);
-  }
+  if (exactFamily) roleScore = Math.max(roleScore, 20);
+  else if (compatFamily) roleScore = Math.max(roleScore, 12);
 
-  // 3. Domain / projects / education alignment (up to 14 points)
+  // 3. Projects & domain relevance (0–12)
   let domainHits = 0;
   for (const term of domainTerms) {
-    if (matchWholeSkill(fullHaystack, term)) {
-      domainHits += 1;
-    }
+    if (matchWholeSkill(fullHaystack, term)) domainHits += 1;
   }
-  let domainScore = domainTerms.length > 0 ? Math.min(10, domainHits * 2) : 0;
-  if (candidate?.hasTechEdu && (familyRelation === 'exact' || familyRelation === 'compatible')) {
-    domainScore += 4;
-  }
-  domainScore = Math.min(14, domainScore);
+  const domainScore = domainTerms.length > 0 ? Math.min(12, domainHits * 2) : 0;
 
-  // 4. Experience & seniority fit (up to 10 points)
-  const requiredYears = parseYearsRequired(descText);
-  const isSeniorRole = job.experienceLevel === 'senior' || /\b(staff|principal|architect|director|vp|head\s+of|lead\s+engineer|sr\.?)\b/i.test(titleText);
-  const isJuniorFriendly = ['intern', 'fresher', 'entry'].includes(job.experienceLevel) || /\b(intern|fresher|entry|graduate|junior|associate|trainee)\b/i.test(titleText);
-  let expScore = 0;
-  let experiencePenalty = 0;
+  // 4. Experience compatibility (0–10)
+  const expScore =
+    elig.experienceFit === 'strong'
+      ? 10
+      : elig.experienceFit === 'acceptable'
+        ? 7
+        : elig.experienceFit === 'stretch'
+          ? 3
+          : 0;
 
-  if (requiredYears > 0 && estimatedYears + 1 < requiredYears) {
-    experiencePenalty = Math.min(28, Math.round((requiredYears - estimatedYears) * 6));
-  } else if (isEarlyCareer && isSeniorRole) {
-    experiencePenalty = 24;
-  } else if (isEarlyCareer && isJuniorFriendly) {
-    expScore = 10;
-  } else if (!isEarlyCareer && !isJuniorFriendly) {
-    expScore = 8;
-  } else if (matchedSkills.length > 0 || roleMatched) {
-    expScore = 5;
-  }
+  // 5. Dynamic education compatibility (0–4)
+  const eduMatched =
+    eduKeywords.length > 0 && eduKeywords.some((kw) => matchWholeSkill(fullHaystack, kw));
+  const eduScore = eduMatched || (Boolean(candidate?.eduText?.trim()) && exactFamily) ? 4 : 0;
 
-  // 5. Missing mandatory skills penalty
-  const mandatorySkills = extractMandatorySkillsFromDescription(descText);
-  const missingMandatory = mandatorySkills.filter(
-    (ms) => !skills.some((cs) => matchWholeSkill(cs, ms) || matchWholeSkill(ms, cs))
-  );
-  const mandatoryPenalty =
-    mandatorySkills.length >= 2 && missingMandatory.length > 0
-      ? Math.min(22, Math.round((missingMandatory.length / mandatorySkills.length) * 20))
-      : 0;
+  // 6. Dynamic location preference (0–10 — only when role is genuinely relevant)
+  const baseScore = skillScore + roleScore + domainScore + expScore + eduScore;
+  const locationScore = baseScore >= 18 ? locInfo.locationScore : 0;
 
-  let score = skillScore + roleScore + domainScore + expScore - experiencePenalty - mandatoryPenalty;
+  let score = baseScore + locationScore;
 
-  // Explicit user search query contributes modest boost when matched
+  // Explicit search query modest boost
   const qTerms = String(query || '')
     .toLowerCase()
     .split(/\s+/)
     .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
-  if (qTerms.length > 0 && query) {
+  if (qTerms.length > 0 && query && elig.status !== 'not_eligible') {
     const qHits = qTerms.filter((t) => matchWholeSkill(fullHaystack, t)).length;
-    if (qHits > 0 && familyRelation !== 'mismatch') {
-      score += Math.min(10, Math.round((qHits / qTerms.length) * 10));
+    if (qHits > 0) {
+      score += Math.min(8, Math.round((qHits / qTerms.length) * 8));
     }
   }
 
-  // Hard penalty for unrelated job domains (e.g. Nurse/Accountant/Sales for a Software Developer)
-  if (familyRelation === 'mismatch' && matchedSkills.length <= 1) {
+  // Missing all listed mandatory skills lowers score honestly without hiding compatible tech roles
+  const mandatorySkills = extractMandatorySkillsFromDescription(descText);
+  const missingMandatory = mandatorySkills.filter(
+    (ms) => !skills.some((cs) => matchWholeSkill(cs, ms) || matchWholeSkill(ms, cs))
+  );
+  if (mandatorySkills.length >= 2 && missingMandatory.length === mandatorySkills.length) {
+    score = Math.min(score, 32);
+  }
+
+  if (elig.status === 'not_eligible') {
+    score = Math.min(score, 25);
+  } else if (matchedSkills.length === 0 && roleScore === 0 && domainHits < 2) {
     score = Math.min(score, 12);
-  } else if (familyRelation === 'mismatch') {
-    score = Math.min(score, 26);
-  }
-
-  // Cap clearly senior/over-leveled roles for early-career candidates
-  if (isEarlyCareer && isSeniorRole) {
-    score = Math.min(score, 28);
-  }
-
-  // Modest India tie-breaker ONLY for genuinely relevant roles (never inflates irrelevant jobs!)
-  const indiaMatch = isIndiaLocation(job.location);
-  if (indiaMatch && score >= 30) {
-    score += 4;
-  }
-
-  // Ensure a job with zero skill AND zero role relevance never gets a misleading match score
-  if (matchedSkills.length === 0 && !roleMatched && domainHits < 2) {
-    score = Math.min(score, 10);
+  } else if (matchedSkills.length === 0 && (exactFamily || compatFamily)) {
+    score = Math.min(score, 34);
   }
 
   score = Math.max(0, Math.min(100, Math.round(score)));
@@ -461,24 +714,38 @@ export function scoreJobMatch(job, candidate, { query = '' } = {}) {
   const reasonParts = [];
   if (matchedSkills.length > 0) {
     reasonParts.push(`Matches ${matchedSkills.slice(0, 3).join(', ')}`);
-  } else if (roleMatched) {
+  } else if (exactFamily) {
     reasonParts.push('Aligns with your role');
   }
-  if (isEarlyCareer && isJuniorFriendly && score >= 30) {
-    reasonParts.push('Early-career fit');
-  } else if (isEarlyCareer && isSeniorRole) {
-    reasonParts.push('Requires more experience');
-  } else if (missingMandatory.length > 0 && mandatoryPenalty >= 10) {
-    reasonParts.push(`Missing ${missingMandatory.slice(0, 2).join(', ')}`);
+  if (elig.experienceFit === 'strong' && score >= 30) {
+    reasonParts.push(`${formatCareerLevelLabel(candidate?.careerLevel)} fit`);
+  } else if (elig.status === 'not_eligible' && elig.reasons[0]) {
+    reasonParts.push(elig.reasons[0]);
   }
 
   return {
+    eligibility: elig,
+    locationRegion: locInfo.region,
+    isIndia: locInfo.isIndia,
+    normalizedLocation: locInfo.normalizedLabel,
     matchScore: score,
     matchedSkills: matchedSkills.slice(0, 6),
-    missingSkills: missingMandatory.slice(0, 4),
-    roleFamilyMatch: familyRelation,
     matchReason: reasonParts.join(' · ') || '',
   };
+}
+
+function formatCareerLevelLabel(level = '') {
+  switch (level) {
+    case CAREER_LEVELS.FRESHER: return 'Fresher';
+    case CAREER_LEVELS.ENTRY_LEVEL: return 'Entry-level';
+    case CAREER_LEVELS.JUNIOR: return 'Junior';
+    case CAREER_LEVELS.MID_LEVEL: return 'Mid-level';
+    case CAREER_LEVELS.SENIOR: return 'Senior';
+    case CAREER_LEVELS.LEAD: return 'Lead';
+    case CAREER_LEVELS.PRINCIPAL: return 'Principal';
+    case CAREER_LEVELS.MANAGER: return 'Manager';
+    default: return 'Role';
+  }
 }
 
 function normalizeOutJob(raw, scoreInfo, skillBaseCount) {
@@ -487,7 +754,7 @@ function normalizeOutJob(raw, scoreInfo, skillBaseCount) {
     title: raw.title,
     company: raw.company,
     companyLogo: raw.companyLogo || '',
-    location: raw.location || 'Unspecified',
+    location: scoreInfo.normalizedLocation || raw.location || 'Unspecified',
     workMode: raw.workMode || 'unknown',
     jobType: raw.jobType || '',
     experienceLevel: raw.experienceLevel || 'unknown',
@@ -502,9 +769,11 @@ function normalizeOutJob(raw, scoreInfo, skillBaseCount) {
     tags: Array.isArray(raw.skills) && raw.skills.length > 0 ? raw.skills : raw.tags || [],
     descriptionExcerpt: raw.descriptionExcerpt || '',
     status: raw.status || 'active',
+    eligibility: scoreInfo.eligibility,
+    isIndia: scoreInfo.isIndia,
+    locationRegion: scoreInfo.locationRegion,
     matchScore: scoreInfo.matchScore,
     matchedSkills: scoreInfo.matchedSkills,
-    missingSkills: scoreInfo.missingSkills || [],
     matchReason: scoreInfo.matchReason,
     skillBaseCount,
   };
@@ -553,9 +822,10 @@ function matchesFilters(job, filters, nowMs) {
 }
 
 /**
- * Discovers REAL active job openings strictly matched against the user's uploaded
- * resume and saved profile. Applies identical matching logic to both API-discovered
- * and browser-discovered jobs. Returns fewer results rather than unrelated filler.
+ * Discovers REAL active worldwide job openings dynamically tailored to the
+ * authenticated user's own uploaded resume and saved profile.
+ * Never caches or shares candidate profiles across users; recalculates fresh
+ * on every call so resume/profile edits take effect immediately.
  */
 export async function discoverJobsForUser(
   {
@@ -569,7 +839,8 @@ export async function discoverJobsForUser(
     source = '',
     postedWithinDays = 0,
     tab = 'for_you',
-    limit = 30,
+    page = 1,
+    limit = 40,
   },
   {
     ProfileModel = ProfessionalProfile,
@@ -582,19 +853,21 @@ export async function discoverJobsForUser(
 ) {
   assertDatabaseConnected();
 
+  // Always read the requesting user's own profile & resume fresh (zero cross-user reuse).
   const [profileDoc, resumeDoc] = await Promise.all([
     ProfileModel.findOne({ userId }).lean(),
     ResumeModel.findOne({ userId }).lean(),
   ]);
 
   const candidate = extractCandidateProfile(profileDoc, resumeDoc?.parsedData || null);
-  const safeLimit = Math.min(50, Math.max(5, Number(limit) || 30));
+  const safeLimit = Math.min(60, Math.max(5, Number(limit) || 40));
+  const safePage = Math.max(1, Number(page) || 1);
   const skillBaseCount = Math.min(candidate.skills.length, 4);
   const nowMs = Date.now();
 
   let rawCandidates = [];
   let sources = [];
-  let totalAvailable = 0;
+  let totalCatalog = 0;
 
   let catalogCount = 0;
   if (!preferLiveOnly && typeof JobModel?.countDocuments === 'function') {
@@ -609,14 +882,28 @@ export async function discoverJobsForUser(
   }
 
   if (catalogCount > 0) {
-    rawCandidates = await JobModel.find({
+    totalCatalog = catalogCount;
+    const baseFilter = {
       status: 'active',
       $or: [{ closesAt: null }, { closesAt: { $gt: new Date(nowMs) } }],
-    })
-      .sort({ postedAt: -1 })
-      .limit(1200)
-      .lean();
-    totalAvailable = catalogCount;
+    };
+    const [indiaDocs, globalDocs] = await Promise.all([
+      JobModel.find({
+        ...baseFilter,
+        location: { $regex: INDIA_CATALOG_REGEX },
+      })
+        .sort({ postedAt: -1 })
+        .limit(2500)
+        .lean(),
+      JobModel.find({
+        ...baseFilter,
+        location: { $not: { $regex: INDIA_CATALOG_REGEX } },
+      })
+        .sort({ postedAt: -1 })
+        .limit(2500)
+        .lean(),
+    ]);
+    rawCandidates = [...indiaDocs, ...globalDocs];
 
     const bySrc = new Map();
     for (const j of rawCandidates) {
@@ -639,16 +926,14 @@ export async function discoverJobsForUser(
       const out = settled[i];
       if (out.status === 'fulfilled') {
         const list = Array.isArray(out.value?.jobs) ? out.value.jobs : [];
-        const avail = Number(out.value?.totalAvailable) || list.length;
         sources.push({
           id: a.id,
           name: a.name,
           ok: true,
           count: list.length,
-          totalAvailable: avail,
+          totalAvailable: Number(out.value?.totalAvailable) || list.length,
           isOfficialAts: Boolean(a.isOfficialAts),
         });
-        totalAvailable += avail;
         rawCandidates.push(...list);
       } else {
         sources.push({
@@ -662,6 +947,7 @@ export async function discoverJobsForUser(
         });
       }
     }
+    totalCatalog = rawCandidates.length;
   }
 
   // Deduplicate across API + browser sources, preferring official ATS links over aggregators.
@@ -682,9 +968,12 @@ export async function discoverJobsForUser(
   }
 
   const queryTrimmed = String(query || '').trim();
+  const locationTrimmed = String(location || '').trim();
+  const enforceEligibility = candidate.hasEvidence && !queryTrimmed;
+
   const filters = {
     queryLower: queryTrimmed.toLowerCase(),
-    location: String(location || '').trim().toLowerCase(),
+    location: locationTrimmed.toLowerCase(),
     workMode: String(workMode || '').trim().toLowerCase(),
     experienceLevel: String(experienceLevel || '').trim().toLowerCase(),
     jobType: String(jobType || '').trim().toLowerCase(),
@@ -693,20 +982,28 @@ export async function discoverJobsForUser(
     postedWithinDays: Math.max(0, Number(postedWithinDays) || 0),
   };
 
-  // Strict relevance gate: when candidate has resume/profile data and the user is NOT
-  // manually searching a specific keyword, omit unrelated jobs (< 25) instead of padding.
-  const enforceStrictRelevance = candidate.hasEvidence && !queryTrimmed;
-
-  const scoredAll = [];
+  const eligiblePool = [];
+  let rejectedIneligible = 0;
   for (const raw of bestByKey.values()) {
-    const scoreInfo = scoreJobMatch(raw, candidate, { query: queryTrimmed });
+    const eligibility = evaluateJobEligibility(raw, candidate);
+    const scoreInfo = scoreJobMatch(raw, candidate, { query: queryTrimmed, eligibility });
     const normalized = normalizeOutJob(raw, scoreInfo, skillBaseCount);
+
     if (!matchesFilters(normalized, filters, nowMs)) continue;
-    if (enforceStrictRelevance && normalized.matchScore < 25) continue;
-    scoredAll.push(normalized);
+
+    if (enforceEligibility && eligibility.status === 'not_eligible') {
+      rejectedIneligible += 1;
+      continue;
+    }
+
+    if (enforceEligibility && normalized.matchScore < 10) {
+      continue;
+    }
+
+    eligiblePool.push(normalized);
   }
 
-  const closingSoonPool = scoredAll
+  const closingSoonPool = eligiblePool
     .filter((j) => {
       if (!j.closesAt) return false;
       const diff = Date.parse(j.closesAt) - nowMs;
@@ -714,18 +1011,22 @@ export async function discoverJobsForUser(
     })
     .sort((a, b) => Date.parse(a.closesAt) - Date.parse(b.closesAt));
 
-  const topMatchesPool = scoredAll
+  const topMatchesPool = eligiblePool
     .filter((j) => j.matchScore >= 55)
     .sort((a, b) => b.matchScore - a.matchScore);
 
-  const latestPool = [...scoredAll].sort((a, b) => {
+  const latestPool = [...eligiblePool].sort((a, b) => {
     const tA = a.postedAt ? Date.parse(a.postedAt) : 0;
     const tB = b.postedAt ? Date.parse(b.postedAt) : 0;
     return (Number.isNaN(tB) ? 0 : tB) - (Number.isNaN(tA) ? 0 : tA);
   });
 
-  const forYouPool = [...scoredAll].sort((a, b) => {
+  const forYouPool = [...eligiblePool].sort((a, b) => {
     if (b.matchScore !== a.matchScore) return b.matchScore - a.matchScore;
+    if (a.eligibility?.experienceFit !== b.eligibility?.experienceFit) {
+      const rank = { strong: 3, acceptable: 2, stretch: 1, unknown: 0, ineligible: -1 };
+      return (rank[b.eligibility?.experienceFit] || 0) - (rank[a.eligibility?.experienceFit] || 0);
+    }
     if (b.isOfficialAts !== a.isOfficialAts) return b.isOfficialAts ? 1 : -1;
     const tA = a.postedAt ? Date.parse(a.postedAt) : 0;
     const tB = b.postedAt ? Date.parse(b.postedAt) : 0;
@@ -737,20 +1038,34 @@ export async function discoverJobsForUser(
   else if (tab === 'closing_soon') selectedPool = closingSoonPool;
   else if (tab === 'top_matches') selectedPool = topMatchesPool;
 
+  const startIdx = (safePage - 1) * safeLimit;
+  const pageJobs = selectedPool.slice(startIdx, startIdx + safeLimit);
+
   return {
     queryUsed: queryTrimmed || candidate.fallbackQuery,
     derivedSkills: candidate.skills.slice(0, 10),
     derivedRoles: candidate.roles,
+    candidateCareerLevel: candidate.careerLevel,
+    candidateEstimatedYears: candidate.estimatedYears,
     sources,
     sourceRegistry: SOURCE_REGISTRY,
+    page: safePage,
+    limit: safeLimit,
+    hasMore: startIdx + pageJobs.length < selectedPool.length,
     totalFound: selectedPool.length,
-    totalAvailable: scoredAll.length,
+    totalAvailable: eligiblePool.length,
+    totalEligible: eligiblePool.length,
+    totalCatalog,
+    filterStats: {
+      rejectedIneligible,
+      indiaOnlyDefault: false,
+    },
     categoryCounts: {
       forYou: forYouPool.length,
       latest: latestPool.length,
       closingSoon: closingSoonPool.length,
       topMatches: topMatchesPool.length,
     },
-    jobs: selectedPool.slice(0, safeLimit),
+    jobs: pageJobs,
   };
 }
