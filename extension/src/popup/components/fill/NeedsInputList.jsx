@@ -8,6 +8,7 @@ export default function NeedsInputList({
   busyFieldId = null,
   onInlineFill,
   onHighlightField,
+  onDownloadResume,
 }) {
   const [drafts, setDrafts] = useState({});
   const [saveFlags, setSaveFlags] = useState({});
@@ -97,11 +98,23 @@ export default function NeedsInputList({
               </div>
 
               {item.attentionKind === 'resume_upload' && (
-                <p className="mt-1 text-[10px] text-slate-600">
-                  {hasUploadedResume
-                    ? 'Resume saved in Autofy — select the local file manually on the page.'
-                    : 'Upload a resume in Profile, then select the file manually on the page.'}
-                </p>
+                <div className="mt-1 space-y-1.5">
+                  <p className="text-[10px] text-slate-600">
+                    {hasUploadedResume
+                      ? 'Resume saved in Autofy — select the local file manually on the page.'
+                      : 'Upload a resume in Profile, then select the file manually on the page.'}
+                  </p>
+                  {hasUploadedResume && onDownloadResume && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={onDownloadResume}
+                      className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10px] font-medium text-indigo-700 transition hover:bg-indigo-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
+                    >
+                      Download saved resume
+                    </button>
+                  )}
+                </div>
               )}
 
               {reasonId && (

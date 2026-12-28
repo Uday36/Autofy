@@ -14,9 +14,13 @@
     "check:extension": "npm run check --prefix extension",
     "test:server": "npm test --prefix server",
     "test:extension": "npm test --prefix extension",
+    "test:e2e": "playwright test",
     "check": "npm run check:server && npm run check:extension"
   },
   "engines": {
     "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
   }
 }

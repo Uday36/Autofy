@@ -256,7 +256,13 @@ function isNativeComboboxInput(el, inputType) {
   if (el.getAttribute?.('list')) return false;
   const role = String(el.getAttribute?.('role') || '').toLowerCase();
   const ariaAuto = String(el.getAttribute?.('aria-autocomplete') || '').toLowerCase();
-  return role === 'combobox' || ariaAuto === 'list' || ariaAuto === 'both';
+  if (role === 'combobox' || ariaAuto === 'list' || ariaAuto === 'both') return true;
+  // Lever's location autocomplete (`#location-input.location-input`) clears free-typed text
+  // unless an autocomplete suggestion is chosen manually.
+  const idAttr = String(el.getAttribute?.('id') || '').toLowerCase();
+  const cls = String(el.getAttribute?.('class') || '').toLowerCase();
+  if (idAttr === 'location-input' && cls.includes('location-input')) return true;
+  return false;
 }
 
 const SR_ONLY_CLASS_REGEX = /\b(?:sr-only|visually-hidden|screen-reader-text|a11y-hidden|offscreen)\b/i;

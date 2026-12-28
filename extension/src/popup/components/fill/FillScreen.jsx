@@ -19,6 +19,7 @@ import {
 import { sanitizeStepUrl } from '../../../content/multipage/stepDetector.js';
 import {
   createAnswerMemory,
+  downloadResumeFile,
   fetchAnswerMemories,
   generateApplicationAnswers,
 } from '../../../services/api.js';
@@ -1129,6 +1130,28 @@ export default function FillScreen({
     }
   };
 
+  const handleDownloadSavedResume = async () => {
+    setErrorMessage('');
+    const res = await downloadResumeFile();
+    if (!res.ok) {
+      if (res.status === 401 && onUnauthorized) {
+        onUnauthorized(res.error);
+        return;
+      }
+      setErrorMessage(res.error || 'Could not download your saved resume.');
+      return;
+    }
+    const url = URL.createObjectURL(res.blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = res.fileName || resume?.originalFileName || 'resume.pdf';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setInfoMessage(`Downloaded ${anchor.download} — select it in the Resume upload field on the page.`);
+  };
+
   const handleHighlightField = async (fieldId) => {
     const targetTabId = activeTabIdRef.current;
     if (!targetTabId) return;
@@ -1659,6 +1682,7 @@ export default function FillScreen({
           busyFieldId={busyFieldId}
           onInlineFill={handleInlineFill}
           onHighlightField={handleHighlightField}
+          onDownloadResume={handleDownloadSavedResume}
         />
       )}
 

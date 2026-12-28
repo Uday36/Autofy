@@ -97,6 +97,8 @@ const AI_ELIGIBLE_FIELD_TYPES = new Set([
 
 const AI_EXCLUDED_SOURCES = new Set([
   'resume_upload',
+  'resume_autofill_helper',
+  'other_file_upload',
   'legal_declaration',
   'manual_only_question',
   'unstable_locator',
@@ -250,6 +252,12 @@ export function buildDirectAutofillPayload(plan = [], { allowAiAnswers = false }
 function classifyAttentionBadge(item, outcomeEntry) {
   if (outcomeEntry?.outcome === FILL_OUTCOME.FAILED_VERIFICATION) {
     return { label: 'Failed', tone: 'rose', kind: 'failed' };
+  }
+  if (item.matchSource === 'resume_autofill_helper') {
+    return { label: 'Shortcut', tone: 'slate', kind: 'resume_helper' };
+  }
+  if (item.matchSource === 'other_file_upload') {
+    return { label: 'File', tone: 'slate', kind: 'other_file' };
   }
   if (item.matchSource === 'resume_upload' || item.type === 'file') {
     return { label: 'Upload', tone: 'indigo', kind: 'resume_upload' };

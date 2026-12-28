@@ -126,6 +126,29 @@ describe('Auto Apply live job discovery service', () => {
     })
   );
 
+  it(
+    'returns clean Non-JSON error when an upstream job API serves HTML (e.g. WAF block)',
+    withConnectedDb(async () => {
+      const result = await discoverJobsForUser(
+        { userId: '507f1f77bcf86cd799439011' },
+        {
+          ProfileModel: { findOne: () => ({ lean: async () => null }) },
+          ResumeModel: { findOne: () => ({ lean: async () => null }) },
+          fetchImpl: async () => ({
+            ok: true,
+            status: 200,
+            headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'text/html; charset=UTF-8' : null) },
+            json: async () => {
+              throw new Error('Should not parse HTML');
+            },
+          }),
+        }
+      );
+      assert.deepEqual(result.jobs, []);
+      assert.equal(result.sources.every((s) => s.error === 'Non-JSON response'), true);
+    })
+  );
+
   it('protects /api/jobs/discover with 401 authentication', async () => {
     const app = createApp();
     const server = http.createServer(app);

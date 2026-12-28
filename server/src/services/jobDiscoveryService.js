@@ -126,11 +126,18 @@ async function fetchJsonWithTimeout(url, fetchImpl) {
   try {
     const res = await fetchImpl(url, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'AutofyJobAssistant/1.0',
+      },
       signal: controller.signal,
     });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
+    }
+    const contentType = String(res.headers?.get?.('content-type') || '');
+    if (contentType && !contentType.toLowerCase().includes('json')) {
+      throw new Error('Non-JSON response');
     }
     return await res.json();
   } finally {
@@ -168,7 +175,7 @@ async function fetchArbeitnowJobs(fetchImpl) {
   const data = await fetchJsonWithTimeout(url, fetchImpl);
   const raw = Array.isArray(data?.data) ? data.data : [];
   return raw
-    .slice(0, 60)
+    .slice(0, 300)
     .map((item) => {
       const applyUrl = sanitizeHttpUrl(item.url);
       if (!applyUrl || !item.title || !item.company_name) return null;

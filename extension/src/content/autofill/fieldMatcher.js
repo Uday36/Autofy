@@ -107,6 +107,9 @@ const MATCH_RULES = [
     confidence: 0.93,
     test: (probe) =>
       isCandidateNameProbe(probe) &&
+      !/\b(?:pronunciation|pronounce|phonetic|nickname|alias|maiden|meaning|origin|how\s+do\s+you\s+pronounce)\b/.test(
+        probe
+      ) &&
       /\bfull\s*name\b|\byour\s*name\b|\bcandidate\s*name\b|\bapplicant\s*name\b|^name\b|\bid\s*name\b/.test(
         probe
       ),
@@ -384,8 +387,24 @@ export function buildAutofillPlan({
       continue;
     }
 
-    // 1. Resume upload file inputs are ALWAYS manual_action_required.
+    // 1. File uploads are ALWAYS manual_action_required. Strictly distinguish primary
+    // resume uploads from optional parser shortcuts and unrelated documents (Transcript,
+    // ID Proof, Cover Letter, Portfolio, etc.) so users never attach the wrong file.
     if (field.type === 'file' || field.category === FIELD_CATEGORIES.RESUME_UPLOAD) {
+      const isPrimaryResume =
+        field.category === FIELD_CATEGORIES.RESUME_UPLOAD && !field.isAutofillHelperFile;
+      const matchSource = field.isAutofillHelperFile
+        ? 'resume_autofill_helper'
+        : isPrimaryResume
+          ? 'resume_upload'
+          : 'other_file_upload';
+      const reason = field.isAutofillHelperFile
+        ? 'Optional resume-parser shortcut — use the required Resume upload field instead.'
+        : isPrimaryResume
+          ? hasUploadedResume
+            ? 'Your resume is saved in Autofy, but browsers require selecting local files manually.'
+            : 'Upload a resume in Autofy, then select the file manually on this form.'
+          : 'Non-resume file upload — select the requested document manually on this form.';
       items.push({
         fieldId: field.id,
         label: field.label,
@@ -395,15 +414,11 @@ export function buildAutofillPlan({
         status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
         proposedValue: '',
         currentValue: field.currentValue || '',
-        matchSource: 'resume_upload',
-        confidence: 0.96,
+        matchSource,
+        confidence: isPrimaryResume ? 0.96 : 0,
         approved: false,
         allowOverwrite: false,
-        reason: field.isAutofillHelperFile
-          ? 'Optional resume-parser shortcut — use the required Resume upload field instead.'
-          : hasUploadedResume
-            ? 'Your resume is saved in Autofy, but browsers require selecting local files manually.'
-            : 'Upload a resume in Autofy, then select the file manually on this form.',
+        reason,
       });
       continue;
     }

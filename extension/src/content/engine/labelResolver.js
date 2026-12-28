@@ -2,7 +2,7 @@ function cleanText(raw, maxLength = 160) {
   return String(raw || '')
     .replace(/[\x00-\x1f\x7f]/g, ' ')
     .replace(/\s+/g, ' ')
-    .replace(/\s*\*+\s*$/g, '')
+    .replace(/\s*[*✱]+\s*$/g, '')
     .trim()
     .slice(0, maxLength);
 }
@@ -16,6 +16,44 @@ function escapeCssIdentifier(id) {
 
 function getLabelTextFromElement(node) {
   if (!node) return '';
+  // If a wrapping <label> contains a dedicated Lever/ATS label child (.application-label)
+  // or nested <select>/<button>/status nodes, prefer the clean label heading text rather
+  // than concatenating option lists or hidden "Analyzing resume... / Loading" status strings.
+  const nestedHeader = node.querySelector?.(
+    ':scope > .application-label, :scope > .label, :scope > span.text, :scope > div.text'
+  );
+  if (nestedHeader?.textContent) {
+    const cleanNested = cleanText(nestedHeader.textContent);
+    if (cleanNested) return cleanNested;
+  }
+
+  // Strip trailing <select>/status child text when wrapping a control directly in <label>.
+  if (node.childNodes && node.childNodes.length > 0 && node.querySelector?.('select, input, textarea')) {
+    const parts = [];
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) {
+        const t = String(child.textContent || '').trim();
+        if (t) parts.push(t);
+      } else if (child.nodeType === 1) {
+        const tag = String(child.tagName || '').toLowerCase();
+        const cls = String(child.className || '').toLowerCase();
+        if (
+          tag === 'select' ||
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'option' ||
+          /\b(?:dropdown|menu|popup|error|loading|status|spinner|results|resume-upload|analyze)\b/.test(cls)
+        ) {
+          continue;
+        }
+        const t = String(child.textContent || '').trim();
+        if (t && t.length <= 120) parts.push(t);
+      }
+    }
+    const combined = cleanText(parts.join(' '));
+    if (combined) return combined;
+  }
+
   return cleanText(node.textContent || node.innerText || '');
 }
 

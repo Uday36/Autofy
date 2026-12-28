@@ -202,4 +202,43 @@ describe('Cross-ATS compatibility matrix (fixture tests — NOT live browser run
     assert.match(plan.find((p) => p.fieldId === 'id:f_auto').reason, /Optional resume-parser shortcut/);
     assert.equal(scan.unsupportedFields.some((u) => u.role === 'button-group' && u.label === 'Based in US timezone?'), true);
   });
+
+  it('prevents real live Palantir Lever regressions: Name Pronunciation, wrapping label noise, favorite project & location autocomplete', () => {
+    // 1. "Name Pronunciation | How do you pronounce your name?" must NOT match personal.fullName.
+    // 2. "What has been your favorite project or proudest accomplishment? Why?" must route to open_ended_question.
+    const plan = buildAutofillPlan({
+      profile: {
+        personal: { fullName: 'Aarav Test', email: 'a@example.com' },
+        projects: [{ name: 'Autofy', description: 'Built extension.' }],
+      },
+      fields: [
+        { id: 'name:pronounce', label: 'Name Pronunciation | How do you pronounce your name?', type: 'text' },
+        { id: 'name:fav_proj', label: 'What has been your favorite project or proudest accomplishment? Why?', type: 'textarea' },
+        { id: 'id:location-input', label: 'Current location', type: 'text', isCombobox: true },
+        { id: 'id:transcript', label: 'Upload Official Transcript', type: 'file', category: 'unknown' },
+        { id: 'id:cv', label: 'Resume/CV', type: 'file', category: 'resume_upload' },
+      ],
+    });
+    const byId = Object.fromEntries(plan.map((p) => [p.fieldId, p]));
+    assert.notEqual(byId['name:pronounce'].matchSource, 'personal.fullName');
+    assert.equal(byId['name:fav_proj'].matchSource, 'open_ended_question');
+    assert.equal(byId['id:location-input'].matchSource, 'custom_combobox');
+    assert.equal(byId['id:location-input'].status, 'manual_action_required');
+    assert.equal(byId['id:transcript'].matchSource, 'other_file_upload');
+    assert.equal(byId['id:cv'].matchSource, 'resume_upload');
+
+    // 3. Lever heavy asterisk ✱ is stripped cleanly from labels and wrapping <label> ignores nested <select> options.
+    const statusDiv = createNode('div', { class: 'status-msg' }, { textContent: 'Analyzing resume...' });
+    const innerSelect = createNode('select', {}, { textContent: 'Select ... Veteran Not veteran' });
+    const wrappedLabel = createNode('label', {}, { children: [statusDiv, innerSelect] });
+    wrappedLabel.childNodes = [
+      { nodeType: 3, textContent: 'Veteran status ✱' },
+      { nodeType: 1, tagName: 'DIV', className: 'status-msg', textContent: 'Analyzing resume...' },
+      { nodeType: 1, tagName: 'SELECT', className: '', textContent: 'Select ... Veteran Not veteran' },
+    ];
+    const targetInput = createNode('input', { type: 'text' });
+    targetInput.parentElement = wrappedLabel;
+    const resolved = resolveFieldLabel(targetInput, { querySelector: () => null, getElementById: () => null });
+    assert.equal(resolved.label, 'Veteran status');
+  });
 });

@@ -29,6 +29,14 @@ server/storage/
 Thumbs.db
 Desktop.ini
 
+# Playwright E2E test artifacts
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+.playwright/
+e2e/.auth/
+
 # Logs and temp files
 *.log
 tmp/

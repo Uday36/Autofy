@@ -114,6 +114,7 @@ export const OPEN_ENDED_QUESTION_PATTERNS = new RegExp(
     '\\bwhy\\s+(?:should\\s+we\\s+hire|are\\s+you\\s+(?:a\\s+good\\s+fit|interested|applying|the\\s+right)|do\\s+you\\s+want\\s+to\\s+(?:join|work)|this\\s+(?:role|company|position|job))\\b',
     '\\btell\\s+(?:me|us)\\s+about\\s+(?:yourself|your\\s+[a-z0-9\\s]{0,30}(?:background|experience|projects?|work|skills?|achievements?)|a\\s+project)\\b',
     '\\bshare\\s+(?:details\\s+about|more\\s+about)\\s+your\\s+(?:experience|projects?|background|work)\\b',
+    '\\bfavorite\\s+project\\b|\\bproudest\\s+accomplishment\\b',
     '\\bwhat\\s+makes\\s+you\\s+(?:suitable|unique|stand\\s+out|a\\s+good\\s+fit|a\\s+great\\s+candidate|the\\s+best)\\b',
     '\\bdescribe\\s+(?:your\\s+)?(?:relevant\\s+experience|a\\s+project|a\\s+challenge|your\\s+contribution|a\\s+time\\s+when)\\b',
     '\\bwalk\\s+(?:me|us)\\s+through\\s+(?:your|a)\\b',
