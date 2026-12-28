@@ -8,6 +8,7 @@ import { createApp } from '../src/app.js';
 import {
   buildMimeMessageWithAttachment,
   createGmailDraft,
+  extractContactEmailsFromText,
   generateApplicationEmail,
 } from '../src/services/applicationEmailService.js';
 import {
@@ -175,6 +176,53 @@ describe('Auto Email service, MIME builder, Gmail draft & auth guards', () => {
       assert.equal(draftRes.gmailDraftUrl, 'https://mail.google.com/mail/#drafts');
     })
   );
+
+  it('extracts real contact emails verbatim, ignores noreply/hallucinations, and supports multiple recipients', withConnectedDb(async () => {
+    const found = extractContactEmailsFromText(
+      'Send CV to careers@acme.com or dev@acme.com. Do not reply to noreply@acme.com. Logo banner@2x.png.'
+    );
+    assert.deepEqual(found, ['careers@acme.com', 'dev@acme.com']);
+
+    assert.equal(
+      generateApplicationEmailSchema.safeParse({
+        recipientEmails: ['hr@acme.com', 'lead@acme.com'],
+        jobDescription: 'Hiring a Backend Engineer. Reach out directly.',
+      }).success,
+      true
+    );
+
+    const emailRes = await generateApplicationEmail(
+      {
+        userId: '507f1f77bcf86cd799439011',
+        jobDescription: 'Hiring Backend Developer at Acme Corp. Email hr@acme.com with CV.',
+      },
+      {
+        ProfileModel: { findOne: () => ({ lean: async () => ({ personal: { fullName: 'Sam Lee' }, skills: { technical: ['Node.js'] } }) }) },
+        ResumeModel: {
+          findOne: () => ({
+            select() { return this; },
+            lean: async () => null,
+          }),
+        },
+        aiRunner: async () => ({
+          provider: 'gemini',
+          model: 'gemini-3.5-flash-lite',
+          subject: 'Application: Backend Developer',
+          body: 'Hi Acme team, I built Node.js APIs and would love to be considered.',
+          extractedJobTitle: 'Backend Developer',
+          extractedCompanyName: 'Acme Corp',
+          extractedRecipientEmails: ['hr@acme.com', 'hallucinated@acme.com'],
+          evidenceSources: ['profile.skills'],
+          warnings: [],
+        }),
+      }
+    );
+
+    assert.deepEqual(emailRes.extracted.recipientEmails, ['hr@acme.com']);
+    assert.deepEqual(emailRes.resolvedRecipients, ['hr@acme.com']);
+    assert.equal(emailRes.extracted.companyName, 'Acme Corp');
+    assert.equal(emailRes.extracted.jobTitle, 'Backend Developer');
+  }));
 
   it('protects Auto Email endpoints with 401 authentication', async () => {
     const app = createApp();

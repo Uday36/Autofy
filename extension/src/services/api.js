@@ -665,14 +665,47 @@ export function createGmailDraft(payload) {
   });
 }
 
-export function discoverJobs({ query = '', location = '', limit = 20 } = {}) {
+export function discoverJobs({
+  query = '',
+  location = '',
+  workMode = '',
+  experienceLevel = '',
+  jobType = '',
+  company = '',
+  source = '',
+  postedWithinDays = 0,
+  tab = 'for_you',
+  limit = 30,
+} = {}) {
   const params = new URLSearchParams();
   if (query) params.set('q', query);
   if (location) params.set('location', location);
+  if (workMode && workMode !== 'all') params.set('workMode', workMode);
+  if (experienceLevel && experienceLevel !== 'all') params.set('experienceLevel', experienceLevel);
+  if (jobType && jobType !== 'all') params.set('jobType', jobType);
+  if (company) params.set('company', company);
+  if (source && source !== 'all') params.set('source', source);
+  if (postedWithinDays > 0) params.set('postedWithinDays', String(postedWithinDays));
+  if (tab) params.set('tab', tab);
   params.set('limit', String(limit));
   return authenticatedRequestJson(`${API_PATHS.JOB_DISCOVER}?${params.toString()}`, {
     method: 'GET',
     timeoutMs: 30000,
+  });
+}
+
+export function fetchJobSources() {
+  return authenticatedRequestJson(API_PATHS.JOB_SOURCES, {
+    method: 'GET',
+    timeoutMs: 15000,
+  });
+}
+
+export function checkJobsAvailability(urls = []) {
+  return authenticatedRequestJson(API_PATHS.JOB_CHECK_AVAILABILITY, {
+    method: 'POST',
+    body: { urls },
+    timeoutMs: 25000,
   });
 }
 

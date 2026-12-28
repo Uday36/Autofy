@@ -8,6 +8,7 @@ export async function handleGenerateApplicationEmail(req, res, next) {
     const result = await generateApplicationEmail({
       userId: req.auth.userId,
       recipientEmail: req.body.recipientEmail,
+      recipientEmails: req.body.recipientEmails,
       jobTitle: req.body.jobTitle,
       companyName: req.body.companyName,
       jobDescription: req.body.jobDescription,

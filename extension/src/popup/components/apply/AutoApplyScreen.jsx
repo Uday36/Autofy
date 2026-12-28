@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AGENT_STAGES } from '../../../../../shared/constants.js';
+import { getPlatformCompatibilityMatrix } from '../../../content/adapters/index.js';
+import { runAutonomousApplication } from '../../../services/agentOrchestrator.js';
+import {
+  clearAgentSession,
+  loadAgentSession,
+} from '../../../services/agentSessionStore.js';
 import { discoverJobs } from '../../../services/api.js';
 import {
   APPLICATION_STATUS,
@@ -6,10 +13,12 @@ import {
   getApplicationHistory,
   saveApplicationRecord,
 } from '../../../services/applicationHistory.js';
+import { canAutoFillAiAnswers } from '../../utils/fillWorkflow.js';
 import Banner from '../ui/Banner.jsx';
 import { IconSearch } from '../ui/Icons.jsx';
 import LoadingState from '../ui/LoadingState.jsx';
 import StatusBadge from '../ui/StatusBadge.jsx';
+import AgentProgressCard from './AgentProgressCard.jsx';
 
 function formatShortDate(iso) {
   if (!iso) return '';
@@ -25,11 +34,14 @@ function formatShortDate(iso) {
 export default function AutoApplyScreen({
   user,
   resume = null,
+  profile = null,
+  preferences = null,
   onStartFillOnNewTab,
   onUnauthorized,
   onClearGlobalBanners,
 }) {
   const userId = user?.id || user?._id || '';
+  const allowAiAnswers = canAutoFillAiAnswers(preferences || {});
 
   const [query, setQuery] = useState('');
   const [location, setLocation] = useState('');
@@ -38,10 +50,18 @@ export default function AutoApplyScreen({
   const [derivedSkills, setDerivedSkills] = useState([]);
   const [queryUsed, setQueryUsed] = useState('');
   const [appliedUrls, setAppliedUrls] = useState(new Set());
+  const [showPlatforms, setShowPlatforms] = useState(false);
+
+  const [agentSession, setAgentSession] = useState(null);
+  const [agentRunning, setAgentRunning] = useState(false);
+  const stopFlagRef = useRef(false);
+  const stopReasonRef = useRef(AGENT_STAGES.STOPPED);
 
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
+
+  const platforms = getPlatformCompatibilityMatrix();
 
   const runSearch = useCallback(
     async ({ q = '', loc = '' } = {}) => {
@@ -83,6 +103,11 @@ export default function AutoApplyScreen({
         );
         setAppliedUrls(urls);
       });
+      loadAgentSession(userId).then((saved) => {
+        if (saved && saved.stage !== AGENT_STAGES.STOPPED) {
+          setAgentSession(saved);
+        }
+      });
     }
   }, [runSearch, userId]);
 
@@ -91,13 +116,19 @@ export default function AutoApplyScreen({
     runSearch({ q: query.trim(), loc: location.trim() });
   };
 
-  const handleApply = async (job) => {
-    if (!job?.url || !/^https?:\/\//i.test(job.url)) {
+  const launchAgent = async ({ job, existingSession = null }) => {
+    if (!existingSession && (!job?.url || !/^https?:\/\//i.test(job.url))) {
       setErrorMessage('Job listing does not have a valid official application URL.');
       return;
     }
 
-    if (userId) {
+    stopFlagRef.current = false;
+    stopReasonRef.current = AGENT_STAGES.STOPPED;
+    setErrorMessage('');
+    setInfoMessage('');
+    setAgentRunning(true);
+
+    if (!existingSession && userId) {
       let domain = '';
       try {
         domain = new URL(job.url).hostname.replace(/^www\./i, '');
@@ -110,6 +141,7 @@ export default function AutoApplyScreen({
         domain,
         companyName: job.company,
         jobTitle: job.title,
+        location: job.location,
         status: APPLICATION_STATUS.IN_PROGRESS,
         resume,
         plan: [],
@@ -119,16 +151,51 @@ export default function AutoApplyScreen({
       setAppliedUrls((prev) => new Set([...prev, job.url.toLowerCase()]));
     }
 
-    if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
-      await chrome.tabs.create({ url: job.url, active: true });
-    } else if (typeof window !== 'undefined') {
-      window.open(job.url, '_blank', 'noopener,noreferrer');
+    try {
+      const finalSession = await runAutonomousApplication({
+        userId,
+        job: job || existingSession?.job,
+        existingSession,
+        profile,
+        resume,
+        allowAiAnswers,
+        onProgress: (next) => setAgentSession(next),
+        shouldStop: () => stopFlagRef.current,
+        getStopReason: () => stopReasonRef.current,
+      });
+      setAgentSession(finalSession);
+      if (finalSession?.stage === AGENT_STAGES.READY_FOR_REVIEW) {
+        setInfoMessage('Application ready for your final review. Submit manually when ready.');
+      }
+    } finally {
+      setAgentRunning(false);
     }
+  };
 
-    setInfoMessage('Opened official application page. Sign in if prompted, then click Fill Application.');
-    if (onStartFillOnNewTab) {
-      onStartFillOnNewTab();
+  const handleApply = (job) => {
+    launchAgent({ job });
+  };
+
+  const handlePause = () => {
+    stopReasonRef.current = AGENT_STAGES.PAUSED;
+    stopFlagRef.current = true;
+  };
+
+  const handleStop = () => {
+    stopReasonRef.current = AGENT_STAGES.STOPPED;
+    stopFlagRef.current = true;
+  };
+
+  const handleResume = () => {
+    if (!agentSession) return;
+    launchAgent({ job: agentSession.job, existingSession: agentSession });
+  };
+
+  const handleDismissSession = async () => {
+    if (userId) {
+      await clearAgentSession(userId);
     }
+    setAgentSession(null);
   };
 
   return (
@@ -138,9 +205,20 @@ export default function AutoApplyScreen({
         <Banner tone="success" message={infoMessage} onDismiss={() => setInfoMessage('')} />
       )}
 
+      {/* Live Autonomous Agent Progress Card */}
+      <AgentProgressCard
+        session={agentSession}
+        running={agentRunning}
+        onPause={handlePause}
+        onStop={handleStop}
+        onResume={handleResume}
+        onOpenFillReview={() => onStartFillOnNewTab && onStartFillOnNewTab()}
+        onDismiss={handleDismissSession}
+      />
+
       <form
         onSubmit={handleSubmit}
-        className="space-y-2 rounded-xl border border-slate-200 bg-white p-3"
+        className="space-y-2 rounded-[4px] border border-[#dcd5c8] bg-white p-3"
       >
         <div className="grid grid-cols-2 gap-2">
           <input
@@ -149,7 +227,7 @@ export default function AutoApplyScreen({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Role or skill"
             aria-label="Filter jobs by role or skill"
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+            className="h-8 w-full rounded-[4px] border border-[#d7d0c3] px-2.5 text-[11px] text-[#18221f] outline-none focus:border-[#114239] focus:ring-2 focus:ring-[#114239]/15"
           />
           <input
             type="text"
@@ -157,23 +235,55 @@ export default function AutoApplyScreen({
             onChange={(e) => setLocation(e.target.value)}
             placeholder="Location (e.g. Remote)"
             aria-label="Filter jobs by location"
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+            className="h-8 w-full rounded-[4px] border border-[#d7d0c3] px-2.5 text-[11px] text-[#18221f] outline-none focus:border-[#114239] focus:ring-2 focus:ring-[#114239]/15"
           />
         </div>
         <button
           type="submit"
           disabled={loading}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-60"
+          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-[4px] bg-[#114239] px-3 text-xs font-semibold text-white transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60"
         >
           <IconSearch className="h-3.5 w-3.5" />
           {loading ? 'Searching live jobs...' : 'Find Matching Jobs'}
         </button>
 
-        {(queryUsed || derivedSkills.length > 0) && (
-          <p className="text-[10px] text-slate-500">
-            Matched against: <span className="font-medium text-slate-700">{queryUsed}</span>
-            {derivedSkills.length > 0 ? ` · ${derivedSkills.slice(0, 4).join(', ')}` : ''}
-          </p>
+        <div className="flex items-center justify-between gap-2 text-[10px] text-[#5c6562]">
+          <span className="truncate">
+            {queryUsed ? `Matched: ${queryUsed}` : 'Matches against saved profile & resume'}
+            {derivedSkills.length > 0 ? ` · ${derivedSkills.slice(0, 3).join(', ')}` : ''}
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowPlatforms((prev) => !prev)}
+            className="shrink-0 font-semibold text-[#114239] hover:underline"
+          >
+            {showPlatforms ? 'Hide platforms' : 'Platforms'}
+          </button>
+        </div>
+
+        {showPlatforms && (
+          <ul className="max-h-36 space-y-1 overflow-y-auto rounded-[4px] border border-[#ece6da] bg-[#faf8f4] p-2 text-[10px]">
+            {platforms.map((p) => (
+              <li key={p.id} className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium text-[#18221f]">{p.id}</span>
+                <span
+                  className={
+                    p.supportTier === 'supported_generic'
+                      ? 'text-[#14532d]'
+                      : p.supportTier === 'unsupported'
+                        ? 'text-rose-700'
+                        : 'text-amber-800'
+                  }
+                >
+                  {p.supportTier === 'supported_generic'
+                    ? 'Supported (generic)'
+                    : p.supportTier === 'unsupported'
+                      ? 'Unsupported'
+                      : 'Partial'}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
 
         {sources.length > 0 && (
@@ -193,9 +303,9 @@ export default function AutoApplyScreen({
       {loading ? (
         <LoadingState message="Finding real job openings matching your resume..." />
       ) : jobs.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 text-center">
-          <p className="text-xs font-medium text-slate-800">No live matching jobs found</p>
-          <p className="mt-1 text-[10px] text-slate-500">
+        <div className="rounded-[4px] border border-[#dcd5c8] bg-white p-4 text-center">
+          <p className="text-xs font-semibold text-[#18221f]">No live matching jobs found</p>
+          <p className="mt-1 text-[10px] text-[#5c6562]">
             Try a broader keyword or clear the location filter. Autofy only displays real job listings from live sources.
           </p>
         </div>
@@ -206,14 +316,14 @@ export default function AutoApplyScreen({
             return (
               <li
                 key={job.id}
-                className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3"
+                className="space-y-1.5 rounded-[4px] border border-[#dcd5c8] bg-white p-3"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
-                    <h3 className="text-xs font-semibold leading-snug text-slate-900">
+                    <h3 className="text-xs font-bold leading-snug text-[#18221f]">
                       {job.title}
                     </h3>
-                    <p className="truncate text-[10px] text-slate-600">
+                    <p className="truncate text-[10px] text-[#5c6562]">
                       {job.company} · {job.location}
                     </p>
                   </div>
@@ -225,24 +335,24 @@ export default function AutoApplyScreen({
                 </div>
 
                 {job.descriptionExcerpt && (
-                  <p className="line-clamp-2 text-[10px] leading-relaxed text-slate-500">
+                  <p className="line-clamp-2 text-[10px] leading-relaxed text-[#6a726f]">
                     {job.descriptionExcerpt}
                   </p>
                 )}
 
                 <div className="flex flex-wrap items-center gap-1">
-                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                  <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 text-[10px] font-medium text-[#3b4441]">
                     {job.source}
                   </span>
                   {job.postedAt && (
-                    <span className="text-[10px] text-slate-500">
+                    <span className="text-[10px] text-[#6a726f]">
                       {formatShortDate(job.postedAt)}
                     </span>
                   )}
                   {(job.matchedSkills || []).slice(0, 3).map((skill) => (
                     <span
                       key={skill}
-                      className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700"
+                      className="rounded bg-[#edf7f0] px-1.5 py-0.5 text-[10px] font-medium text-[#14532d]"
                     >
                       {skill}
                     </span>
@@ -251,14 +361,15 @@ export default function AutoApplyScreen({
 
                 <button
                   type="button"
+                  disabled={agentRunning}
                   onClick={() => handleApply(job)}
-                  className={`w-full rounded-lg px-3 py-1.5 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                  className={`h-9 w-full rounded-[4px] px-3 text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60 ${
                     opened
-                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                      : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                      ? 'border border-[#cde5d3] bg-[#edf7f0] text-[#14532d] hover:bg-[#dff1e5]'
+                      : 'bg-[#114239] text-white hover:bg-[#0d332c]'
                   }`}
                 >
-                  {opened ? 'Opened · Re-open & Fill' : 'Apply on Official Site'}
+                  {opened ? 'Opened · Re-run & Review' : 'Apply on Official Site'}
                 </button>
               </li>
             );

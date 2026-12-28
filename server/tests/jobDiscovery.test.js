@@ -3,7 +3,9 @@ import http from 'node:http';
 import mongoose from 'mongoose';
 import { describe, it } from 'node:test';
 import { createApp } from '../src/app.js';
+import { checkSingleJobAvailability } from '../src/services/jobCatalogService.js';
 import { discoverJobsForUser } from '../src/services/jobDiscoveryService.js';
+import { SOURCE_REGISTRY } from '../src/services/jobSources/index.js';
 
 function withConnectedDb(fn) {
   return async () => {
@@ -17,149 +19,244 @@ function withConnectedDb(fn) {
   };
 }
 
-describe('Auto Apply live job discovery service', () => {
+describe('Upgraded Job Discovery Engine — multi-source, dedupe, expiry, matching & honesty', () => {
   it(
-    'ranks real job board listings against user profile/resume, deduplicates, isolates source errors, and never fabricates jobs',
+    'deduplicates across portals preferring official ATS links, excludes expired deadlines, penalizes senior roles for freshers, and returns real category counts',
     withConnectedDb(async () => {
+      const futureDeadline = new Date(Date.now() + 2 * 86400000).toISOString();
+      const pastDeadline = new Date(Date.now() - 2 * 86400000).toISOString();
+      const recentPosted = new Date(Date.now() - 12 * 3600000).toISOString();
+
+      const fakeAdapters = [
+        {
+          id: 'remotive',
+          name: 'Remotive',
+          isOfficialAts: false,
+          fetch: async () => ({
+            totalAvailable: 1200,
+            jobs: [
+              {
+                externalId: 'r1',
+                id: 'remotive:r1',
+                dedupeKey: 'acme::react developer',
+                title: 'React Developer',
+                company: 'Acme',
+                location: 'Remote',
+                workMode: 'remote',
+                jobType: 'full-time',
+                experienceLevel: 'entry',
+                postedAt: recentPosted,
+                closesAt: futureDeadline,
+                applyUrl: 'https://remotive.com/jobs/r1',
+                sourceId: 'remotive',
+                sourceName: 'Remotive',
+                isOfficialAts: false,
+                skills: ['React', 'Node.js'],
+                descriptionExcerpt: 'Build React apps.',
+              },
+              {
+                externalId: 'r2',
+                id: 'remotive:r2',
+                dedupeKey: 'oldco::expired role',
+                title: 'Expired Role',
+                company: 'OldCo',
+                location: 'Remote',
+                workMode: 'remote',
+                jobType: 'full-time',
+                experienceLevel: 'entry',
+                postedAt: recentPosted,
+                closesAt: pastDeadline,
+                applyUrl: 'https://remotive.com/jobs/r2',
+                sourceId: 'remotive',
+                sourceName: 'Remotive',
+                isOfficialAts: false,
+                skills: ['React'],
+              },
+            ],
+          }),
+        },
+        {
+          id: 'greenhouse',
+          name: 'Greenhouse ATS',
+          isOfficialAts: true,
+          fetch: async () => ({
+            totalAvailable: 25,
+            jobs: [
+              {
+                externalId: 'gh1',
+                id: 'greenhouse:gh1',
+                dedupeKey: 'acme::react developer',
+                title: 'React Developer',
+                company: 'Acme',
+                location: 'Remote',
+                workMode: 'remote',
+                jobType: 'full-time',
+                experienceLevel: 'entry',
+                postedAt: recentPosted,
+                closesAt: futureDeadline,
+                applyUrl: 'https://boards.greenhouse.io/acme/jobs/1',
+                sourceId: 'greenhouse',
+                sourceName: 'Greenhouse ATS',
+                isOfficialAts: true,
+                skills: ['React', 'Node.js'],
+              },
+              {
+                externalId: 'gh2',
+                id: 'greenhouse:gh2',
+                dedupeKey: 'acme::staff react architect',
+                title: 'Staff React Architect',
+                company: 'Acme',
+                location: 'Hybrid',
+                workMode: 'hybrid',
+                jobType: 'full-time',
+                experienceLevel: 'senior',
+                postedAt: recentPosted,
+                closesAt: null,
+                applyUrl: 'https://boards.greenhouse.io/acme/jobs/2',
+                sourceId: 'greenhouse',
+                sourceName: 'Greenhouse ATS',
+                isOfficialAts: true,
+                skills: ['React', 'Node.js'],
+              },
+            ],
+          }),
+        },
+      ];
+
       const result = await discoverJobsForUser(
-        { userId: '507f1f77bcf86cd799439011', limit: 10 },
+        { userId: '507f1f77bcf86cd799439011', tab: 'for_you', limit: 20 },
         {
           ProfileModel: {
             findOne: () => ({
               lean: async () => ({
-                skills: { programming: ['JavaScript'], frameworks: ['React', 'Node.js'], databases: ['MongoDB'] },
-                experience: [{ jobTitle: 'Full Stack Developer' }],
+                skills: { frameworks: ['React', 'Node.js'] },
+                experience: [],
+                internships: [{ jobTitle: 'Frontend Intern' }],
               }),
             }),
           },
           ResumeModel: { findOne: () => ({ lean: async () => null }) },
-          fetchImpl: async (url) => {
-            if (url.includes('remotive.com')) {
-              return {
-                ok: true,
-                json: async () => ({
-                  'job-count': 1842,
-                  jobs: [
-                    {
-                      id: 1,
-                      title: 'React & Node.js Engineer',
-                      company_name: 'Acme',
-                      candidate_required_location: 'Remote',
-                      url: 'https://remotive.com/remote-jobs/1',
-                      tags: ['React', 'Node.js', 'MongoDB'],
-                      description: '<p>Build full stack JavaScript apps.</p>',
-                      publication_date: '2026-12-20T00:00:00Z',
-                    },
-                    {
-                      id: 2,
-                      title: 'Bad URL Job',
-                      company_name: 'Unsafe',
-                      url: 'javascript:alert(1)',
-                      description: 'Should be rejected.',
-                    },
-                  ],
-                }),
-              };
-            }
-            if (url.includes('arbeitnow.com')) {
-              return {
-                ok: true,
-                json: async () => ({
-                  data: [
-                    {
-                      slug: 'dup-acme',
-                      title: 'React & Node.js Engineer',
-                      company_name: 'Acme',
-                      location: 'Remote',
-                      remote: true,
-                      url: 'https://arbeitnow.com/jobs/dup',
-                      tags: ['React'],
-                      description: '<p>Duplicate company+title.</p>',
-                    },
-                    {
-                      slug: 'accounting-role',
-                      title: 'Tax Accountant',
-                      company_name: 'LedgerCo',
-                      location: 'Berlin',
-                      remote: false,
-                      url: 'https://arbeitnow.com/jobs/tax',
-                      tags: ['Excel'],
-                      description: '<p>Quarterly filings.</p>',
-                    },
-                  ],
-                }),
-              };
-            }
-            // Simulate The Muse being offline -> graceful isolation, zero fake fallback
-            throw new Error('Network timeout');
-          },
+          JobModel: { countDocuments: async () => 0 },
+          adapters: fakeAdapters,
+          preferLiveOnly: true,
         }
       );
 
-      assert.equal(result.sources.length, 3);
-      assert.equal(result.sources.find((s) => s.id === 'remotive').ok, true);
-      assert.equal(result.sources.find((s) => s.id === 'arbeitnow').ok, true);
-      assert.equal(result.sources.find((s) => s.id === 'themuse').ok, false);
-      assert.equal(result.jobs.length, 2, 'Should deduplicate Acme and drop javascript: URL');
-      assert.equal(result.totalAvailable, 1844, 'Should sum real upstream counts without hardcoding');
-      assert.equal(result.jobs[0].closesAt, null, 'Should never fabricate closing dates');
-      assert.equal(result.jobs[0].company, 'Acme');
-      assert.ok(result.jobs[0].matchScore > result.jobs[1].matchScore);
-      assert.ok(result.jobs[0].matchedSkills.includes('React'));
-      assert.equal(result.jobs[0].descriptionExcerpt.includes('<p>'), false);
-    })
-  );
+      assert.equal(result.jobs.length, 2, 'Should dedupe Acme React Dev and drop expired OldCo role');
+      assert.equal(
+        result.jobs[0].url,
+        'https://boards.greenhouse.io/acme/jobs/1',
+        'Should prefer direct official ATS link over aggregator'
+      );
+      assert.ok(
+        result.jobs[0].matchScore > result.jobs[1].matchScore,
+        'Senior role must not outrank entry-level fit for an early-career candidate'
+      );
+      assert.ok(result.jobs[1].matchScore <= 28, 'Senior role must be capped for early-career profiles');
+      assert.equal(result.categoryCounts.closingSoon, 1);
+      assert.equal(result.totalAvailable, 2, 'Should report actual unique active count, not inflated upstream sums');
 
-  it(
-    'returns an empty array (never fake jobs) when all upstream APIs fail',
-    withConnectedDb(async () => {
-      const result = await discoverJobsForUser(
-        { userId: '507f1f77bcf86cd799439011' },
+      const closingTab = await discoverJobsForUser(
+        { userId: '507f1f77bcf86cd799439011', tab: 'closing_soon' },
         {
           ProfileModel: { findOne: () => ({ lean: async () => null }) },
           ResumeModel: { findOne: () => ({ lean: async () => null }) },
-          fetchImpl: async () => {
-            throw new Error('Offline');
-          },
+          adapters: fakeAdapters,
+          preferLiveOnly: true,
         }
       );
-      assert.deepEqual(result.jobs, []);
-      assert.equal(result.totalFound, 0);
-      assert.equal(result.sources.every((s) => s.ok === false), true);
-    })
-  );
+      assert.equal(closingTab.jobs.length, 1);
+      assert.equal(closingTab.jobs[0].company, 'Acme');
 
-  it(
-    'returns clean Non-JSON error when an upstream job API serves HTML (e.g. WAF block)',
-    withConnectedDb(async () => {
-      const result = await discoverJobsForUser(
-        { userId: '507f1f77bcf86cd799439011' },
+      // Filter by workMode=hybrid returns only the hybrid role.
+      const hybridOnly = await discoverJobsForUser(
+        { userId: '507f1f77bcf86cd799439011', workMode: 'hybrid' },
         {
           ProfileModel: { findOne: () => ({ lean: async () => null }) },
           ResumeModel: { findOne: () => ({ lean: async () => null }) },
-          fetchImpl: async () => ({
-            ok: true,
-            status: 200,
-            headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'text/html; charset=UTF-8' : null) },
-            json: async () => {
-              throw new Error('Should not parse HTML');
-            },
-          }),
+          adapters: fakeAdapters,
+          preferLiveOnly: true,
         }
       );
-      assert.deepEqual(result.jobs, []);
-      assert.equal(result.sources.every((s) => s.error === 'Non-JSON response'), true);
+      assert.equal(hybridOnly.jobs.length, 1);
+      assert.equal(hybridOnly.jobs[0].workMode, 'hybrid');
     })
   );
 
-  it('protects /api/jobs/discover with 401 authentication', async () => {
+  it('conservatively checks job URL availability without falsely closing 403/CAPTCHA/timeouts', async () => {
+    const gone = await checkSingleJobAvailability('https://example.com/job/404', {
+      fetchImpl: async () => ({ ok: false, status: 404, headers: { get: () => 'text/html' } }),
+    });
+    assert.equal(gone.status, 'closed');
+
+    const closedHtml = await checkSingleJobAvailability('https://example.com/job/closed', {
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'text/html' },
+        text: async () => '<html><body>This job is no longer accepting applications.</body></html>',
+      }),
+    });
+    assert.equal(closedHtml.status, 'closed');
+
+    const gated = await checkSingleJobAvailability('https://example.com/job/gated', {
+      fetchImpl: async () => ({ ok: false, status: 403, headers: { get: () => 'text/html' } }),
+    });
+    assert.equal(gated.status, 'needs_recheck');
+
+    const captcha = await checkSingleJobAvailability('https://example.com/job/captcha', {
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        headers: { get: () => 'text/html' },
+        text: async () => '<html>Verify you are human</html>',
+      }),
+    });
+    assert.equal(captcha.status, 'needs_recheck');
+  });
+
+  it('keeps SOURCE_REGISTRY honest about integrated vs unsupported portals', () => {
+    const byId = Object.fromEntries(SOURCE_REGISTRY.map((s) => [s.id, s]));
+    assert.equal(byId.amazon.status, 'integrated');
+    assert.equal(byId.ibm.status, 'integrated');
+    assert.equal(byId.oracle.status, 'integrated');
+    assert.equal(byId.workday.status, 'integrated');
+    assert.equal(byId.greenhouse.status, 'integrated');
+    assert.equal(byId.ashby.status, 'integrated');
+    assert.equal(byId.lever.status, 'integrated');
+    assert.equal(byId.smartrecruiters.status, 'integrated');
+    assert.equal(byId.himalayas.status, 'integrated');
+    assert.equal(byId.remoteok.status, 'integrated');
+    assert.equal(byId.workingnomads.status, 'integrated');
+    assert.equal(byId.weworkremotely.status, 'integrated');
+    assert.equal(byId.remotive.status, 'integrated');
+    assert.equal(byId.arbeitnow.status, 'integrated');
+    assert.equal(byId.jobicy.status, 'integrated');
+    assert.equal(byId.adzuna_india.status, 'requires_credentials');
+    assert.equal(byId.microsoft.status, 'temporarily_unavailable');
+    assert.equal(byId.workday_rate_limited.status, 'temporarily_unavailable');
+    assert.equal(byId.themuse.status, 'temporarily_unavailable');
+    assert.equal(byId.naukri.status, 'partner_required');
+    assert.equal(byId.linkedin.status, 'partner_required');
+    assert.equal(byId.unstop.status, 'blocked');
+    assert.equal(byId.fiverr.status, 'unsupported');
+  });
+
+  it('protects all /api/jobs endpoints with 401 authentication', async () => {
     const app = createApp();
     const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     try {
-      const res = await fetch(`${base}/api/jobs/discover`);
-      assert.equal(res.status, 401);
+      for (const [method, endpoint] of [
+        ['GET', '/api/jobs/discover'],
+        ['GET', '/api/jobs/sources'],
+        ['POST', '/api/jobs/refresh'],
+        ['POST', '/api/jobs/check-availability'],
+      ]) {
+        const res = await fetch(`${base}${endpoint}`, { method });
+        assert.equal(res.status, 401, `${method} ${endpoint} must require auth`);
+      }
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

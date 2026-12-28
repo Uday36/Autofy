@@ -113,12 +113,49 @@ export function buildMimeMessageWithAttachment({
   ].join('\r\n');
 }
 
+const EMAIL_EXTRACT_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b/g;
+const HIRING_EMAIL_PRIORITY_RE = /^(hr|hiring|careers?|jobs?|talent|recruit(er|ing|ment)?|people|apply|team|hello|contact|founder|ceo|cto)@/i;
+const IGNORED_EMAIL_RE = /^(noreply|no-reply|donotreply|do-not-reply|privacy|legal|abuse|security|billing|support@example\.)/i;
+
+/**
+ * Extracts real, deduplicated contact email addresses literally present in text.
+ * Ranks hiring/recruiter addresses first and never invents or guesses addresses.
+ */
+export function extractContactEmailsFromText(text = '') {
+  const matches = String(text || '').match(EMAIL_EXTRACT_REGEX) || [];
+  const seen = new Set();
+  const ranked = [];
+  for (const raw of matches) {
+    const cleaned = raw.trim().replace(/[.,;:!?)]+$/, '');
+    const lower = cleaned.toLowerCase();
+    if (!lower || seen.has(lower) || IGNORED_EMAIL_RE.test(lower)) continue;
+    if (lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.svg')) continue;
+    seen.add(lower);
+    ranked.push({
+      email: lower,
+      priority: HIRING_EMAIL_PRIORITY_RE.test(lower) ? 0 : 1,
+    });
+  }
+  return ranked
+    .sort((a, b) => a.priority - b.priority)
+    .map((item) => item.email)
+    .slice(0, 10);
+}
+
 /**
  * Generates a tailored, factual job application email using Gemini,
  * the authenticated user's profile, and their uploaded resume.
  */
 export async function generateApplicationEmail(
-  { userId, recipientEmail = '', jobTitle = '', companyName = '', jobDescription = '', notes = '' },
+  {
+    userId,
+    recipientEmail = '',
+    recipientEmails = [],
+    jobTitle = '',
+    companyName = '',
+    jobDescription = '',
+    notes = '',
+  },
   {
     ProfileModel = ProfessionalProfile,
     ResumeModel = Resume,
@@ -141,9 +178,19 @@ export async function generateApplicationEmail(
     );
   }
 
+  const combinedSourceText = `${jobDescription}\n${notes}`;
+  const regexEmails = extractContactEmailsFromText(combinedSourceText);
+  const manualEmails = Array.from(
+    new Set(
+      [recipientEmail, ...(Array.isArray(recipientEmails) ? recipientEmails : [])]
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    )
+  );
+
   const hasResume = Boolean(resumeDoc?.storedFileKey);
   const aiResult = await aiRunner({
-    recipientEmail,
+    recipientEmail: manualEmails[0] || regexEmails[0] || '',
     jobTitle,
     companyName,
     jobDescription,
@@ -152,11 +199,28 @@ export async function generateApplicationEmail(
     hasResume,
   });
 
+  // Strict grounding check: keep AI-reported emails ONLY if they literally appear in user input.
+  const sourceLower = combinedSourceText.toLowerCase();
+  const verifiedAiEmails = (Array.isArray(aiResult.extractedRecipientEmails)
+    ? aiResult.extractedRecipientEmails
+    : []
+  )
+    .map((e) => String(e || '').trim().toLowerCase())
+    .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && sourceLower.includes(e));
+
+  const extractedRecipientEmails = Array.from(new Set([...regexEmails, ...verifiedAiEmails])).slice(0, 10);
+
   return {
     subject: sanitizeHeaderValue(aiResult.subject),
     body: String(aiResult.body || '').trim(),
     evidenceSources: aiResult.evidenceSources || [],
     warnings: aiResult.warnings || [],
+    extracted: {
+      jobTitle: String(aiResult.extractedJobTitle || jobTitle || '').trim(),
+      companyName: String(aiResult.extractedCompanyName || companyName || '').trim(),
+      recipientEmails: extractedRecipientEmails,
+    },
+    resolvedRecipients: manualEmails.length > 0 ? manualEmails : extractedRecipientEmails,
     resume: hasResume
       ? {
           available: true,

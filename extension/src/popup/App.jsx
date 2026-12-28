@@ -572,6 +572,8 @@ export default function App() {
             <AutoApplyScreen
               user={authState.user}
               resume={summaryData.resume}
+              profile={summaryData.profile}
+              preferences={preferences}
               onStartFillOnNewTab={() => setHomeFeature('fill')}
               onUnauthorized={handleUnauthorized}
               onClearGlobalBanners={clearGlobalBanners}

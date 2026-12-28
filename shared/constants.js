@@ -24,6 +24,9 @@ export const API_PATHS = {
   APPLICATION_EMAIL_GENERATE: '/api/application-emails/generate',
   APPLICATION_EMAIL_GMAIL_DRAFT: '/api/application-emails/gmail-draft',
   JOB_DISCOVER: '/api/jobs/discover',
+  JOB_SOURCES: '/api/jobs/sources',
+  JOB_REFRESH: '/api/jobs/refresh',
+  JOB_CHECK_AVAILABILITY: '/api/jobs/check-availability',
   ACCOUNT: '/api/account',
   ACCOUNT_EXPORT: '/api/account/export',
 };
@@ -101,9 +104,31 @@ export const EXTENSION_MESSAGES = {
   MULTIPAGE_FOCUS_CONTROL: 'AUTOFY_MULTIPAGE_FOCUS_CONTROL',
   MULTIPAGE_WAIT_TRANSITION: 'AUTOFY_MULTIPAGE_WAIT_TRANSITION',
   JOB_EXTRACT_DETAILS: 'AUTOFY_JOB_EXTRACT_DETAILS',
+  AGENT_INSPECT_PAGE: 'AUTOFY_AGENT_INSPECT_PAGE',
+  AGENT_CLICK_APPLY: 'AUTOFY_AGENT_CLICK_APPLY',
+  AGENT_CLICK_NEXT: 'AUTOFY_AGENT_CLICK_NEXT',
   SIDE_PANEL_OPEN: 'AUTOFY_SIDE_PANEL_OPEN',
   TAB_CONTEXT_CHANGED: 'AUTOFY_TAB_CONTEXT_CHANGED',
   CONTENT_NAV_CHANGED: 'AUTOFY_CONTENT_NAV_CHANGED',
+};
+
+export const AGENT_STAGES = {
+  IDLE: 'idle',
+  OPENING_JOB: 'opening_job',
+  ANALYSING_JOB: 'analysing_job',
+  CHECKING_LOGIN: 'checking_login',
+  WAITING_FOR_LOGIN: 'waiting_for_login',
+  WAITING_FOR_CAPTCHA: 'waiting_for_captcha',
+  FINDING_FORM: 'finding_form',
+  FILLING_DETAILS: 'filling_details',
+  ANSWERING_QUESTIONS: 'answering_questions',
+  NEXT_STEP: 'next_step',
+  VERIFYING: 'verifying',
+  READY_FOR_REVIEW: 'ready_for_review',
+  PAUSED: 'paused',
+  STOPPED: 'stopped',
+  UNSUPPORTED: 'unsupported',
+  ERROR: 'error',
 };
 
 export const JOB_FIT_LEVELS = {

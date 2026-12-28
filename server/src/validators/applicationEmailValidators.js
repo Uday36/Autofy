@@ -10,12 +10,17 @@ export const generateApplicationEmailSchema = z
       .or(z.literal(''))
       .optional()
       .default(''),
+    recipientEmails: z
+      .array(z.string().trim().email('Enter a valid recipient email address.').max(254))
+      .max(10)
+      .optional()
+      .default([]),
     jobTitle: z.string().trim().max(180).optional().default(''),
     companyName: z.string().trim().max(180).optional().default(''),
     jobDescription: z
       .string()
       .trim()
-      .min(10, 'Provide a job description or job details (at least 10 characters).')
+      .min(10, 'Paste job details or a job description (at least 10 characters).')
       .max(20000),
     notes: z.string().trim().max(1000).optional().default(''),
   })

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { discoverJobs } from '../../../services/api.js';
+import {
+  checkJobsAvailability,
+  discoverJobs,
+} from '../../../services/api.js';
 import {
   APPLICATION_STATUS,
   buildApplicationRecord,
@@ -32,6 +35,23 @@ import {
 } from '../ui/Icons.jsx';
 import { CompactJobCard, TopMatchCard } from './JobCard.jsx';
 
+const FEED_TABS = [
+  { id: 'for_you', label: 'For you' },
+  { id: 'latest', label: 'Latest' },
+  { id: 'top_matches', label: 'Top' },
+  { id: 'closing_soon', label: 'Closing' },
+  { id: 'saved', label: 'Saved' },
+];
+
+const INITIAL_FILTERS = {
+  location: '',
+  workMode: 'all',
+  experienceLevel: 'all',
+  jobType: 'all',
+  postedWithinDays: 0,
+  source: 'all',
+};
+
 export default function HomeScreen({
   user,
   resume = null,
@@ -44,8 +64,12 @@ export default function HomeScreen({
 }) {
   const userId = user?.id || user?._id || '';
 
-  const [activeTab, setActiveTab] = useState('for_you'); // 'for_you' | 'saved'
+  const [activeTab, setActiveTab] = useState('for_you');
   const [searchText, setSearchText] = useState('');
+  const [filters, setFilters] = useState(INITIAL_FILTERS);
+  const [showFilters, setShowFilters] = useState(false);
+  const [showSources, setShowSources] = useState(false);
+
   const [pageStatus, setPageStatus] = useState({
     checking: true,
     hasJob: false,
@@ -57,7 +81,10 @@ export default function HomeScreen({
   const [jobs, setJobs] = useState([]);
   const [totalFound, setTotalFound] = useState(0);
   const [totalAvailable, setTotalAvailable] = useState(0);
+  const [categoryCounts, setCategoryCounts] = useState(null);
+  const [sourceRegistry, setSourceRegistry] = useState([]);
   const [savedJobs, setSavedJobs] = useState([]);
+  const [savedStatuses, setSavedStatuses] = useState({});
   const [hiddenKeys, setHiddenKeys] = useState([]);
   const [recentApp, setRecentApp] = useState(null);
   const [openedUrls, setOpenedUrls] = useState(new Set());
@@ -124,11 +151,22 @@ export default function HomeScreen({
   }, []);
 
   const loadJobs = useCallback(
-    async (query = '') => {
+    async ({ query = '', tab = 'for_you', activeFilters = INITIAL_FILTERS } = {}) => {
+      if (tab === 'saved') return;
       setLoadingJobs(true);
       setErrorMessage('');
       try {
-        const res = await discoverJobs({ query: String(query || '').trim(), limit: 40 });
+        const res = await discoverJobs({
+          query: String(query || '').trim(),
+          location: activeFilters.location.trim(),
+          workMode: activeFilters.workMode,
+          experienceLevel: activeFilters.experienceLevel,
+          jobType: activeFilters.jobType,
+          postedWithinDays: Number(activeFilters.postedWithinDays) || 0,
+          source: activeFilters.source,
+          tab,
+          limit: 40,
+        });
         if (!res.ok) {
           if (res.status === 401 && onUnauthorized) {
             onUnauthorized(res.error);
@@ -146,6 +184,12 @@ export default function HomeScreen({
         setTotalAvailable(
           Number(res.data?.totalAvailable) || Number(res.data?.totalFound) || incoming.length
         );
+        if (res.data?.categoryCounts) {
+          setCategoryCounts(res.data.categoryCounts);
+        }
+        if (Array.isArray(res.data?.sourceRegistry)) {
+          setSourceRegistry(res.data.sourceRegistry);
+        }
       } finally {
         setLoadingJobs(false);
       }
@@ -155,7 +199,7 @@ export default function HomeScreen({
 
   useEffect(() => {
     inspectActiveTab({ forceScan: false });
-    loadJobs('');
+    loadJobs({ query: '', tab: 'for_you', activeFilters: INITIAL_FILTERS });
     if (userId) {
       Promise.all([
         getSavedJobs(userId),
@@ -173,6 +217,25 @@ export default function HomeScreen({
     }
   }, [inspectActiveTab, loadJobs, userId]);
 
+  // Check real availability of Saved Jobs when user opens the Saved tab.
+  useEffect(() => {
+    if (activeTab !== 'saved' || savedJobs.length === 0) return;
+    const urls = savedJobs.map((j) => j.url).filter((u) => /^https?:\/\//i.test(u || '')).slice(0, 15);
+    if (urls.length === 0) return;
+    checkJobsAvailability(urls)
+      .then((res) => {
+        if (!res?.ok || !Array.isArray(res.data?.results)) return;
+        const map = {};
+        for (const item of res.data.results) {
+          if (item?.url && item?.status) {
+            map[item.url.toLowerCase()] = item.status;
+          }
+        }
+        setSavedStatuses(map);
+      })
+      .catch(() => {});
+  }, [activeTab, savedJobs]);
+
   const handlePasteText = useCallback(
     (rawText) => {
       const cleaned = String(rawText || '').trim();
@@ -184,10 +247,10 @@ export default function HomeScreen({
       } else {
         setSearchText(cleaned);
         setActiveTab('for_you');
-        loadJobs(cleaned);
+        loadJobs({ query: cleaned, tab: 'for_you', activeFilters: filters });
       }
     },
-    [loadJobs, onPasteJobDescription]
+    [filters, loadJobs, onPasteJobDescription]
   );
 
   const handlePasteButton = useCallback(async () => {
@@ -210,7 +273,6 @@ export default function HomeScreen({
     }
   }, [handlePasteText, onPasteJobDescription]);
 
-  // Support Ctrl+V / Cmd+V shortcut anywhere outside an input/textarea.
   useEffect(() => {
     const onKeyPaste = (event) => {
       const tag = String(event.target?.tagName || '').toLowerCase();
@@ -235,11 +297,11 @@ export default function HomeScreen({
     });
   }, [jobs, hiddenKeys]);
 
-  const topMatch = visibleJobs[0] || null;
-  const remainingJobs = visibleJobs.slice(1);
+  const topMatch = activeTab === 'for_you' ? visibleJobs[0] || null : null;
+  const remainingJobs = activeTab === 'for_you' ? visibleJobs.slice(1) : visibleJobs;
   const closingEntries = useMemo(
-    () => partitionClosingSoon(visibleJobs),
-    [visibleJobs]
+    () => (activeTab === 'for_you' ? partitionClosingSoon(visibleJobs) : []),
+    [activeTab, visibleJobs]
   );
   const displayedClosing = showAllClosing ? closingEntries : closingEntries.slice(0, 3);
   const footerMeta = useMemo(
@@ -252,11 +314,38 @@ export default function HomeScreen({
     [visibleJobs.length, totalFound, totalAvailable]
   );
 
+  const activeFilterCount = useMemo(() => {
+    let n = 0;
+    if (filters.location.trim()) n += 1;
+    if (filters.workMode !== 'all') n += 1;
+    if (filters.experienceLevel !== 'all') n += 1;
+    if (filters.jobType !== 'all') n += 1;
+    if (filters.postedWithinDays > 0) n += 1;
+    if (filters.source !== 'all') n += 1;
+    return n;
+  }, [filters]);
+
+  const handleSelectTab = (nextTab) => {
+    setActiveTab(nextTab);
+    if (nextTab !== 'saved') {
+      loadJobs({ query: searchText, tab: nextTab, activeFilters: filters });
+    }
+  };
+
+  const handleFilterChange = (patch) => {
+    const next = { ...filters, ...patch };
+    setFilters(next);
+    if (activeTab !== 'saved') {
+      loadJobs({ query: searchText, tab: activeTab, activeFilters: next });
+    }
+  };
+
   const handleSearchSubmit = (event) => {
     event.preventDefault();
     if (onClearGlobalBanners) onClearGlobalBanners();
-    setActiveTab('for_you');
-    loadJobs(searchText);
+    const targetTab = activeTab === 'saved' ? 'for_you' : activeTab;
+    setActiveTab(targetTab);
+    loadJobs({ query: searchText, tab: targetTab, activeFilters: filters });
   };
 
   const handleToggleSave = async (job) => {
@@ -347,13 +436,13 @@ export default function HomeScreen({
     : null;
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-2.5">
       <Banner tone="error" message={errorMessage} onDismiss={() => setErrorMessage('')} />
       {!errorMessage && (
         <Banner tone="success" message={infoMessage} onDismiss={() => setInfoMessage('')} />
       )}
 
-      {/* Top Page Status + Recently Viewed (dashed warm box matching reference) */}
+      {/* Top Page Status + Recently Viewed */}
       <section
         aria-label="Current page status"
         className="rounded-[4px] border border-dashed border-[#d5cdbe] bg-[#faf7f0] px-3 py-2.5"
@@ -412,7 +501,7 @@ export default function HomeScreen({
         </div>
 
         {recentApp && (
-          <div className="mt-2.5 flex items-center gap-2.5 border-t border-dashed border-[#e1d9cb] pt-2.5">
+          <div className="mt-2 flex items-center gap-2.5 border-t border-dashed border-[#e1d9cb] pt-2">
             <div
               aria-hidden="true"
               className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] text-xs font-bold ${recentAvatar.bg} ${recentAvatar.text}`}
@@ -439,12 +528,12 @@ export default function HomeScreen({
         )}
       </section>
 
-      {/* Search Bar + Paste */}
+      {/* Search Bar + Paste + Filters */}
       <form
         onSubmit={handleSearchSubmit}
-        className="flex items-center gap-1.5 rounded-[4px] border border-[#dfd8ca] bg-white p-1"
+        className="flex items-center gap-1 rounded-[4px] border border-[#dfd8ca] bg-white p-1"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-2 px-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
           <IconSearch className="h-3.5 w-3.5 shrink-0 text-[#727b77]" />
           <input
             type="text"
@@ -457,50 +546,217 @@ export default function HomeScreen({
         </div>
         <button
           type="button"
+          onClick={() => setShowFilters((prev) => !prev)}
+          className={`h-8 shrink-0 rounded-[4px] border px-2 text-[11px] font-semibold transition ${
+            activeFilterCount > 0 || showFilters
+              ? 'border-[#114239] bg-[#edf7f0] text-[#114239]'
+              : 'border-[#d8d1c4] bg-white text-[#4c5652] hover:bg-[#faf8f4]'
+          }`}
+        >
+          Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+        </button>
+        <button
+          type="button"
           onClick={handlePasteButton}
-          className="flex h-8 shrink-0 items-center gap-1.5 rounded-[4px] border border-[#d8d1c4] bg-white px-2.5 text-[11px] font-semibold text-[#1b2b27] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+          className="flex h-8 shrink-0 items-center gap-1 rounded-[4px] border border-[#d8d1c4] bg-white px-2 text-[11px] font-semibold text-[#1b2b27] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
         >
           <IconClipboard className="h-3.5 w-3.5 text-[#4c5652]" />
           Paste
         </button>
       </form>
 
-      {/* For you / Saved tabs */}
-      <div
-        role="tablist"
-        aria-label="Job feed tabs"
-        className="inline-flex w-fit items-center gap-1 rounded-full bg-[#ece7dc] p-1"
-      >
+      {/* Expandable Filter Panel */}
+      {showFilters && (
+        <div className="grid grid-cols-2 gap-1.5 rounded-[4px] border border-[#e0d9cc] bg-white p-2.5 text-[11px]">
+          <input
+            type="text"
+            value={filters.location}
+            onChange={(e) => handleFilterChange({ location: e.target.value })}
+            placeholder="Location (e.g. India)"
+            aria-label="Filter by location"
+            className="h-8 rounded-[4px] border border-[#d7d0c3] px-2 text-[11px] outline-none focus:border-[#114239]"
+          />
+          <select
+            value={filters.workMode}
+            onChange={(e) => handleFilterChange({ workMode: e.target.value })}
+            aria-label="Filter by work mode"
+            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
+          >
+            <option value="all">Any mode</option>
+            <option value="remote">Remote</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="onsite">On-site</option>
+          </select>
+          <select
+            value={filters.experienceLevel}
+            onChange={(e) => handleFilterChange({ experienceLevel: e.target.value })}
+            aria-label="Filter by experience level"
+            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
+          >
+            <option value="all">Any experience</option>
+            <option value="intern">Internship</option>
+            <option value="fresher">Fresher</option>
+            <option value="entry">Entry-level</option>
+            <option value="mid">Mid-level</option>
+            <option value="senior">Senior</option>
+          </select>
+          <select
+            value={filters.jobType}
+            onChange={(e) => handleFilterChange({ jobType: e.target.value })}
+            aria-label="Filter by job type"
+            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
+          >
+            <option value="all">Any type</option>
+            <option value="internship">Internship</option>
+            <option value="full-time">Full-time</option>
+            <option value="contract">Contract</option>
+          </select>
+          <select
+            value={String(filters.postedWithinDays)}
+            onChange={(e) => handleFilterChange({ postedWithinDays: Number(e.target.value) })}
+            aria-label="Filter by posting date"
+            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
+          >
+            <option value="0">Any date</option>
+            <option value="1">Last 24h</option>
+            <option value="3">Last 3 days</option>
+            <option value="7">Last 7 days</option>
+          </select>
+          <select
+            value={filters.source}
+            onChange={(e) => handleFilterChange({ source: e.target.value })}
+            aria-label="Filter by source platform"
+            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
+          >
+            <option value="all">All sources</option>
+            <option value="amazon">Amazon Careers</option>
+            <option value="ibm">IBM Careers</option>
+            <option value="oracle">Oracle Careers</option>
+            <option value="workday">Workday ATS</option>
+            <option value="greenhouse">Greenhouse ATS</option>
+            <option value="ashby">Ashby ATS</option>
+            <option value="lever">Lever ATS</option>
+            <option value="smartrecruiters">SmartRecruiters</option>
+            <option value="himalayas">Himalayas</option>
+            <option value="remoteok">RemoteOK</option>
+            <option value="workingnomads">Working Nomads</option>
+            <option value="weworkremotely">We Work Remotely</option>
+            <option value="adzuna_india">Adzuna India</option>
+            <option value="remotive">Remotive</option>
+            <option value="arbeitnow">Arbeitnow</option>
+            <option value="jobicy">Jobicy</option>
+          </select>
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={() => handleFilterChange(INITIAL_FILTERS)}
+              className="col-span-2 h-7 rounded-[4px] border border-[#d8d1c4] bg-[#faf8f4] text-[10px] font-semibold text-[#114239] hover:bg-[#f1ece2]"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Feed Tabs: For you / Latest / Top / Closing / Saved */}
+      <div className="flex items-center justify-between gap-2">
+        <div
+          role="tablist"
+          aria-label="Job feed tabs"
+          className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full bg-[#ece7dc] p-0.5"
+        >
+          {FEED_TABS.map((tab) => {
+            const count =
+              tab.id === 'saved'
+                ? savedJobs.length
+                : tab.id === 'closing_soon'
+                  ? categoryCounts?.closingSoon
+                  : null;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => handleSelectTab(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
+                  selected
+                    ? 'bg-white text-[#18221f] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                    : 'text-[#525b58] hover:text-[#18221f]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {typeof count === 'number' && (count > 0 || tab.id === 'saved') && (
+                  <span className="rounded-full bg-[#e5dfd2] px-1.5 py-0.5 text-[10px] leading-none text-[#3d4744]">
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
         <button
           type="button"
-          role="tab"
-          aria-selected={activeTab === 'for_you'}
-          onClick={() => setActiveTab('for_you')}
-          className={`rounded-full px-3 py-1 text-[12px] font-semibold transition ${
-            activeTab === 'for_you'
-              ? 'bg-white text-[#18221f] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-              : 'text-[#525b58] hover:text-[#18221f]'
-          }`}
+          onClick={() => setShowSources((prev) => !prev)}
+          className="shrink-0 text-[10px] font-semibold text-[#114239] hover:underline"
         >
-          For you
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'saved'}
-          onClick={() => setActiveTab('saved')}
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-semibold transition ${
-            activeTab === 'saved'
-              ? 'bg-white text-[#18221f] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-              : 'text-[#525b58] hover:text-[#18221f]'
-          }`}
-        >
-          <span>Saved</span>
-          <span className="rounded-full bg-[#e5dfd2] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[#3d4744]">
-            {savedJobs.length}
-          </span>
+          Sources
         </button>
       </div>
+
+      {/* Honest Source Coverage Registry */}
+      {showSources && (
+        <section className="rounded-[6px] border border-[#e0d9cc] bg-white p-3 text-[10px]">
+          <div className="mb-1.5 flex items-center justify-between">
+            <h3 className="font-bold text-[#114239]">Source integration status</h3>
+            <button
+              type="button"
+              onClick={() => setShowSources(false)}
+              aria-label="Close source status"
+              className="px-1 text-sm text-[#6c7572] hover:text-[#114239]"
+            >
+              ×
+            </button>
+          </div>
+          {sourceRegistry.length === 0 ? (
+            <p className="text-[#6a726f]">Loading live source status...</p>
+          ) : (
+            <ul className="max-h-44 space-y-1.5 overflow-y-auto">
+              {sourceRegistry.map((src) => (
+                <li key={src.id} className="border-b border-[#f1ece2] pb-1 last:border-b-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#18221f]">{src.name}</span>
+                    <span
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 font-medium ${
+                        src.status === 'integrated'
+                          ? 'bg-[#edf7f0] text-[#14532d]'
+                          : src.status === 'temporarily_unavailable'
+                            ? 'bg-amber-50 text-amber-800'
+                            : 'bg-[#f1ede2] text-[#5c6562]'
+                      }`}
+                    >
+                      {src.status === 'integrated'
+                        ? 'Live'
+                        : src.status === 'requires_credentials'
+                          ? 'Needs API key'
+                          : src.status === 'temporarily_unavailable'
+                            ? 'Rate-limited'
+                            : src.status === 'partner_required'
+                              ? 'Partner API'
+                              : src.status === 'blocked'
+                                ? 'Blocked (403)'
+                                : 'Not supported'}
+                    </span>
+                  </div>
+                  {src.note && <p className="text-[#6a726f]">{src.note}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {/* Feed Body */}
       {activeTab === 'saved' ? (
@@ -508,7 +764,7 @@ export default function HomeScreen({
           <div className="rounded-[6px] border border-[#e0d9cc] bg-white px-4 py-7 text-center">
             <p className="text-[13px] font-semibold text-[#18221f]">No saved jobs yet</p>
             <p className="mt-1 text-[11px] text-[#636c69]">
-              Tap the bookmark icon on any job card to save it here.
+              Tap the bookmark icon on any job card to save it here and track whether it stays open.
             </p>
           </div>
         ) : (
@@ -519,6 +775,7 @@ export default function HomeScreen({
                 job={job}
                 saved
                 opened={openedUrls.has(String(job.url || '').toLowerCase())}
+                availabilityStatus={savedStatuses[String(job.url || '').toLowerCase()] || null}
                 onOpenJob={handleOpenJob}
                 onToggleSave={handleToggleSave}
               />
@@ -528,18 +785,23 @@ export default function HomeScreen({
       ) : loadingJobs ? (
         <div className="flex flex-col items-center justify-center rounded-[6px] border border-[#e0d9cc] bg-white px-4 py-8 text-center">
           <div className="mb-2 h-5 w-5 animate-spin rounded-full border-2 border-[#e5dfd3] border-t-[#114239]" />
-          <p className="text-[12px] text-[#5c6662]">Finding live jobs matching your resume...</p>
+          <p className="text-[12px] text-[#5c6662]">Finding verified active jobs...</p>
         </div>
       ) : visibleJobs.length === 0 ? (
         <div className="rounded-[6px] border border-[#e0d9cc] bg-white px-4 py-7 text-center">
-          <p className="text-[13px] font-semibold text-[#18221f]">No live matching jobs found</p>
+          <p className="text-[13px] font-semibold text-[#18221f]">
+            {activeTab === 'closing_soon'
+              ? 'No verified closing deadlines right now'
+              : 'No live matching jobs found'}
+          </p>
           <p className="mt-1 text-[11px] text-[#636c69]">
-            Try another keyword or refresh. Autofy shows only real listings from live job sources.
+            {activeTab === 'closing_soon'
+              ? 'Autofy only lists jobs here when the source publishes a real future application deadline.'
+              : 'Try broadening your filters or keyword. Autofy displays only real active listings.'}
           </p>
         </div>
       ) : (
         <div className="space-y-3">
-          {/* Top match card */}
           {topMatch && (
             <TopMatchCard
               job={topMatch}
@@ -551,7 +813,6 @@ export default function HomeScreen({
             />
           )}
 
-          {/* Closing soon section — ONLY rendered when verified closing dates exist */}
           {closingEntries.length > 0 && (
             <section className="overflow-hidden rounded-[6px] border border-[#e0d9cc] bg-white">
               <div className="flex items-center justify-between border-b border-[#ece6da] px-3 py-2">
@@ -610,7 +871,6 @@ export default function HomeScreen({
             </section>
           )}
 
-          {/* Compact ranked job list */}
           {remainingJobs.length > 0 && (
             <ul className="overflow-hidden rounded-[6px] border border-[#e0d9cc] bg-white">
               {remainingJobs.map((job) => (
@@ -626,7 +886,6 @@ export default function HomeScreen({
             </ul>
           )}
 
-          {/* Real count footer (never hardcoded) */}
           {footerMeta && (
             <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 py-1 text-[11px]">
               <span className="text-[#6a726f]">{footerMeta.primary}</span>

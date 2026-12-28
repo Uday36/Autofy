@@ -1,6 +1,11 @@
 import { EXTENSION_MESSAGES } from '../../../shared/constants.js';
 import { selectAdapterForUrl } from './adapters/index.js';
 import {
+  clickApplyEntryControl,
+  clickSafeNextStepControl,
+  inspectAgentPageState,
+} from './agent/pageActions.js';
+import {
   createAutofillController,
   findElementByFieldId,
 } from './autofill/autofillController.js';
@@ -308,6 +313,39 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
         url: globalThis.location?.href || '',
       });
       sendResponse(extracted);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_INSPECT_PAGE) {
+      const state = inspectAgentPageState({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+      });
+      lastResult = state.scan;
+      lastStepFingerprint = state.scan?.stepInfo?.stepFingerprint || lastStepFingerprint;
+      startWatching();
+      sendResponse(state);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_CLICK_APPLY) {
+      const outcome = clickApplyEntryControl({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+      });
+      sendResponse(outcome);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_CLICK_NEXT) {
+      const outcome = clickSafeNextStepControl({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+      });
+      sendResponse(outcome);
       return false;
     }
 

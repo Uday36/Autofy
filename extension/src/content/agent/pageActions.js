@@ -1,0 +1,361 @@
+import { selectAdapterForUrl } from '../adapters/index.js';
+import { collectElementsAcrossRoots } from '../engine/domTraversal.js';
+import { cleanSafeText } from '../engine/labelResolver.js';
+import {
+  findNavigationControl,
+  inspectNavigationControls,
+} from '../multipage/stepDetector.js';
+
+// Never click any control matching final submission or destructive actions.
+const FINAL_SUBMIT_DENYLIST =
+  /\b(submit|send\s+application|complete\s+application|finish\s+application|confirm\s*(?:&|and)\s*submit|review\s*(?:&|and)\s*submit|final\s+submit|place\s+order|delete|withdraw|cancel)\b/i;
+
+// Entry buttons that open an application form from a job listing page.
+const APPLY_ENTRY_PATTERN =
+  /^(?:easy\s+apply|apply\s+now|apply\s+for\s+this\s+job|apply\s+on\s+company\s+site|start\s+(?:my\s+)?application|apply\s+to\s+this\s+(?:role|job|position)|i['’]?m\s+interested|apply)(?:\b|[\s→>›»↗]|$)/i;
+
+const LOGIN_PROMPT_PATTERN =
+  /\b(sign\s+in\s+to\s+apply|log\s*in\s+to\s+apply|create\s+an?\s+account\s+to\s+apply|sign\s+in\s+to\s+continue|please\s+sign\s+in|log\s+in\s+or\s+register|verify\s+your\s+email|enter\s+(?:the\s+)?otp|two[- ]factor|2fa)\b/i;
+
+const CAPTCHA_SELECTOR = [
+  'iframe[src*="recaptcha"]',
+  'iframe[src*="hcaptcha"]',
+  'iframe[src*="challenges.cloudflare.com"]',
+  '.g-recaptcha',
+  '.h-captcha',
+  '.cf-turnstile',
+  '[data-sitekey]',
+].join(', ');
+
+function isVisible(el, win) {
+  if (!el) return false;
+  if (el.hidden || el.getAttribute?.('aria-hidden') === 'true') return false;
+  if (el.disabled || el.getAttribute?.('aria-disabled') === 'true') return false;
+  if (el.style?.display === 'none' || el.style?.visibility === 'hidden') return false;
+
+  if (win && typeof win.getComputedStyle === 'function') {
+    try {
+      const style = win.getComputedStyle(el);
+      if (style?.display === 'none' || style?.visibility === 'hidden') return false;
+      if (style?.pointerEvents === 'none') return false;
+    } catch {
+      // Ignore detached nodes.
+    }
+  }
+
+  let parent = el.parentElement;
+  let depth = 0;
+  while (parent && depth < 12) {
+    if (parent.hidden || parent.getAttribute?.('aria-hidden') === 'true') return false;
+    if (parent.style?.display === 'none' || parent.style?.visibility === 'hidden') return false;
+    parent = parent.parentElement;
+    depth += 1;
+  }
+  return true;
+}
+
+function getClickableText(el) {
+  if (!el) return '';
+  const tag = String(el.tagName || '').toLowerCase();
+  const raw =
+    tag === 'input'
+      ? el.value || el.getAttribute?.('aria-label') || ''
+      : el.getAttribute?.('aria-label') || el.textContent || el.value || '';
+  return cleanSafeText(raw, 80);
+}
+
+function safeQueryAll(doc, selector) {
+  if (!doc) return [];
+  const entries = collectElementsAcrossRoots(doc, selector);
+  const seen = new Set();
+  const list = [];
+  for (const entry of entries) {
+    const el = entry?.el || entry;
+    if (!el || seen.has(el)) continue;
+    seen.add(el);
+    list.push(el);
+  }
+  return list;
+}
+
+export function detectCaptchaOnPage(doc = globalThis.document, win = globalThis.window) {
+  for (const node of safeQueryAll(doc, CAPTCHA_SELECTOR)) {
+    if (isVisible(node, win)) {
+      return true;
+    }
+  }
+  const bodyText = cleanSafeText(doc?.body?.textContent || '', 1500);
+  return /\b(verify\s+you\s+are\s+human|checking\s+your\s+browser|security\s+check\s+required)\b/i.test(
+    bodyText
+  );
+}
+
+export function detectLoginWallOnPage(doc = globalThis.document, win = globalThis.window) {
+  const passwordInputs = safeQueryAll(doc, 'input[type="password"]').filter((el) =>
+    isVisible(el, win)
+  );
+  if (passwordInputs.length > 0) {
+    return { loginRequired: true, reason: 'Sign in with your account on this page, then click Resume.' };
+  }
+
+  const headings = safeQueryAll(doc, 'h1, h2, h3, [role="heading"]')
+    .filter((el) => isVisible(el, win))
+    .map((el) => cleanSafeText(el.textContent || '', 100))
+    .join(' ');
+  const buttonsText = safeQueryAll(doc, 'button, a[role="button"], [role="button"], a[href]')
+    .slice(0, 60)
+    .filter((el) => isVisible(el, win))
+    .map((el) => getClickableText(el))
+    .join(' ');
+
+  if (LOGIN_PROMPT_PATTERN.test(headings) || LOGIN_PROMPT_PATTERN.test(buttonsText)) {
+    return {
+      loginRequired: true,
+      reason: 'Sign in or complete verification on this page, then click Resume.',
+    };
+  }
+
+  return { loginRequired: false, reason: '' };
+}
+
+export function findBlockingValidationErrors(doc = globalThis.document, win = globalThis.window) {
+  const errors = [];
+  const invalidNodes = safeQueryAll(doc, '[aria-invalid="true"]').filter((el) =>
+    isVisible(el, win)
+  );
+  for (const el of invalidNodes.slice(0, 8)) {
+    const label = cleanSafeText(
+      el.getAttribute?.('aria-label') || el.getAttribute?.('name') || el.id || 'Field',
+      60
+    );
+    errors.push(label);
+  }
+
+  const requiredInputs = safeQueryAll(
+    doc,
+    'input[required], select[required], textarea[required], [aria-required="true"]'
+  ).filter((el) => isVisible(el, win));
+
+  const emptyRequired = [];
+  for (const el of requiredInputs) {
+    const tag = String(el.tagName || '').toLowerCase();
+    const type = String(el.getAttribute?.('type') || '').toLowerCase();
+    if (type === 'hidden' || type === 'password' || type === 'file') continue;
+    const isEmpty =
+      type === 'checkbox' || type === 'radio'
+        ? !el.checked
+        : String(el.value || '').trim().length === 0 && tag !== 'div';
+    if (isEmpty) {
+      emptyRequired.push(
+        cleanSafeText(
+          el.getAttribute?.('aria-label') || el.getAttribute?.('placeholder') || el.getAttribute?.('name') || el.id || 'Required field',
+          60
+        )
+      );
+    }
+  }
+
+  return {
+    invalidFields: Array.from(new Set(errors)),
+    emptyRequired: Array.from(new Set(emptyRequired)).slice(0, 12),
+  };
+}
+
+export function findApplyEntryControl(doc = globalThis.document, win = globalThis.window) {
+  const candidates = safeQueryAll(
+    doc,
+    'button, a[href], [role="button"], input[type="button"], input[type="submit"]'
+  );
+  for (const el of candidates) {
+    if (!isVisible(el, win)) continue;
+    const label = getClickableText(el);
+    if (!label || label.length > 55) continue;
+    if (FINAL_SUBMIT_DENYLIST.test(label)) continue;
+    if (!APPLY_ENTRY_PATTERN.test(label)) continue;
+    return { el, label };
+  }
+  return null;
+}
+
+/**
+ * Inspects the active webpage strictly read-only for the Autonomous Auto Apply Agent.
+ */
+export function inspectAgentPageState({
+  doc = globalThis.document,
+  win = globalThis.window,
+  url = globalThis.location?.href || '',
+} = {}) {
+  const adapter = selectAdapterForUrl(url);
+  const scan = adapter.scan({ doc, win, url });
+  const editableFields = Array.isArray(scan?.fields) ? scan.fields : [];
+  const captchaDetected = detectCaptchaOnPage(doc, win) || Boolean(scan?.stepInfo?.captchaDetected);
+  const login = detectLoginWallOnPage(doc, win);
+  const controls = inspectNavigationControls(doc, win);
+  const applyEntry = findApplyEntryControl(doc, win);
+  const validation = findBlockingValidationErrors(doc, win);
+
+  const isUnsupported = adapter.supportTier === 'unsupported';
+  const hasApplicationForm = editableFields.length >= 2 || Boolean(scan?.isApplicationPage);
+  const isFinalReviewStep =
+    hasApplicationForm && Boolean(controls.hasSubmitControl) && !controls.hasNextControl;
+
+  return {
+    ok: true,
+    url,
+    adapterId: adapter.id,
+    adapterName: adapter.name,
+    supportTier:
+      adapter.supportTier || (adapter.genericVerified ? 'supported_generic' : 'partial'),
+    unsupportedNote: isUnsupported ? adapter.atsHints?.note || 'Unsupported platform.' : '',
+    isUnsupported,
+    captchaDetected,
+    loginRequired: login.loginRequired,
+    loginReason: login.reason,
+    hasApplicationForm,
+    fieldCount: editableFields.length,
+    applyEntryLabel: applyEntry?.label || null,
+    controls,
+    isFinalReviewStep,
+    validation,
+    scan,
+  };
+}
+
+/**
+ * Clicks an entry Apply / Start Application button ONLY when:
+ * - NOT on an unsupported platform
+ * - NO login wall or CAPTCHA is detected
+ * - NO application form is already visible on the page (prevents clicking final Apply/Submit!)
+ * - Label is NOT in FINAL_SUBMIT_DENYLIST
+ */
+export function clickApplyEntryControl({
+  doc = globalThis.document,
+  win = globalThis.window,
+  url = globalThis.location?.href || '',
+} = {}) {
+  const state = inspectAgentPageState({ doc, win, url });
+  if (state.isUnsupported) {
+    return { ok: false, reason: 'unsupported', message: state.unsupportedNote };
+  }
+  if (state.captchaDetected) {
+    return { ok: false, reason: 'captcha', message: 'Complete CAPTCHA verification manually.' };
+  }
+  if (state.loginRequired) {
+    return { ok: false, reason: 'login', message: state.loginReason };
+  }
+  if (state.hasApplicationForm) {
+    return { ok: false, reason: 'form_already_visible', message: 'Application form is already open.' };
+  }
+
+  const found = findApplyEntryControl(doc, win);
+  if (!found?.el) {
+    return { ok: false, reason: 'not_found', message: 'No Apply button found on this page.' };
+  }
+
+  try {
+    found.el.scrollIntoView?.({ behavior: 'auto', block: 'center' });
+  } catch {
+    // Ignore scroll errors in minimal DOMs.
+  }
+
+  // If this is an anchor pointing to an http(s) URL, return it cleanly as well so the
+  // orchestrator can handle external ATS redirects/new tabs without losing context.
+  const tag = String(found.el.tagName || '').toLowerCase();
+  let targetUrl = null;
+  if (tag === 'a') {
+    const rawHref = found.el.getAttribute?.('href') || '';
+    if (rawHref) {
+      try {
+        const resolved = new URL(rawHref, url || undefined);
+        if (resolved.protocol === 'http:' || resolved.protocol === 'https:') {
+          targetUrl = resolved.toString();
+        }
+      } catch {
+        targetUrl = null;
+      }
+    }
+  }
+
+  if (targetUrl && targetUrl !== url) {
+    return {
+      ok: true,
+      action: 'navigate_url',
+      label: found.label,
+      targetUrl,
+    };
+  }
+
+  if (typeof found.el.click === 'function') {
+    found.el.click();
+    return {
+      ok: true,
+      action: 'clicked',
+      label: found.label,
+      targetUrl: null,
+    };
+  }
+
+  return { ok: false, reason: 'unclickable', message: 'Found Apply control could not be clicked.' };
+}
+
+/**
+ * Advances ONE multi-step form page via a verified non-submit Next/Continue control.
+ * Refuses to click on final submit steps, CAPTCHAs, login walls, or validation errors.
+ */
+export function clickSafeNextStepControl({
+  doc = globalThis.document,
+  win = globalThis.window,
+  url = globalThis.location?.href || '',
+} = {}) {
+  const state = inspectAgentPageState({ doc, win, url });
+  if (state.isUnsupported) {
+    return { ok: false, reason: 'unsupported', message: state.unsupportedNote };
+  }
+  if (state.captchaDetected) {
+    return { ok: false, reason: 'captcha', message: 'Complete CAPTCHA verification manually.' };
+  }
+  if (state.loginRequired) {
+    return { ok: false, reason: 'login', message: state.loginReason };
+  }
+  if (state.isFinalReviewStep) {
+    return {
+      ok: false,
+      reason: 'final_step',
+      message: 'Reached the final submission step. Review everything and click Submit manually.',
+    };
+  }
+  if (state.validation.invalidFields.length > 0) {
+    return {
+      ok: false,
+      reason: 'validation_error',
+      message: `Fix validation error(s) before continuing: ${state.validation.invalidFields.slice(0, 3).join(', ')}.`,
+      validation: state.validation,
+    };
+  }
+
+  const nextEl = findNavigationControl('next', doc, win);
+  if (!nextEl) {
+    return { ok: false, reason: 'no_next_control', message: 'No Next/Continue control found.' };
+  }
+  const label = getClickableText(nextEl);
+  if (FINAL_SUBMIT_DENYLIST.test(label)) {
+    return {
+      ok: false,
+      reason: 'final_step',
+      message: 'Stopped before a final submission control.',
+    };
+  }
+
+  try {
+    nextEl.scrollIntoView?.({ behavior: 'auto', block: 'center' });
+  } catch {
+    // Ignore scroll failures.
+  }
+
+  if (typeof nextEl.click === 'function') {
+    nextEl.click();
+    return { ok: true, action: 'clicked_next', label };
+  }
+
+  return { ok: false, reason: 'unclickable', message: 'Next button could not be clicked.' };
+}

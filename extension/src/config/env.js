@@ -1,4 +1,4 @@
-const IS_RELEASE_BUILD = import.meta.env.VITE_RELEASE_BUILD === '1';
+const IS_RELEASE_BUILD = import.meta.env?.VITE_RELEASE_BUILD === '1';
 const DEFAULT_DEV_API_BASE_URL = IS_RELEASE_BUILD ? '' : 'http://localhost:5000';
 
 function normalizeApiBaseUrl(rawUrl) {
@@ -22,6 +22,6 @@ function normalizeApiBaseUrl(rawUrl) {
 }
 
 export const extensionConfig = Object.freeze({
-  apiBaseUrl: normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL),
-  googleClientId: (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim(),
+  apiBaseUrl: normalizeApiBaseUrl(import.meta.env?.VITE_API_BASE_URL),
+  googleClientId: (import.meta.env?.VITE_GOOGLE_CLIENT_ID || '').trim(),
 });

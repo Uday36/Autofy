@@ -2,12 +2,37 @@ import { useState } from 'react';
 import {
   formatClosingLabel,
   formatCompanySubtitle,
+  formatExperienceLabel,
   formatPostingAge,
+  formatWorkModeLabel,
   getCompanyAvatarTheme,
   getFitMeta,
   getSkillFitSentence,
 } from '../../utils/homeFeedHelpers.js';
 import { IconBookmark, IconCrown } from '../ui/Icons.jsx';
+
+function CompanyAvatar({ company, logoUrl }) {
+  const [imgError, setImgError] = useState(false);
+  const avatar = getCompanyAvatarTheme(company);
+  if (logoUrl && !imgError && /^https?:\/\//i.test(logoUrl)) {
+    return (
+      <img
+        src={logoUrl}
+        alt=""
+        onError={() => setImgError(true)}
+        className="h-9 w-9 shrink-0 rounded-[4px] border border-[#ece6da] bg-white object-contain p-0.5"
+      />
+    );
+  }
+  return (
+    <div
+      aria-hidden="true"
+      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] text-sm font-bold ${avatar.bg} ${avatar.text}`}
+    >
+      {avatar.letter}
+    </div>
+  );
+}
 
 export function TopMatchCard({
   job,
@@ -18,12 +43,13 @@ export function TopMatchCard({
   onCopyLink,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const avatar = getCompanyAvatarTheme(job.company);
   const fit = getFitMeta(job.matchScore);
   const postedLabel = formatPostingAge(job.postedAt);
   const closing = formatClosingLabel(job.closesAt);
   const subtitle = formatCompanySubtitle(job.company, job.location);
-  const skillSentence = getSkillFitSentence(job);
+  const workModeLabel = formatWorkModeLabel(job.workMode);
+  const expLabel = formatExperienceLabel(job.experienceLevel);
+  const skillSentence = job.matchReason || getSkillFitSentence(job);
 
   return (
     <article className="relative rounded-[6px] border border-[#e0d9cc] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,66,57,0.04)]">
@@ -47,12 +73,7 @@ export function TopMatchCard({
       </div>
 
       <div className="flex items-start gap-2.5">
-        <div
-          aria-hidden="true"
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] text-sm font-bold ${avatar.bg} ${avatar.text}`}
-        >
-          {avatar.letter}
-        </div>
+        <CompanyAvatar company={job.company} logoUrl={job.companyLogo} />
         <div className="min-w-0 flex-1">
           <h3 className="text-[14px] font-bold leading-snug text-[#18221f]">
             {job.title}
@@ -60,12 +81,25 @@ export function TopMatchCard({
           {subtitle && (
             <p className="mt-0.5 truncate text-[12px] text-[#5c6562]">{subtitle}</p>
           )}
-          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]">
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
             {job.salary && (
               <span className="font-semibold text-[#1f2926]">{job.salary}</span>
             )}
+            {workModeLabel && (
+              <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 text-[10px] font-medium text-[#3b4441]">
+                {workModeLabel}
+              </span>
+            )}
+            {expLabel && (
+              <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 text-[10px] font-medium text-[#3b4441]">
+                {expLabel}
+              </span>
+            )}
             {postedLabel && (
               <span className="text-[#727b77]">{postedLabel}</span>
+            )}
+            {job.source && (
+              <span className="text-[#727b77]">· {job.source}</span>
             )}
           </div>
           {closing && (
@@ -81,9 +115,11 @@ export function TopMatchCard({
           aria-hidden="true"
           className={`inline-block h-3.5 w-3.5 shrink-0 rounded-full border-2 ${fit.ringClass}`}
         />
-        <span className={`font-semibold ${fit.textClass}`}>{fit.label}</span>
+        <span className={`font-semibold ${fit.textClass}`}>
+          {fit.label} ({Math.round(Number(job.matchScore) || 0)}%)
+        </span>
         <span className="text-[#7d8582]">·</span>
-        <span className="text-[#4f5956]">{skillSentence}</span>
+        <span className="truncate text-[#4f5956]">{skillSentence}</span>
       </div>
 
       {Array.isArray(job.matchedSkills) && job.matchedSkills.length > 0 && (
@@ -169,14 +205,16 @@ export function CompactJobCard({
   job,
   saved,
   opened,
+  availabilityStatus = null, // 'active' | 'closed' | 'needs_recheck' | null
   onOpenJob,
   onToggleSave,
 }) {
-  const avatar = getCompanyAvatarTheme(job.company);
   const fit = getFitMeta(job.matchScore);
   const postedLabel = formatPostingAge(job.postedAt);
   const closing = formatClosingLabel(job.closesAt);
   const subtitle = formatCompanySubtitle(job.company, job.location);
+  const workModeLabel = formatWorkModeLabel(job.workMode);
+  const expLabel = formatExperienceLabel(job.experienceLevel);
 
   return (
     <li className="group flex items-start gap-2.5 border-b border-[#ece6da] bg-white px-3 py-2.5 transition hover:bg-[#fcfbf8] last:border-b-0">
@@ -186,12 +224,7 @@ export function CompactJobCard({
         className="flex min-w-0 flex-1 items-start gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
         aria-label={`Open job ${job.title} at ${job.company}`}
       >
-        <div
-          aria-hidden="true"
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] text-sm font-bold ${avatar.bg} ${avatar.text}`}
-        >
-          {avatar.letter}
-        </div>
+        <CompanyAvatar company={job.company} logoUrl={job.companyLogo} />
 
         <div className="min-w-0 flex-1">
           <p className="truncate text-[13px] font-bold leading-snug text-[#18221f] group-hover:text-[#114239]">
@@ -200,9 +233,22 @@ export function CompactJobCard({
           {subtitle && (
             <p className="truncate text-[11px] text-[#5c6562]">{subtitle}</p>
           )}
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
             {job.salary && (
               <span className="font-semibold text-[#232d2a]">{job.salary}</span>
+            )}
+            {workModeLabel && (
+              <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 font-medium text-[#3b4441]">
+                {workModeLabel}
+              </span>
+            )}
+            {expLabel && (
+              <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 font-medium text-[#3b4441]">
+                {expLabel}
+              </span>
+            )}
+            {job.source && (
+              <span className="text-[#727b77]">{job.source}</span>
             )}
             {postedLabel && (
               <span className="text-[#727b77]">{postedLabel}</span>
@@ -210,8 +256,18 @@ export function CompactJobCard({
             {closing && (
               <span className="font-medium text-[#b45309]">{closing.short}</span>
             )}
-            {opened && (
-              <span className="rounded bg-[#edf7f0] px-1.5 py-0.5 text-[10px] font-medium text-[#14532d]">
+            {availabilityStatus === 'closed' && (
+              <span className="rounded bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700">
+                Closed
+              </span>
+            )}
+            {availabilityStatus === 'needs_recheck' && (
+              <span className="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">
+                Recheck
+              </span>
+            )}
+            {opened && availabilityStatus !== 'closed' && (
+              <span className="rounded bg-[#edf7f0] px-1.5 py-0.5 font-medium text-[#14532d]">
                 Opened
               </span>
             )}
@@ -238,7 +294,9 @@ export function CompactJobCard({
             className={`inline-block h-3 w-3 rounded-full border-2 ${fit.ringClass}`}
           />
           <span className={`text-[11px] font-semibold ${fit.textClass}`}>
-            {fit.short}
+            {Number.isFinite(Number(job.matchScore)) && Number(job.matchScore) > 0
+              ? `${Math.round(Number(job.matchScore))}%`
+              : fit.short}
           </span>
         </div>
       </div>

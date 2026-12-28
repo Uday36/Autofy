@@ -49,28 +49,71 @@ export function formatClosingLabel(closesAt, nowMs = Date.now()) {
   if (!closesAt) return null;
   const ts = Date.parse(String(closesAt));
   if (Number.isNaN(ts) || ts <= nowMs) return null;
-  const diffDays = Math.ceil((ts - nowMs) / 86400000);
+  const diffMs = ts - nowMs;
+  const diffHours = Math.ceil(diffMs / 3600000);
+  const diffDays = Math.ceil(diffMs / 86400000);
   if (diffDays > 14) return null;
 
-  let dayLabel = '';
-  if (diffDays <= 1) {
-    dayLabel = 'Tomorrow';
+  let short = '';
+  let full = '';
+  if (diffHours <= 12) {
+    short = `${Math.max(1, diffHours)}h`;
+    full = diffHours <= 1 ? 'closes in <1 hour' : `closes in ${diffHours} hours`;
+  } else if (diffHours <= 24) {
+    short = 'Today';
+    full = 'closes today';
+  } else if (diffDays <= 2) {
+    short = 'Tomorrow';
+    full = 'closes tomorrow';
   } else if (diffDays <= 7) {
     try {
-      dayLabel = new Date(ts).toLocaleDateString(undefined, { weekday: 'short' });
+      short = new Date(ts).toLocaleDateString(undefined, { weekday: 'short' });
     } catch {
-      dayLabel = `${diffDays}d`;
+      short = `${diffDays}d`;
     }
+    full = `closes in ${diffDays} days`;
   } else {
-    dayLabel = `${diffDays}d`;
+    short = `${diffDays}d`;
+    full = `closes in ${diffDays} days`;
   }
 
   return {
     daysLeft: diffDays,
-    short: dayLabel,
-    full: diffDays === 1 ? 'closes tomorrow' : `closes in ${diffDays} days`,
-    urgent: diffDays <= 5,
+    hoursLeft: diffHours,
+    short,
+    full,
+    urgent: diffDays <= 3,
   };
+}
+
+export function formatWorkModeLabel(mode = '') {
+  switch (String(mode || '').toLowerCase()) {
+    case 'remote':
+      return 'Remote';
+    case 'hybrid':
+      return 'Hybrid';
+    case 'onsite':
+      return 'On-site';
+    default:
+      return '';
+  }
+}
+
+export function formatExperienceLabel(level = '') {
+  switch (String(level || '').toLowerCase()) {
+    case 'intern':
+      return 'Internship';
+    case 'fresher':
+      return 'Fresher';
+    case 'entry':
+      return 'Entry-level';
+    case 'mid':
+      return 'Mid-level';
+    case 'senior':
+      return 'Senior';
+    default:
+      return '';
+  }
 }
 
 export function getFitMeta(matchScore = 0) {
