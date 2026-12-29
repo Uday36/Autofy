@@ -687,6 +687,9 @@ export function sendGmailEmail(payload) {
 export function discoverJobs({
   query = '',
   location = '',
+  country = '',
+  freshness = 'any',
+  minMatchScore = 0,
   workMode = '',
   experienceLevel = '',
   jobType = '',
@@ -700,6 +703,9 @@ export function discoverJobs({
   const params = new URLSearchParams();
   if (query) params.set('q', query);
   if (location) params.set('location', location);
+  if (country && country !== 'all') params.set('country', country);
+  if (freshness && freshness !== 'any' && freshness !== 'all') params.set('freshness', freshness);
+  if (Number(minMatchScore) > 0) params.set('minMatchScore', String(Math.round(Number(minMatchScore))));
   if (workMode && workMode !== 'all') params.set('workMode', workMode);
   if (experienceLevel && experienceLevel !== 'all') params.set('experienceLevel', experienceLevel);
   if (jobType && jobType !== 'all') params.set('jobType', jobType);
@@ -712,6 +718,54 @@ export function discoverJobs({
   return authenticatedRequestJson(`${API_PATHS.JOB_DISCOVER}?${params.toString()}`, {
     method: 'GET',
     timeoutMs: 30000,
+  });
+}
+
+export function fetchJobDetail(jobId) {
+  return authenticatedRequestJson(`${API_PATHS.JOB_DETAIL}/${encodeURIComponent(jobId)}`, {
+    method: 'GET',
+    timeoutMs: 15000,
+  });
+}
+
+export function fetchJobActions(action = '') {
+  const qs = action ? `?action=${encodeURIComponent(action)}` : '';
+  return authenticatedRequestJson(`${API_PATHS.JOB_ACTIONS}${qs}`, {
+    method: 'GET',
+    timeoutMs: 15000,
+  });
+}
+
+export function saveJobAction({ jobId, action, canonicalUrl = '', metadata = null }) {
+  return authenticatedRequestJson(API_PATHS.JOB_ACTIONS, {
+    method: 'POST',
+    body: { jobId, action, canonicalUrl, metadata },
+    timeoutMs: 15000,
+  });
+}
+
+export function removeJobAction(jobId, action) {
+  return authenticatedRequestJson(
+    `${API_PATHS.JOB_ACTIONS}/${encodeURIComponent(jobId)}/${encodeURIComponent(action)}`,
+    {
+      method: 'DELETE',
+      timeoutMs: 15000,
+    }
+  );
+}
+
+export function registerCompanyCareerPage({ name, url, country = 'GLOBAL' }) {
+  return authenticatedRequestJson(API_PATHS.JOB_COMPANIES_REGISTER, {
+    method: 'POST',
+    body: { name, url, country },
+    timeoutMs: 15000,
+  });
+}
+
+export function fetchDiscoveryDiagnostics() {
+  return authenticatedRequestJson(API_PATHS.JOB_DISCOVERY_DIAGNOSTICS, {
+    method: 'GET',
+    timeoutMs: 15000,
   });
 }
 

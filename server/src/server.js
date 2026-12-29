@@ -2,9 +2,9 @@ import { createApp } from './app.js';
 import { connectDatabase, disconnectDatabase } from './config/db.js';
 import { env, evaluateProductionReadiness } from './config/env.js';
 import {
-  startJobRefreshScheduler,
-  stopJobRefreshScheduler,
-} from './services/jobCatalogService.js';
+  startPersistentDiscoveryScheduler,
+  stopPersistentDiscoveryScheduler,
+} from './services/discovery/discoveryScheduler.js';
 
 async function startServer() {
   const readiness = evaluateProductionReadiness(env);
@@ -20,7 +20,7 @@ async function startServer() {
 
   const app = createApp();
   await connectDatabase();
-  startJobRefreshScheduler();
+  startPersistentDiscoveryScheduler();
 
   const server = app.listen(env.port, () => {
     console.info(
@@ -58,7 +58,7 @@ async function startServer() {
       return;
     }
     shuttingDown = true;
-    stopJobRefreshScheduler();
+    stopPersistentDiscoveryScheduler();
     console.info(`[server] Shutting down gracefully (reason: ${reason})...`);
 
     server.close(async () => {

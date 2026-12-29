@@ -9,6 +9,9 @@ import {
 import {
   checkJobsAvailability,
   discoverJobs,
+  fetchJobActions,
+  removeJobAction,
+  saveJobAction,
 } from '../../../services/api.js';
 import {
   APPLICATION_STATUS,
@@ -53,6 +56,9 @@ const FEED_TABS = [
 
 const INITIAL_FILTERS = {
   location: '',
+  country: 'all',
+  freshness: 'any',
+  minMatchScore: 0,
   workMode: 'all',
   experienceLevel: 'all',
   jobType: 'all',
@@ -84,6 +90,11 @@ export default function AutoApplyScreen({
   const [showFilters, setShowFilters] = useState(false);
   const [pausedDiscovery, setPausedDiscovery] = useState(null);
   const [resumingDiscovery, setResumingDiscovery] = useState(false);
+  const [showPortalPicker, setShowPortalPicker] = useState(false);
+  const [selectedPortals, setSelectedPortals] = useState(() =>
+    BROWSER_DISCOVERY_PORTALS.slice(0, 3).map((p) => p.id)
+  );
+  const [scanningPortals, setScanningPortals] = useState(false);
 
   const [jobs, setJobs] = useState([]);
   const [page, setPage] = useState(1);
@@ -126,6 +137,9 @@ export default function AutoApplyScreen({
         const res = await discoverJobs({
           query: String(query || '').trim(),
           location: activeFilters.location.trim(),
+          country: activeFilters.country,
+          freshness: activeFilters.freshness,
+          minMatchScore: Number(activeFilters.minMatchScore) || 0,
           workMode: activeFilters.workMode,
           experienceLevel: activeFilters.experienceLevel,
           jobType: activeFilters.jobType,
@@ -194,6 +208,27 @@ export default function AutoApplyScreen({
           setAgentSession(savedAgent);
         }
       });
+      fetchJobActions()
+        .then((res) => {
+          if (!res?.ok || !Array.isArray(res.data?.actions)) return;
+          const serverHidden = [];
+          const serverApplied = [];
+          for (const act of res.data.actions) {
+            if (act?.action === 'hidden') {
+              const key = String(act.canonicalUrl || act.jobId || '').trim().toLowerCase();
+              if (key) serverHidden.push(key);
+            } else if (act?.action === 'applied' && act.canonicalUrl) {
+              serverApplied.push(String(act.canonicalUrl).toLowerCase());
+            }
+          }
+          if (serverHidden.length > 0) {
+            setHiddenKeys((prev) => Array.from(new Set([...prev, ...serverHidden])));
+          }
+          if (serverApplied.length > 0) {
+            setAppliedUrls((prev) => new Set([...prev, ...serverApplied]));
+          }
+        })
+        .catch(() => {});
     }
   }, [loadJobs, userId]);
 
@@ -356,12 +391,33 @@ export default function AutoApplyScreen({
     const res = await toggleSavedJob(userId, job);
     setSavedJobs(res.items);
     setInfoMessage(res.saved ? 'Job saved.' : 'Removed from saved jobs.');
+    const jobId = String(job?.id || job?.url || '').trim();
+    if (jobId) {
+      if (res.saved) {
+        saveJobAction({
+          jobId,
+          action: 'saved',
+          canonicalUrl: job?.url || '',
+          metadata: { title: job?.title || '', company: job?.company || '' },
+        }).catch(() => {});
+      } else {
+        removeJobAction(jobId, 'saved').catch(() => {});
+      }
+    }
   };
 
   const handleHide = async (job) => {
     if (!userId) return;
     const next = await hideJob(userId, job);
     setHiddenKeys(next);
+    const jobId = String(job?.id || job?.url || '').trim();
+    if (jobId) {
+      saveJobAction({
+        jobId,
+        action: 'hidden',
+        canonicalUrl: job?.url || '',
+      }).catch(() => {});
+    }
   };
 
   const handleCopyLink = async (job) => {
@@ -404,6 +460,46 @@ export default function AutoApplyScreen({
     }
   };
 
+  const handleTogglePortalSelection = (portalId) => {
+    setSelectedPortals((prev) =>
+      prev.includes(portalId)
+        ? prev.filter((id) => id !== portalId)
+        : [...prev, portalId]
+    );
+  };
+
+  const handleStartPortalScan = async () => {
+    if (!userId || scanningPortals || selectedPortals.length === 0) return;
+    setScanningPortals(true);
+    setShowPortalPicker(false);
+    setErrorMessage('');
+    setInfoMessage('Opening selected job sites in Chrome...');
+    try {
+      const next = await runBrowserDiscovery({
+        userId,
+        selectedPortals,
+        profile,
+        resume,
+      });
+      if (next?.status === 'paused' && next?.currentPortalId) {
+        setPausedDiscovery(next);
+        setInfoMessage('Sign in or complete verification in the opened tab to continue.');
+      } else {
+        setPausedDiscovery(null);
+        setInfoMessage(
+          next?.totalSaved > 0
+            ? `Added ${next.totalSaved} newly discovered job${next.totalSaved === 1 ? '' : 's'}.`
+            : 'Portal scan finished.'
+        );
+      }
+      if (next?.totalSaved > 0 && activeTab !== 'saved') {
+        loadJobs({ query: searchText, tab: activeTab, activeFilters: filters });
+      }
+    } finally {
+      setScanningPortals(false);
+    }
+  };
+
   const handleDismissPausedDiscovery = async () => {
     if (!userId || !pausedDiscovery) {
       setPausedDiscovery(null);
@@ -441,6 +537,9 @@ export default function AutoApplyScreen({
   const activeFilterCount = useMemo(() => {
     let n = 0;
     if (filters.location.trim()) n += 1;
+    if (filters.country !== 'all') n += 1;
+    if (filters.freshness !== 'any') n += 1;
+    if (Number(filters.minMatchScore) > 0) n += 1;
     if (filters.workMode !== 'all') n += 1;
     if (filters.experienceLevel !== 'all') n += 1;
     if (filters.jobType !== 'all') n += 1;
@@ -559,6 +658,42 @@ export default function AutoApplyScreen({
             <option value="3">Last 3 days</option>
             <option value="7">Last 7 days</option>
           </select>
+          <select
+            value={filters.country}
+            onChange={(e) => handleFilterChange({ country: e.target.value })}
+            aria-label="Filter by country"
+            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
+          >
+            <option value="all">Any country</option>
+            <option value="India">India</option>
+            <option value="United States">United States</option>
+            <option value="United Kingdom">United Kingdom</option>
+            <option value="Canada">Canada</option>
+            <option value="Germany">Germany</option>
+            <option value="Australia">Australia</option>
+            <option value="Remote Worldwide">Remote Worldwide</option>
+          </select>
+          <select
+            value={filters.freshness}
+            onChange={(e) => handleFilterChange({ freshness: e.target.value })}
+            aria-label="Filter by verification status"
+            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
+          >
+            <option value="any">Any status</option>
+            <option value="active">Verified active</option>
+            <option value="unverified">Needs check</option>
+          </select>
+          <select
+            value={String(filters.minMatchScore)}
+            onChange={(e) => handleFilterChange({ minMatchScore: Number(e.target.value) })}
+            aria-label="Filter by minimum match score"
+            className="col-span-2 h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
+          >
+            <option value="0">Any match score</option>
+            <option value="40">40%+ match</option>
+            <option value="60">60%+ match</option>
+            <option value="75">75%+ strong fit</option>
+          </select>
           {activeFilterCount > 0 && (
             <button
               type="button"
@@ -571,8 +706,8 @@ export default function AutoApplyScreen({
         </div>
       )}
 
-      {/* Feed Tabs */}
-      <div className="flex items-center">
+      {/* Feed Tabs + Optional Browser Discovery Trigger */}
+      <div className="flex items-center justify-between gap-2">
         <div
           role="tablist"
           aria-label="Job feed tabs"
@@ -609,7 +744,61 @@ export default function AutoApplyScreen({
             );
           })}
         </div>
+
+        <button
+          type="button"
+          disabled={scanningPortals}
+          onClick={() => setShowPortalPicker((prev) => !prev)}
+          className="shrink-0 rounded-full border border-[#d8d1c4] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#15453b] transition hover:bg-[#faf8f4] disabled:opacity-50"
+        >
+          {scanningPortals ? 'Scanning...' : 'Scan sites'}
+        </button>
       </div>
+
+      {showPortalPicker && (
+        <div className="rounded-[6px] border border-[#e0d9cc] bg-white p-2.5 text-[11.5px]">
+          <p className="mb-2 text-[11px] text-[#5c6562]">
+            Open selected job boards in Chrome to pull visible listings. Pauses automatically if sign-in is needed.
+          </p>
+          <div className="mb-2.5 flex flex-wrap gap-1.5">
+            {BROWSER_DISCOVERY_PORTALS.map((portal) => {
+              const checked = selectedPortals.includes(portal.id);
+              return (
+                <button
+                  key={portal.id}
+                  type="button"
+                  onClick={() => handleTogglePortalSelection(portal.id)}
+                  aria-pressed={checked}
+                  className={`rounded-[4px] border px-2 py-1 text-[11px] font-medium transition ${
+                    checked
+                      ? 'border-[#15453b] bg-[#edf6ef] text-[#15453b]'
+                      : 'border-[#dcd6ca] bg-white text-[#525b58] hover:bg-[#faf8f4]'
+                  }`}
+                >
+                  {portal.name}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowPortalPicker(false)}
+              className="h-7 rounded-[4px] px-2.5 text-[11px] font-medium text-[#5c6562] hover:bg-[#f6f2e9]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={selectedPortals.length === 0 || scanningPortals}
+              onClick={handleStartPortalScan}
+              className="h-7 rounded-[4px] bg-[#15453b] px-3 text-[11px] font-semibold text-white transition hover:bg-[#10362e] disabled:opacity-50"
+            >
+              Start scan
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Paused Browser Discovery Notice */}
       {pausedDiscovery && (

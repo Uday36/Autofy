@@ -1,16 +1,32 @@
+import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { DiscoveredJob } from '../models/DiscoveredJob.js';
+import { DiscoveryRun } from '../models/DiscoveryRun.js';
+import { GREENHOUSE_COMPANIES } from './jobSources/greenhouseSource.js';
+import { LEVER_COMPANIES } from './jobSources/leverSource.js';
+import { ASHBY_COMPANIES } from './jobSources/ashbySource.js';
+import { SMARTRECRUITERS_COMPANIES } from './jobSources/smartRecruitersSource.js';
+import { WORKDAY_TENANTS } from './jobSources/workdaySource.js';
+import { WORKABLE_COMPANIES } from './jobSources/workableSource.js';
 import { SOURCE_ADAPTERS } from './jobSources/index.js';
 import { sanitizeHttpUrl } from './jobSources/sourceHelpers.js';
+import { getRegisteredCompaniesForAts } from './discovery/atsConnectorHelpers.js';
+import { deduplicateJobBatch } from './discovery/jobDeduplicator.js';
+import { normalizeDiscoveredJob } from './discovery/jobNormalizer.js';
+import { classifyFreshnessOutcome } from './discovery/freshnessService.js';
+import { updateSourceHealth } from './discovery/sourceRegistryService.js';
 
 const REFRESH_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours — polite on public APIs & free Render
 const AVAILABILITY_TIMEOUT_MS = 6000;
 
-const CLOSED_BODY_PATTERN =
-  /\b(this\s+job\s+(?:is\s+no\s+longer\s+available|has\s+(?:expired|been\s+closed|closed|been\s+filled))|position\s+(?:has\s+been\s+filled|is\s+closed)|no\s+longer\s+accepting\s+applications|vacancy\s+(?:is\s+closed|has\s+expired)|job\s+not\s+found|404\s*[-–—]\s*page\s+not\s+found)\b/i;
-
-const UNCERTAIN_BODY_PATTERN =
-  /\b(verify\s+you\s+are\s+human|captcha|checking\s+your\s+browser|access\s+denied|sign\s+in\s+to\s+continue)\b/i;
+const ATS_FALLBACK_COMPANIES = {
+  greenhouse: GREENHOUSE_COMPANIES,
+  lever: LEVER_COMPANIES,
+  ashby: ASHBY_COMPANIES,
+  smartrecruiters: SMARTRECRUITERS_COMPANIES,
+  workday: WORKDAY_TENANTS,
+  workable: WORKABLE_COMPANIES,
+};
 
 let refreshTimer = null;
 let refreshInFlight = null;
@@ -19,121 +35,202 @@ function isDbConnected() {
   return mongoose.connection.readyState === 1;
 }
 
+async function resolveAdapterFetchArgs(adapter, fetchImpl) {
+  const args = { fetchImpl };
+  if (adapter?.id && ATS_FALLBACK_COMPANIES[adapter.id]) {
+    const companies = await getRegisteredCompaniesForAts(
+      adapter.id,
+      ATS_FALLBACK_COMPANIES[adapter.id]
+    );
+    if (adapter.id === 'workday') {
+      args.tenants = companies;
+    } else {
+      args.companies = companies;
+    }
+  }
+  return args;
+}
+
+/**
+ * Syncs a single job source adapter through the canonical normalization, multi-signal
+ * deduplication, and honest freshness pipeline.
+ */
+export async function syncSingleSourceCatalog(
+  adapter,
+  {
+    JobModel = DiscoveredJob,
+    fetchImpl = globalThis.fetch,
+    now = new Date(),
+  } = {}
+) {
+  if (!adapter || typeof adapter.fetch !== 'function') {
+    return { ok: false, error: 'Invalid adapter', fetchedCount: 0, normalizedCount: 0, upserted: 0, mergedDuplicates: 0, closed: 0 };
+  }
+
+  const fetchArgs = await resolveAdapterFetchArgs(adapter, fetchImpl);
+  const outcome = await adapter.fetch(fetchArgs);
+  const { jobs = [], totalAvailable = jobs.length, completeSnapshot = false } = outcome || {};
+
+  const normalized = [];
+  for (const raw of jobs) {
+    const norm = normalizeDiscoveredJob(raw, { sourceMeta: adapter, now });
+    if (norm) normalized.push(norm);
+  }
+
+  const { jobs: deduped, mergedDuplicates } = deduplicateJobBatch(normalized, now);
+
+  const activeIds = [];
+  const ops = [];
+  for (const job of deduped) {
+    if (!job?.externalId || !job?.applyUrl) continue;
+    activeIds.push(job.externalId);
+    const { firstSeenAt, ...mutableFields } = job;
+    ops.push({
+      updateOne: {
+        filter: { sourceId: adapter.id, externalId: job.externalId },
+        update: {
+          $set: mutableFields,
+          $setOnInsert: { firstSeenAt: firstSeenAt || now },
+        },
+        upsert: true,
+      },
+    });
+  }
+
+  let upserted = 0;
+  if (ops.length > 0 && isDbConnected()) {
+    const bulkRes = await JobModel.bulkWrite(ops, { ordered: false });
+    upserted = (bulkRes?.upsertedCount || 0) + (bulkRes?.modifiedCount || 0);
+  }
+
+  let closed = 0;
+  if (completeSnapshot && activeIds.length > 0 && isDbConnected()) {
+    const closeRes = await JobModel.updateMany(
+      {
+        sourceId: adapter.id,
+        status: 'active',
+        externalId: { $nin: activeIds },
+      },
+      {
+        $set: {
+          status: 'closed',
+          freshnessStatus: 'CLOSED',
+          statusReason: 'Removed from live source feed',
+          closureReason: 'Removed from live source feed',
+          lastSourceResponse: 'missing_from_complete_snapshot',
+          lastCheckedAt: now,
+          lastVerifiedAt: now,
+        },
+      }
+    );
+    closed = closeRes?.modifiedCount || 0;
+  }
+
+  return {
+    ok: true,
+    id: adapter.id,
+    name: adapter.name,
+    count: deduped.length,
+    fetchedCount: jobs.length,
+    normalizedCount: normalized.length,
+    totalAvailable,
+    upserted,
+    mergedDuplicates,
+    closed,
+  };
+}
+
 /**
  * Refreshes the persistent MongoDB DiscoveredJob catalog from all live public adapters.
- * - Upserts active jobs (preferring official ATS URLs over aggregators when deduplicating).
- * - Immediately marks deadline-passed jobs as `expired`.
- * - Marks jobs from a *successfully refreshed complete source* that vanished as `closed`.
+ * - Normalizes & deduplicates conservatively (preferring official ATS URLs).
+ * - Immediately marks deadline-passed jobs as `expired` / `CLOSED`.
+ * - Marks vanished jobs as `closed` ONLY on a successful completeSnapshot.
  * - NEVER marks jobs closed when a source fails, times out, or returns 403/429.
  */
 export async function refreshJobCatalog({
   JobModel = DiscoveredJob,
+  RunModel = DiscoveryRun,
   adapters = SOURCE_ADAPTERS,
   fetchImpl = globalThis.fetch,
 } = {}) {
   if (!isDbConnected()) {
-    return { ok: false, reason: 'db_unavailable', sources: [], upserted: 0, expired: 0, closed: 0 };
+    return { ok: false, reason: 'db_unavailable', sources: [], upserted: 0, expired: 0, closed: 0, mergedDuplicates: 0 };
   }
 
   const now = new Date();
   const settled = await Promise.allSettled(
-    adapters.map((adapter) => adapter.fetch({ fetchImpl }))
+    adapters.map((adapter) => syncSingleSourceCatalog(adapter, { JobModel, fetchImpl, now }))
   );
 
   const sources = [];
   let upserted = 0;
   let closed = 0;
+  let mergedDuplicates = 0;
 
   for (let i = 0; i < adapters.length; i += 1) {
     const adapter = adapters[i];
     const outcome = settled[i];
+    const runId = `run_${adapter.id}_${now.getTime()}_${crypto.randomBytes(2).toString('hex')}`;
 
-    if (outcome.status !== 'fulfilled') {
+    if (outcome.status !== 'fulfilled' || outcome.value?.ok === false) {
+      const errorMsg = outcome.status === 'rejected'
+        ? outcome.reason?.message || 'Unavailable'
+        : outcome.value?.error || 'Unavailable';
       sources.push({
         id: adapter.id,
         name: adapter.name,
         ok: false,
         count: 0,
         totalAvailable: 0,
-        error: outcome.reason?.message || 'Unavailable',
+        error: errorMsg,
       });
+      await updateSourceHealth(adapter.id, { ok: false, error: errorMsg, now }).catch(() => {});
+      if (typeof RunModel?.create === 'function') {
+        await RunModel.create({
+          runId,
+          sourceId: adapter.id,
+          status: 'FAILED',
+          startedAt: now,
+          completedAt: new Date(),
+          durationMs: Math.max(0, Date.now() - now.getTime()),
+          error: String(errorMsg).slice(0, 500),
+        }).catch(() => {});
+      }
       continue;
     }
 
-    const { jobs = [], totalAvailable = jobs.length, completeSnapshot = false } = outcome.value || {};
+    const val = outcome.value;
     sources.push({
       id: adapter.id,
       name: adapter.name,
       ok: true,
-      count: jobs.length,
-      totalAvailable,
+      count: val.count,
+      totalAvailable: val.totalAvailable,
+      mergedDuplicates: val.mergedDuplicates,
     });
+    upserted += val.upserted || 0;
+    closed += val.closed || 0;
+    mergedDuplicates += val.mergedDuplicates || 0;
 
-    const activeIds = [];
-    const ops = [];
-    for (const job of jobs) {
-      if (!job?.externalId || !job?.applyUrl) continue;
-      const closesDate = job.closesAt ? new Date(job.closesAt) : null;
-      const isAlreadyExpired = Boolean(
-        closesDate && !Number.isNaN(closesDate.getTime()) && closesDate.getTime() <= now.getTime()
-      );
-      activeIds.push(job.externalId);
-      ops.push({
-        updateOne: {
-          filter: { sourceId: adapter.id, externalId: job.externalId },
-          update: {
-            $set: {
-              dedupeKey: job.dedupeKey,
-              title: job.title,
-              company: job.company,
-              companyLogo: job.companyLogo || '',
-              location: job.location || 'Unspecified',
-              workMode: job.workMode || 'unknown',
-              jobType: job.jobType || '',
-              experienceLevel: job.experienceLevel || 'unknown',
-              salary: job.salary || '',
-              descriptionExcerpt: job.descriptionExcerpt || '',
-              skills: Array.isArray(job.skills) ? job.skills.slice(0, 12) : [],
-              sourceId: adapter.id,
-              sourceName: adapter.name,
-              isOfficialAts: Boolean(adapter.isOfficialAts),
-              sourceUrl: job.sourceUrl || job.applyUrl,
-              applyUrl: job.applyUrl,
-              postedAt: job.postedAt ? new Date(job.postedAt) : null,
-              closesAt: closesDate && !Number.isNaN(closesDate.getTime()) ? closesDate : null,
-              status: isAlreadyExpired ? 'expired' : 'active',
-              statusReason: isAlreadyExpired ? 'Verified deadline passed' : '',
-              lastSeenAt: now,
-              lastCheckedAt: now,
-            },
-          },
-          upsert: true,
-        },
-      });
-    }
-
-    if (ops.length > 0) {
-      const bulkRes = await JobModel.bulkWrite(ops, { ordered: false });
-      upserted += (bulkRes?.upsertedCount || 0) + (bulkRes?.modifiedCount || 0);
-    }
-
-    // Only mark vanished jobs as closed when the source succeeded completely.
-    if (completeSnapshot && activeIds.length > 0) {
-      const closeRes = await JobModel.updateMany(
-        {
-          sourceId: adapter.id,
-          status: 'active',
-          externalId: { $nin: activeIds },
-        },
-        {
-          $set: {
-            status: 'closed',
-            statusReason: 'Removed from live source feed',
-            lastCheckedAt: now,
-          },
-        }
-      );
-      closed += closeRes?.modifiedCount || 0;
+    await updateSourceHealth(adapter.id, {
+      ok: true,
+      discoveredCount: val.upserted || 0,
+      now,
+    }).catch(() => {});
+    if (typeof RunModel?.create === 'function') {
+      await RunModel.create({
+        runId,
+        sourceId: adapter.id,
+        status: 'COMPLETED',
+        startedAt: now,
+        completedAt: new Date(),
+        durationMs: Math.max(0, Date.now() - now.getTime()),
+        fetchedCount: val.fetchedCount || 0,
+        normalizedCount: val.normalizedCount || 0,
+        upsertedCount: val.upserted || 0,
+        mergedDuplicates: val.mergedDuplicates || 0,
+        closedCount: val.closed || 0,
+      }).catch(() => {});
     }
   }
 
@@ -146,8 +243,12 @@ export async function refreshJobCatalog({
     {
       $set: {
         status: 'expired',
+        freshnessStatus: 'CLOSED',
         statusReason: 'Verified deadline passed',
+        closureReason: 'Verified deadline passed',
+        lastSourceResponse: 'deadline_passed',
         lastCheckedAt: now,
+        lastVerifiedAt: now,
       },
     }
   );
@@ -160,19 +261,25 @@ export async function refreshJobCatalog({
     upserted,
     expired,
     closed,
+    mergedDuplicates,
   };
 }
 
 /**
- * Checks a single job URL conservatively.
- * - 404 / 410 or explicit closure copy -> 'closed'
- * - 403 / 429 / 5xx / timeout / CAPTCHA / login -> 'needs_recheck' (never falsely deletes!)
- * - 200 with no closure copy -> 'active'
+ * Checks a single job URL conservatively using classifyFreshnessOutcome.
+ * - 404 / 410 or explicit closure copy -> 'closed' / 'CLOSED'
+ * - 403 / 429 / 5xx / timeout / CAPTCHA / login -> 'needs_recheck' / 'UNVERIFIED'
+ * - 200 with no closure copy -> 'active' / 'ACTIVE'
  */
 export async function checkSingleJobAvailability(rawUrl, { fetchImpl = globalThis.fetch } = {}) {
   const safeUrl = sanitizeHttpUrl(rawUrl);
   if (!safeUrl) {
-    return { url: String(rawUrl || ''), status: 'closed', reason: 'Invalid URL' };
+    return {
+      url: String(rawUrl || ''),
+      status: 'closed',
+      freshnessStatus: 'CLOSED',
+      reason: 'Invalid URL',
+    };
   }
 
   const controller = new AbortController();
@@ -188,30 +295,32 @@ export async function checkSingleJobAvailability(rawUrl, { fetchImpl = globalThi
       signal: controller.signal,
     });
 
-    if (res.status === 404 || res.status === 410) {
-      return { url: safeUrl, status: 'closed', reason: `HTTP ${res.status}` };
-    }
-    if (res.status === 401 || res.status === 403 || res.status === 429 || res.status >= 500) {
-      return { url: safeUrl, status: 'needs_recheck', reason: `HTTP ${res.status} (temporary/gated)` };
-    }
-
+    let bodyText = '';
     const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
-    if (ct.includes('text/html') && typeof res.text === 'function') {
-      const html = (await res.text()).slice(0, 20000);
-      if (UNCERTAIN_BODY_PATTERN.test(html)) {
-        return { url: safeUrl, status: 'needs_recheck', reason: 'Login or verification wall' };
-      }
-      if (CLOSED_BODY_PATTERN.test(html)) {
-        return { url: safeUrl, status: 'closed', reason: 'Listing reports closed/expired' };
-      }
+    if (res.status < 400 && ct.includes('text/html') && typeof res.text === 'function') {
+      bodyText = (await res.text()).slice(0, 20000);
     }
 
-    return { url: safeUrl, status: 'active', reason: '' };
-  } catch (error) {
+    const classified = classifyFreshnessOutcome({
+      httpStatus: res.status,
+      bodyText,
+      networkError: false,
+    });
     return {
       url: safeUrl,
-      status: 'needs_recheck',
+      status: classified.status,
+      freshnessStatus: classified.freshnessStatus,
+      reason: classified.closureReason || (classified.status === 'needs_recheck' ? `HTTP ${res.status} (temporary/gated)` : ''),
+      lastSourceResponse: classified.lastSourceResponse,
+    };
+  } catch (error) {
+    const classified = classifyFreshnessOutcome({ networkError: true });
+    return {
+      url: safeUrl,
+      status: classified.status,
+      freshnessStatus: classified.freshnessStatus,
       reason: error?.name === 'AbortError' ? 'Timeout' : 'Network error',
+      lastSourceResponse: classified.lastSourceResponse,
     };
   } finally {
     clearTimeout(timer);
@@ -224,19 +333,52 @@ export async function checkUrlsAvailability(urls = [], { fetchImpl = globalThis.
     uniqueUrls.map((url) => checkSingleJobAvailability(url, { fetchImpl }))
   );
 
-  // Sync confirmed closures back into DiscoveredJob when connected.
+  // Sync confirmed closures and unverified checks back into DiscoveredJob when connected.
   if (isDbConnected()) {
     const now = new Date();
     for (const item of settled) {
       if (item.status === 'closed') {
         await JobModel.updateMany(
           { applyUrl: item.url, status: 'active' },
-          { $set: { status: 'closed', statusReason: item.reason, lastCheckedAt: now } }
+          {
+            $set: {
+              status: 'closed',
+              freshnessStatus: 'CLOSED',
+              statusReason: item.reason,
+              closureReason: item.reason,
+              lastSourceResponse: item.lastSourceResponse || 'closed',
+              lastCheckedAt: now,
+              lastVerifiedAt: now,
+            },
+            $inc: { verificationAttempts: 1 },
+          }
         );
       } else if (item.status === 'needs_recheck') {
         await JobModel.updateMany(
           { applyUrl: item.url, status: 'active' },
-          { $set: { status: 'needs_recheck', statusReason: item.reason, lastCheckedAt: now } }
+          {
+            $set: {
+              status: 'needs_recheck',
+              freshnessStatus: 'UNVERIFIED',
+              statusReason: item.reason,
+              lastSourceResponse: item.lastSourceResponse || 'needs_recheck',
+              lastCheckedAt: now,
+            },
+            $inc: { verificationAttempts: 1 },
+          }
+        );
+      } else if (item.status === 'active') {
+        await JobModel.updateMany(
+          { applyUrl: item.url },
+          {
+            $set: {
+              freshnessStatus: 'ACTIVE',
+              lastSourceResponse: item.lastSourceResponse || 'http_200',
+              lastCheckedAt: now,
+              lastVerifiedAt: now,
+            },
+            $inc: { verificationAttempts: 1 },
+          }
         );
       }
     }
@@ -309,73 +451,48 @@ export async function ingestBrowserDiscoveredJobs(
   }
 
   const now = new Date();
-  const seenKeys = new Set();
-  const ops = [];
+  const normalizedBatch = [];
 
   for (const item of Array.isArray(rawJobs) ? rawJobs.slice(0, 100) : []) {
     const sourceId = String(item?.sourceId || '').toLowerCase().trim();
-    const title = String(item?.title || '').trim().slice(0, 240);
-    const company = String(item?.company || '').trim().slice(0, 180);
-    const applyUrl = sanitizeHttpUrl(item?.applyUrl || item?.url || '');
-    if (!ALLOWED_BROWSER_PORTAL_IDS.has(sourceId) || !title || !company || !applyUrl) {
-      continue;
-    }
+    if (!ALLOWED_BROWSER_PORTAL_IDS.has(sourceId)) continue;
+    const norm = normalizeDiscoveredJob(
+      {
+        ...item,
+        sourceId,
+        sourceName: PORTAL_DISPLAY_NAMES[sourceId] || sourceId,
+        isOfficialAts: false,
+      },
+      { now }
+    );
+    if (!norm || norm.freshnessStatus === 'CLOSED') continue;
+    norm.statusReason = 'Discovered via user-authorized Browser Agent';
+    normalizedBatch.push(norm);
+  }
 
-    const dedupeKey = `${company.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}::${title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`.slice(0, 300);
-    const externalId = String(item.externalId || applyUrl).trim().slice(0, 260);
-    const runKey = `${sourceId}:${externalId}`;
-    if (seenKeys.has(runKey)) continue;
-    seenKeys.add(runKey);
-
-    const postedDate = item.postedAt ? new Date(item.postedAt) : null;
-    const closesDate = item.closesAt ? new Date(item.closesAt) : null;
-    const validPosted = postedDate && !Number.isNaN(postedDate.getTime()) ? postedDate : null;
-    const validCloses = closesDate && !Number.isNaN(closesDate.getTime()) ? closesDate : null;
-
-    if (validCloses && validCloses.getTime() <= now.getTime()) {
-      continue;
-    }
-
-    ops.push({
+  const { jobs: deduped, mergedDuplicates } = deduplicateJobBatch(normalizedBatch, now);
+  const ops = deduped.map((job) => {
+    const { firstSeenAt, ...mutableFields } = job;
+    return {
       updateOne: {
-        filter: { sourceId, externalId },
+        filter: { sourceId: job.sourceId, externalId: job.externalId },
         update: {
-          $set: {
-            dedupeKey,
-            title,
-            company,
-            companyLogo: sanitizeHttpUrl(item.companyLogo || ''),
-            location: String(item.location || 'India').trim().slice(0, 200),
-            workMode: ['remote', 'hybrid', 'onsite', 'unknown'].includes(item.workMode)
-              ? item.workMode
-              : 'unknown',
-            jobType: String(item.jobType || '').trim().slice(0, 80),
-            experienceLevel: ['intern', 'fresher', 'entry', 'mid', 'senior', 'unknown'].includes(item.experienceLevel)
-              ? item.experienceLevel
-              : 'unknown',
-            salary: String(item.salary || '').trim().slice(0, 120),
-            descriptionExcerpt: String(item.descriptionExcerpt || '').trim().slice(0, 400),
-            skills: Array.isArray(item.skills) ? item.skills.map(String).slice(0, 12) : [],
-            sourceId,
-            sourceName: PORTAL_DISPLAY_NAMES[sourceId] || sourceId,
-            isOfficialAts: false,
-            sourceUrl: sanitizeHttpUrl(item.sourceUrl || applyUrl) || applyUrl,
-            applyUrl,
-            postedAt: validPosted,
-            closesAt: validCloses,
-            status: 'active',
-            statusReason: 'Discovered via Browser Agent',
-            lastSeenAt: now,
-            lastCheckedAt: now,
-          },
+          $set: mutableFields,
+          $setOnInsert: { firstSeenAt: firstSeenAt || now },
         },
         upsert: true,
       },
-    });
-  }
+    };
+  });
 
   if (ops.length === 0) {
-    return { ok: true, saved: 0, skipped: Array.isArray(rawJobs) ? rawJobs.length : 0 };
+    return {
+      ok: true,
+      saved: 0,
+      received: 0,
+      mergedDuplicates: 0,
+      skipped: Array.isArray(rawJobs) ? rawJobs.length : 0,
+    };
   }
 
   const bulkRes = await JobModel.bulkWrite(ops, { ordered: false });
@@ -384,6 +501,7 @@ export async function ingestBrowserDiscoveredJobs(
     ok: true,
     saved,
     received: ops.length,
+    mergedDuplicates,
     skipped: Math.max(0, (Array.isArray(rawJobs) ? rawJobs.length : 0) - ops.length),
   };
 }

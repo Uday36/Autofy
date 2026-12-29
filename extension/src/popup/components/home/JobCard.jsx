@@ -52,7 +52,14 @@ export function TopMatchCard({
   const closing = formatClosingLabel(job.closesAt);
   const subtitle = formatCompanySubtitle(job.company, job.location);
   const expLabel = formatExperienceLabel(job.experienceLevel);
-  const skillSentence = job.matchReason || getSkillFitSentence(job);
+  const skillSentence = job.matchExplanation || job.matchReason || getSkillFitSentence(job);
+  const verifiedAge = job.lastVerifiedAt ? formatPostingAge(job.lastVerifiedAt).replace(/^Posted\s+/i, 'Verified ') : '';
+  const freshnessHint =
+    job.freshnessStatus === 'UNVERIFIED'
+      ? 'Needs verification'
+      : job.freshnessStatus === 'CLOSED'
+        ? 'Closed'
+        : verifiedAge;
 
   const containerClass = embedded
     ? 'relative bg-white px-3.5 pt-3.5 pb-4'
@@ -104,6 +111,13 @@ export function TopMatchCard({
               {closing.full}
             </p>
           )}
+          {freshnessHint && (
+            <p className={`mt-0.5 text-[11px] leading-snug ${
+              job.freshnessStatus === 'UNVERIFIED' ? 'text-amber-700' : job.freshnessStatus === 'CLOSED' ? 'text-rose-700' : 'text-[#6a726f]'
+            }`}>
+              {freshnessHint}
+            </p>
+          )}
         </div>
       </div>
 
@@ -130,9 +144,9 @@ export function TopMatchCard({
         </div>
       )}
 
-      {Array.isArray(job.matchedSkills) && job.matchedSkills.length > 0 && (
+      {(Array.isArray(job.matchedSkills) && job.matchedSkills.length > 0) || (Array.isArray(job.missingSkills) && job.missingSkills.length > 0) ? (
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {job.matchedSkills.slice(0, 6).map((skill) => (
+          {(job.matchedSkills || []).slice(0, 6).map((skill) => (
             <span
               key={skill}
               className="rounded-[4px] border border-[#d6eadb] bg-[#edf6ef] px-2 py-[3px] text-[11.5px] font-medium leading-none text-[#14532d]"
@@ -140,8 +154,17 @@ export function TopMatchCard({
               {skill}
             </span>
           ))}
+          {(job.missingSkills || []).slice(0, 3).map((skill) => (
+            <span
+              key={`missing-${skill}`}
+              className="rounded-[4px] border border-[#e2dcd0] bg-[#faf8f4] px-2 py-[3px] text-[11px] font-medium leading-none text-[#6a726f]"
+              title="Missing from your saved profile"
+            >
+              +{skill}
+            </span>
+          ))}
         </div>
-      )}
+      ) : null}
 
       <div className="mt-3.5 flex items-center gap-2">
         <button
@@ -269,6 +292,9 @@ export function CompactJobCard({
               )}
               {availabilityStatus === 'closed' && (
                 <span className="font-semibold text-rose-700">Closed</span>
+              )}
+              {availabilityStatus !== 'closed' && job.freshnessStatus === 'UNVERIFIED' && (
+                <span className="font-medium text-amber-700">Unverified</span>
               )}
               {opened && availabilityStatus !== 'closed' && (
                 <span className="font-medium text-[#14532d]">Opened</span>

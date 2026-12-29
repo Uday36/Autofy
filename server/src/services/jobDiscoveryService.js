@@ -4,6 +4,7 @@ import { DiscoveredJob } from '../models/DiscoveredJob.js';
 import { ProfessionalProfile } from '../models/ProfessionalProfile.js';
 import { Resume } from '../models/Resume.js';
 import { AppError } from '../utils/appError.js';
+import { matchJobsHybrid } from './discovery/hybridMatcherService.js';
 import { SOURCE_ADAPTERS, SOURCE_REGISTRY } from './jobSources/index.js';
 
 const STOP_WORDS = new Set([
@@ -749,44 +750,76 @@ function formatCareerLevelLabel(level = '') {
 }
 
 function normalizeOutJob(raw, scoreInfo, skillBaseCount) {
+  const freshnessStatus = raw.freshnessStatus || (raw.status === 'closed' || raw.status === 'expired' ? 'CLOSED' : raw.status === 'needs_recheck' ? 'UNVERIFIED' : 'ACTIVE');
   return {
     id: raw.id || `${raw.sourceId}:${raw.externalId}`,
     title: raw.title,
     company: raw.company,
     companyLogo: raw.companyLogo || '',
     location: scoreInfo.normalizedLocation || raw.location || 'Unspecified',
+    locationInfo: raw.locationInfo || null,
     workMode: raw.workMode || 'unknown',
     jobType: raw.jobType || '',
     experienceLevel: raw.experienceLevel || 'unknown',
+    experience: raw.experience || null,
     salary: raw.salary || '',
     postedAt: raw.postedAt ? new Date(raw.postedAt).toISOString() : null,
     closesAt: raw.closesAt ? new Date(raw.closesAt).toISOString() : null,
+    lastVerifiedAt: raw.lastVerifiedAt
+      ? new Date(raw.lastVerifiedAt).toISOString()
+      : raw.lastCheckedAt
+        ? new Date(raw.lastCheckedAt).toISOString()
+        : null,
+    freshnessStatus,
     url: raw.applyUrl || raw.url,
     sourceUrl: raw.sourceUrl || raw.applyUrl || raw.url,
     sourceId: raw.sourceId,
     source: raw.sourceName || raw.source,
+    sources: Array.isArray(raw.sources) ? raw.sources : [],
     isOfficialAts: Boolean(raw.isOfficialAts),
     tags: Array.isArray(raw.skills) && raw.skills.length > 0 ? raw.skills : raw.tags || [],
     descriptionExcerpt: raw.descriptionExcerpt || '',
+    descriptionHash: raw.descriptionHash || '',
+    descriptionVersion: raw.descriptionVersion || 1,
     status: raw.status || 'active',
     eligibility: scoreInfo.eligibility,
     isIndia: scoreInfo.isIndia,
     locationRegion: scoreInfo.locationRegion,
     matchScore: scoreInfo.matchScore,
     matchedSkills: scoreInfo.matchedSkills,
+    missingSkills: [],
     matchReason: scoreInfo.matchReason,
+    matchExplanation: scoreInfo.matchReason,
     skillBaseCount,
   };
 }
 
 function matchesFilters(job, filters, nowMs) {
-  if (job.status && job.status !== 'active') return false;
+  if (job.status && job.status !== 'active' && !(filters.freshness === 'unverified' && job.status === 'needs_recheck')) {
+    return false;
+  }
   if (job.closesAt) {
     const closesMs = Date.parse(job.closesAt);
     if (!Number.isNaN(closesMs) && closesMs <= nowMs) return false;
   }
 
   if (filters.location && !String(job.location || '').toLowerCase().includes(filters.location)) {
+    return false;
+  }
+  if (filters.country && filters.country !== 'all') {
+    const locCountry = String(job.locationInfo?.country || '').toLowerCase();
+    const locText = String(job.location || '').toLowerCase();
+    const matchesCountry =
+      (locCountry && locCountry.includes(filters.country)) ||
+      locText.includes(filters.country) ||
+      (filters.country === 'india' && job.isIndia);
+    if (!matchesCountry) return false;
+  }
+  if (filters.freshness && filters.freshness !== 'any' && filters.freshness !== 'all') {
+    const fs = String(job.freshnessStatus || 'ACTIVE').toLowerCase();
+    if (fs !== filters.freshness) return false;
+  }
+  if (filters.minMatchScore > 0 && (Number(job.matchScore) || 0) < filters.minMatchScore) {
     return false;
   }
   if (filters.workMode && filters.workMode !== 'all' && job.workMode !== filters.workMode) {
@@ -832,6 +865,9 @@ export async function discoverJobsForUser(
     userId,
     query = '',
     location = '',
+    country = '',
+    freshness = 'any',
+    minMatchScore = 0,
     workMode = '',
     experienceLevel = '',
     jobType = '',
@@ -846,6 +882,7 @@ export async function discoverJobsForUser(
     ProfileModel = ProfessionalProfile,
     ResumeModel = Resume,
     JobModel = DiscoveredJob,
+    MatchModel = undefined,
     adapters = SOURCE_ADAPTERS,
     fetchImpl = globalThis.fetch,
     preferLiveOnly = false,
@@ -974,6 +1011,9 @@ export async function discoverJobsForUser(
   const filters = {
     queryLower: queryTrimmed.toLowerCase(),
     location: locationTrimmed.toLowerCase(),
+    country: String(country || '').trim().toLowerCase(),
+    freshness: String(freshness || 'any').trim().toLowerCase(),
+    minMatchScore: Math.max(0, Math.min(100, Number(minMatchScore) || 0)),
     workMode: String(workMode || '').trim().toLowerCase(),
     experienceLevel: String(experienceLevel || '').trim().toLowerCase(),
     jobType: String(jobType || '').trim().toLowerCase(),
@@ -1039,7 +1079,29 @@ export async function discoverJobsForUser(
   else if (tab === 'top_matches') selectedPool = topMatchesPool;
 
   const startIdx = (safePage - 1) * safeLimit;
-  const pageJobs = selectedPool.slice(startIdx, startIdx + safeLimit);
+  const rawPageJobs = selectedPool.slice(startIdx, startIdx + safeLimit);
+
+  // Enrich ONLY the returned page through the 3-stage hybrid matcher (deterministic + semantic + cached).
+  // Routine feed pagination keeps enableGemini=false to avoid unnecessary API latency/cost.
+  let pageJobs = rawPageJobs;
+  let matchMeta = null;
+  if (rawPageJobs.length > 0) {
+    const hybrid = await matchJobsHybrid(
+      {
+        userId,
+        candidate,
+        scoredJobs: rawPageJobs,
+        enableGemini: false,
+      },
+      MatchModel ? { MatchModel } : undefined
+    );
+    pageJobs = hybrid.jobs;
+    matchMeta = {
+      algorithmVersion: hybrid.algorithmVersion,
+      profileVersion: hybrid.profileVersion,
+      geminiCallsUsed: hybrid.geminiCallsUsed,
+    };
+  }
 
   return {
     queryUsed: queryTrimmed || candidate.fallbackQuery,
@@ -1056,6 +1118,7 @@ export async function discoverJobsForUser(
     totalAvailable: eligiblePool.length,
     totalEligible: eligiblePool.length,
     totalCatalog,
+    matchMeta,
     filterStats: {
       rejectedIneligible,
       indiaOnlyDefault: false,
@@ -1068,4 +1131,64 @@ export async function discoverJobsForUser(
     },
     jobs: pageJobs,
   };
+}
+
+/**
+ * Fetches full canonical job detail by composite `sourceId:externalId` or Mongo ObjectId.
+ */
+export async function getJobDetailById(
+  rawJobId,
+  { userId, JobModel = DiscoveredJob, ProfileModel = ProfessionalProfile, ResumeModel = Resume } = {}
+) {
+  assertDatabaseConnected();
+  const idStr = String(rawJobId || '').trim();
+  if (!idStr) {
+    throw new AppError('Job ID is required.', 400, 'INVALID_JOB_ID');
+  }
+
+  let doc = null;
+  const colonIdx = idStr.indexOf(':');
+  if (colonIdx > 0) {
+    const sourceId = idStr.slice(0, colonIdx);
+    const externalId = idStr.slice(colonIdx + 1);
+    doc = await JobModel.findOne({ sourceId, externalId }).lean();
+  } else if (mongoose.Types.ObjectId.isValid(idStr)) {
+    doc = await JobModel.findById(idStr).lean();
+  }
+
+  if (!doc) {
+    throw new AppError('Job not found.', 404, 'JOB_NOT_FOUND');
+  }
+
+  let enriched = normalizeOutJob(
+    doc,
+    { eligibility: { status: 'unknown', experienceFit: 'unknown', reasons: [] }, normalizedLocation: doc.location, isIndia: false, locationRegion: 'global', matchScore: 0, matchedSkills: [], matchReason: '' },
+    0
+  );
+  enriched.description = doc.description || doc.descriptionExcerpt || '';
+
+  if (userId) {
+    const [profileDoc, resumeDoc] = await Promise.all([
+      ProfileModel.findOne({ userId }).lean(),
+      ResumeModel.findOne({ userId }).lean(),
+    ]);
+    const candidate = extractCandidateProfile(profileDoc, resumeDoc?.parsedData || null);
+    const elig = evaluateJobEligibility(doc, candidate);
+    const scoreInfo = scoreJobMatch(doc, candidate, { eligibility: elig });
+    enriched = {
+      ...normalizeOutJob(doc, scoreInfo, Math.min(candidate.skills.length, 4)),
+      description: doc.description || doc.descriptionExcerpt || '',
+    };
+    const hybrid = await matchJobsHybrid({
+      userId,
+      candidate,
+      scoredJobs: [enriched],
+      enableGemini: false,
+    });
+    if (hybrid.jobs[0]) {
+      enriched = { ...enriched, ...hybrid.jobs[0], description: enriched.description };
+    }
+  }
+
+  return enriched;
 }

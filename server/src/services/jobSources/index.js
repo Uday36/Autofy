@@ -5,6 +5,7 @@ import { ashbySource } from './ashbySource.js';
 import { greenhouseSource } from './greenhouseSource.js';
 import { himalayasSource } from './himalayasSource.js';
 import { ibmSource } from './ibmSource.js';
+import { icimsSource } from './icimsSource.js';
 import { jobicySource } from './jobicySource.js';
 import { leverSource } from './leverSource.js';
 import { oracleSource } from './oracleSource.js';
@@ -13,6 +14,7 @@ import { remotiveSource } from './remotiveSource.js';
 import { smartRecruitersSource } from './smartRecruitersSource.js';
 import { theMuseSource } from './theMuseSource.js';
 import { weWorkRemotelySource } from './weWorkRemotelySource.js';
+import { workableSource } from './workableSource.js';
 import { workdaySource } from './workdaySource.js';
 import { workingNomadsSource } from './workingNomadsSource.js';
 
@@ -25,6 +27,8 @@ export const SOURCE_ADAPTERS = Object.freeze([
   ashbySource,
   leverSource,
   smartRecruitersSource,
+  workableSource,
+  icimsSource,
   himalayasSource,
   remoteOkSource,
   workingNomadsSource,
@@ -35,6 +39,12 @@ export const SOURCE_ADAPTERS = Object.freeze([
   jobicySource,
   theMuseSource,
 ]);
+
+export function getSourceAdapterById(sourceId = '') {
+  const target = String(sourceId || '').trim().toLowerCase();
+  if (!target) return null;
+  return SOURCE_ADAPTERS.find((a) => a.id === target) || null;
+}
 
 /**
  * Honest source coverage registry documenting exact live verification status and
