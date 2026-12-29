@@ -18,11 +18,16 @@ import {
 } from '../../../content/multipage/progressStore.js';
 import { sanitizeStepUrl } from '../../../content/multipage/stepDetector.js';
 import {
+  createAnswerMemory,
   downloadResumeFile,
   fetchAnswerMemories,
   generateApplicationAnswers,
 } from '../../../services/api.js';
-import { getLocalSavedAnswers } from '../../../services/userAnswersStore.js';
+import {
+  getLocalSavedAnswers,
+  isBlockedFromLocalMemory,
+  saveLocalSavedAnswer,
+} from '../../../services/userAnswersStore.js';
 import {
   APPLICATION_STATUS,
   APPLICATION_WORKFLOWS,
@@ -37,8 +42,11 @@ import {
 } from '../../../services/applicationHistory.js';
 import {
   executeAutofillOnTab,
+  executeRepeatableSectionsOnTab,
   focusFieldOnTab,
+  hideOverlayOnTab,
   prepareAutofillPlan,
+  prepareFormScanOnTab,
   stopAutofillOnTab,
 } from '../../../services/autofill.js';
 import {
@@ -81,6 +89,8 @@ import LoadingState from '../ui/LoadingState.jsx';
 import FirstRunConsentCard from './FirstRunConsentCard.jsx';
 import HomeOverviewCard from './HomeOverviewCard.jsx';
 import LastApplicationReuseCard from './LastApplicationReuseCard.jsx';
+import LiveFillProgressCard from './LiveFillProgressCard.jsx';
+import MissingQuestionsCard from './MissingQuestionsCard.jsx';
 
 export default function FillScreen({
   user,
@@ -113,6 +123,8 @@ export default function FillScreen({
   const [fillResults, setFillResults] = useState([]);
   const [aiAnswers, setAiAnswers] = useState([]);
   const [lastSummary, setLastSummary] = useState(null);
+  const [repeatableSummary, setRepeatableSummary] = useState(null);
+  const [liveProgress, setLiveProgress] = useState(null);
   const [reviewPlan, setReviewPlan] = useState(null);
   const [reviewStepKey, setReviewStepKey] = useState(null);
 
@@ -265,6 +277,8 @@ export default function FillScreen({
           setFillResults([]);
           setAiAnswers([]);
           setLastSummary(null);
+          setRepeatableSummary(null);
+          setLiveProgress(null);
           setReviewPlan(null);
           setReviewStepKey(null);
           setMpSession(null);
@@ -436,6 +450,16 @@ export default function FillScreen({
         }
         if (kind === 'removed' && message.tabId === activeTabIdRef.current) {
           scheduleTabSync(false);
+        }
+        return;
+      }
+
+      if (message?.type === EXTENSION_MESSAGES.AUTOFILL_PROGRESS) {
+        if (activeTabIdRef.current && sender?.tab?.id && sender.tab.id !== activeTabIdRef.current) {
+          return;
+        }
+        if (message.progress) {
+          setLiveProgress(message.progress);
         }
         return;
       }
@@ -804,10 +828,20 @@ export default function FillScreen({
     }
 
     setBusy('fill');
-    setAutomationStage('Inspecting job...');
+    setLiveProgress({ stage: 'scanning', total: detection?.fields?.length || 0, sectionHeading: '' });
+    setAutomationStage('Reading application form...');
     try {
+      let currentDetection = detection;
+      // Safely discover lazy/collapsed sections and re-scan the full form before filling.
+      const fullScan = await prepareFormScanOnTab(targetTabId);
+      if (fullScan.ok && fullScan.result?.ok) {
+        currentDetection = fullScan.result;
+        setDetection(fullScan.result);
+        setObserving(Boolean(fullScan.observing));
+      }
+
       let activeSession = await syncScanWithSession(
-        detection,
+        currentDetection,
         targetTabId,
         pageContext?.url
       );
@@ -822,15 +856,33 @@ export default function FillScreen({
         await commitSession(activeSession);
       }
 
-      setAutomationStage('Matching resume & profile...');
-      let effectivePlan = computedPlan;
+      setAutomationStage('Matching resume, profile & Answer Memory...');
+      const hasMultiEntries = Boolean(
+        (profile?.education?.length || 0) > 0 ||
+        (profile?.experience?.length || 0) + (profile?.internships?.length || 0) > 0 ||
+        (profile?.projects?.length || 0) > 0 ||
+        (profile?.certifications?.length || 0) > 0
+      );
+      const refreshedBasePlan = buildAutofillPlan({
+        fields: currentDetection.fields || [],
+        profile,
+        answerMemories: savedMemories,
+        hasUploadedResume: hasResume,
+        deferRepeatableSections: hasMultiEntries,
+      });
+      const stepKeyNow = currentDetection?.stepInfo?.stepFingerprint || currentStepKey;
+      const stepRecordNow =
+        stepKeyNow && activeSession?.steps?.[stepKeyNow]
+          ? activeSession.steps[stepKeyNow]
+          : null;
+      let effectivePlan = applySessionProgressToPlan(refreshedBasePlan, stepRecordNow);
       let latestAiAnswers = aiAnswers;
-      if (aiAutoFillEnabled && selectEligibleAiQuestions(computedPlan).length > 0) {
+      if (aiAutoFillEnabled && selectEligibleAiQuestions(effectivePlan).length > 0) {
         setAutomationStage('Reading job description & drafting answers...');
-        const aiDrafts = await fetchAiDraftsForCurrentPage(computedPlan);
+        const aiDrafts = await fetchAiDraftsForCurrentPage(effectivePlan);
         if (aiDrafts.ok) {
           latestAiAnswers = aiDrafts.answers;
-          effectivePlan = mergeAiAnswersIntoPlan(computedPlan, aiDrafts.answers);
+          effectivePlan = mergeAiAnswersIntoPlan(effectivePlan, aiDrafts.answers);
         } else if (aiDrafts.status === 401) {
           return;
         } else {
@@ -838,9 +890,19 @@ export default function FillScreen({
         }
       }
 
-      setAutomationStage('Filling application...');
+      setAutomationStage('Filling and verifying fields...');
       const payload = buildDirectAutofillPayload(effectivePlan, {
         allowAiAnswers: aiAutoFillEnabled,
+      });
+      setLiveProgress({
+        stage: 'filling',
+        total: payload.length,
+        currentIndex: 0,
+        filled: 0,
+        alreadyPopulated: 0,
+        unresolved: 0,
+        skipped: 0,
+        pending: payload.length,
       });
       const res = await executeAutofillOnTab(targetTabId, payload);
       if (!res.ok) {
@@ -848,19 +910,39 @@ export default function FillScreen({
         return;
       }
 
-      setAutomationStage('Checking completed fields...');
       // Guard against user switching tabs mid-execution.
       if (activeTabIdRef.current !== targetTabId) {
         return;
       }
 
       const results = res.results || [];
-      const summary = res.summary || null;
+      let summary = res.summary ? { ...res.summary } : null;
+      let repResult = null;
 
-      if (mpSessionRef.current && currentStepKey) {
+      // Dynamically add & fill remaining repeatable section entries (Education, Experience,
+      // Projects, Certifications) from the user's real saved profile when not stopped early.
+      if (!summary?.stoppedEarly && hasMultiEntries) {
+        setAutomationStage("Adding your résumé's entries...");
+        const repRes = await executeRepeatableSectionsOnTab(targetTabId, profile);
+        if (activeTabIdRef.current !== targetTabId) {
+          return;
+        }
+        if (repRes?.ok && repRes.sections?.length > 0) {
+          repResult = repRes;
+          summary = {
+            ...summary,
+            stoppedEarly: Boolean(summary?.stoppedEarly || repRes.summary?.stoppedEarly),
+            repeatableEntriesAdded: Number(repRes.summary?.entriesAdded || 0),
+            repeatableEntriesFilled: Number(repRes.summary?.entriesFilled || 0),
+            repeatableEntriesFailed: Number(repRes.summary?.entriesFailed || 0),
+          };
+        }
+      }
+
+      if (mpSessionRef.current && stepKeyNow) {
         const updatedSession = recordStepFillOutcome(
           mpSessionRef.current,
-          currentStepKey,
+          stepKeyNow,
           results,
           { stoppedEarly: Boolean(summary?.stoppedEarly) }
         );
@@ -869,18 +951,20 @@ export default function FillScreen({
 
       setFillResults(results);
       setLastSummary(summary);
+      setRepeatableSummary(repResult);
+      setLiveProgress(null);
       await persistTabSnapshot(targetTabId, {
         url: pageContext?.url || '',
         origin: pageContext?.origin || null,
-        detection,
+        detection: currentDetection,
         fillResults: results,
         aiAnswers: latestAiAnswers,
         lastSummary: summary,
       });
 
       const isFinal =
-        Boolean(detection?.stepInfo?.hasSubmitControl) &&
-        !detection?.stepInfo?.hasNextControl;
+        Boolean(currentDetection?.stepInfo?.hasSubmitControl) &&
+        !currentDetection?.stepInfo?.hasNextControl;
       const appStatus = summary?.stoppedEarly
         ? APPLICATION_STATUS.PAUSED
         : results.some((r) => r.outcome === 'failed_verification' || r.outcome === 'manual_action_required')
@@ -1060,13 +1144,125 @@ export default function FillScreen({
     setInfoMessage(`Downloaded ${anchor.download} — select it in the Resume upload field on the page.`);
   };
 
-  const handleHighlightField = async (fieldId) => {
+  const handleFillAndRemember = async (item, value, { saveToMemory = false } = {}) => {
+    const targetTabId = activeTabIdRef.current;
+    if (!targetTabId || !consentGranted) {
+      return { ok: false, error: 'Active browser tab is unavailable.' };
+    }
+
+    const payload = [
+      {
+        fieldId: item.fieldId,
+        label: item.label,
+        expectedType: item.expectedType || item.type || '',
+        expectedName: item.expectedName || '',
+        expectedLabel: item.expectedLabel || item.label || '',
+        ...(item.sectionHeading ? { sectionHeading: item.sectionHeading } : {}),
+        matchSource: item.matchSource || null,
+        approved: true,
+        value,
+        allowOverwrite: item.status === MATCH_STATUS.CONFLICT_EXISTING,
+        reason: 'User-confirmed answer.',
+      },
+    ];
+
+    const res = await executeAutofillOnTab(targetTabId, payload);
+    if (!res.ok) {
+      return { ok: false, error: res.error || 'Could not fill this field.' };
+    }
+
+    const outcome = res.results?.[0] || null;
+    if (!outcome || !outcome.verified) {
+      return {
+        ok: false,
+        error: outcome?.reason || 'The webpage did not accept this value.',
+      };
+    }
+
+    // Merge verified outcome into live results & session progress.
+    const nextResults = [
+      ...fillResults.filter((r) => r.fieldId !== item.fieldId),
+      outcome,
+    ];
+    setFillResults(nextResults);
+    if (mpSessionRef.current && currentStepKey) {
+      const updatedSession = recordStepFillOutcome(
+        mpSessionRef.current,
+        currentStepKey,
+        [outcome],
+        { allowVerifiedDowngrade: false }
+      );
+      await commitSession(updatedSession);
+    }
+    await persistTabSnapshot(targetTabId, {
+      url: pageContext?.url || '',
+      origin: pageContext?.origin || null,
+      detection,
+      fillResults: nextResults,
+      aiAnswers,
+      lastSummary,
+    });
+
+    // Save ONLY verified, user-confirmed, non-blocked answers into Answer Memory.
+    if (saveToMemory && userId && !isBlockedFromLocalMemory(item.label || '')) {
+      const isServerAllowed = item.matchSource === 'open_ended_question';
+      let savedRemotely = false;
+      if (isServerAllowed) {
+        const remoteRes = await createAnswerMemory({
+          questionText: item.label,
+          answerText: value,
+          source: 'user_custom',
+          jobContextHint: [jobTitle, companyName].filter(Boolean).join(' @ ').slice(0, 190),
+        });
+        if (remoteRes.ok) {
+          savedRemotely = true;
+        } else if (remoteRes.status === 401 && onUnauthorized) {
+          onUnauthorized(remoteRes.error);
+        }
+      }
+      if (!savedRemotely) {
+        await saveLocalSavedAnswer(userId, {
+          questionText: item.label,
+          answerText: value,
+          fieldType: item.type || 'text',
+        });
+      }
+      await refreshSavedMemories();
+      setInfoMessage('Filled, verified, and saved to Answer Memory.');
+    } else {
+      setInfoMessage('Filled and verified on the page.');
+    }
+
+    return { ok: true };
+  };
+
+  const handleHighlightField = async (fieldId, { attention = false, chipLabel = 'Answer it' } = {}) => {
     const targetTabId = activeTabIdRef.current;
     if (!targetTabId) return;
-    const res = await focusFieldOnTab(targetTabId, fieldId);
+    const res = await focusFieldOnTab(targetTabId, fieldId, { attention, chipLabel });
     if (!res.ok) {
-      setErrorMessage('Could not locate that field on the page. Try Rescan page.');
+      setErrorMessage('Could not locate that field on the page. Try opening the form step again.');
     }
+  };
+
+  const handleHideOnPage = async () => {
+    const targetTabId = activeTabIdRef.current;
+    if (!targetTabId) return;
+    await hideOverlayOnTab(targetTabId);
+  };
+
+  const handleJumpToNextTarget = async (nextItem) => {
+    const targetTabId = activeTabIdRef.current;
+    if (!targetTabId) return;
+    if (nextItem?.fieldId && !nextItem.isUnsupportedWidget) {
+      const chipLabel =
+        nextItem.attentionKind === 'resume_upload' || nextItem.type === 'file'
+          ? 'Upload file'
+          : 'Answer it';
+      await handleHighlightField(nextItem.fieldId, { attention: true, chipLabel });
+      return;
+    }
+    await handleTakeMeThere();
   };
 
   const handleCheckNextStep = async () => {
@@ -1258,13 +1454,30 @@ export default function FillScreen({
   const hasDetectedFields = hasEditableFields || hasUnsupportedOnly;
   const readyCount = autoFillItems.length;
   const filledCount = partitioned.filled.length;
+  const unresolvedItems = partitioned.needsInput.filter((it) => it.attentionKind !== 'ready_pending');
+  const unresolvedCount = unresolvedItems.length;
+  const skippedCount = partitioned.skipped.length;
+  const aiReviewItems = partitioned.filled.filter(
+    (it) => it.matchSource === 'open_ended_question' && it.value
+  );
+  const countryLabel = (() => {
+    const loc = `${jobLocation || ''} ${detection?.domain || ''}`.toLowerCase();
+    if (/\bindia\b|\.in\b/.test(loc)) return 'India';
+    if (/\bunited\s*states\b|\busa\b/.test(loc)) return 'United States';
+    if (/\bunited\s*kingdom\b|\buk\b/.test(loc)) return 'United Kingdom';
+    if (/\bcanada\b/.test(loc)) return 'Canada';
+    return '';
+  })();
+  const totalDetected = detection?.fields?.length || 0;
   const isFinalStep =
     Boolean(detection?.stepInfo?.hasSubmitControl) &&
     !detection?.stepInfo?.hasNextControl;
   const isFillingActive = busy === 'fill' || busy === 'ai';
   const isCompletionState = Boolean(lastSummary && !isFillingActive);
-  const totalTracked = Math.max(1, filledCount + readyCount);
-  const fillProgressPct = Math.min(100, Math.round((filledCount / totalTracked) * 100));
+  const showFocusedProgressView = isFillingActive || busy === 'scan' || isCompletionState;
+  const pendingCount = isCompletionState
+    ? 0
+    : Math.max(0, totalDetected - filledCount - unresolvedCount - skippedCount);
   const primaryCount =
     effectiveMode === 'ask_first'
       ? readyCount
@@ -1315,6 +1528,42 @@ export default function FillScreen({
               : pageContext?.reason || 'Switch to a job website tab to detect application forms.'}
           </p>
         </section>
+      ) : showFocusedProgressView ? (
+        <LiveFillProgressCard
+          liveProgress={liveProgress}
+          busy={busy}
+          automationStage={automationStage}
+          sectionsDetected={detection?.sectionsDetected || []}
+          totalDetected={totalDetected}
+          completedCount={filledCount}
+          pendingCount={pendingCount}
+          unresolvedCount={unresolvedCount}
+          skippedCount={skippedCount}
+          unresolvedItems={unresolvedItems}
+          aiReviewItems={aiReviewItems}
+          resumeFileName={hasResume ? resumeDisplayName : ''}
+          countryLabel={countryLabel}
+          repeatableSummary={repeatableSummary}
+          isFinalStep={isFinalStep}
+          isStopped={Boolean(lastSummary?.stoppedEarly)}
+          onStop={handleStopSession}
+          onTakeMeThere={handleJumpToNextTarget}
+          onHideOnPage={handleHideOnPage}
+          onHighlightField={(fieldId) => handleHighlightField(fieldId, { attention: true })}
+          onReviewAiItem={(aiItem) => handleHighlightField(aiItem.fieldId, { attention: false })}
+          missingQuestionsNode={
+            consentGranted && unresolvedItems.length > 0 ? (
+              <MissingQuestionsCard
+                items={unresolvedItems}
+                busy={busy !== null}
+                hasResume={hasResume}
+                onFillAndRemember={handleFillAndRemember}
+                onHighlightField={(fieldId) => handleHighlightField(fieldId, { attention: true })}
+                onDownloadResume={handleDownloadSavedResume}
+              />
+            ) : null
+          }
+        />
       ) : (
         <>
           {/* Primary Application Card (matches Screenshot 4) */}
@@ -1347,6 +1596,12 @@ export default function FillScreen({
                   {(jobTitle || companyName) && (
                     <p className="mt-1 truncate text-[11px] font-medium text-[#5c6562]">
                       {[jobTitle, companyName, jobLocation].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
+
+                  {fillContext?.tailoredResumeTitle && (
+                    <p className="mt-1 inline-block rounded-[3px] border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      Tailored copy saved · Original résumé unchanged
                     </p>
                   )}
 
@@ -1427,32 +1682,16 @@ export default function FillScreen({
             </button>
           ) : null}
 
-          {/* Subtle status line underneath button */}
-          <p className="text-center text-[11px] text-[#5c6562]">
-            {isFillingActive
-              ? automationStage || 'Filling and verifying supported fields...'
-              : isCompletionState
-                ? filledCount > 0
-                  ? isFinalStep
-                    ? `${filledCount} field${filledCount === 1 ? '' : 's'} filled · Review on the page and click Submit manually.`
-                    : `${filledCount} field${filledCount === 1 ? '' : 's'} filled · Review the page before continuing.`
-                  : 'All available profile fields are already filled. Review the page manually.'
-                : detection?.stepInfo?.captchaDetected
-                  ? 'CAPTCHA detected — complete manually.'
-                  : hasEditableFields
-                    ? 'Never clicks Next or Submit automatically.'
-                    : displayDomain
-                      ? `Viewing ${displayDomain}`
-                      : 'Open an application form to autofill.'}
-          </p>
-
-          {(isFillingActive || isCompletionState) && (
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e5dfd3]">
-              <div
-                className="h-full rounded-full bg-[#114239] transition-all"
-                style={{ width: `${isFillingActive ? Math.max(20, fillProgressPct) : fillProgressPct}%` }}
-              />
-            </div>
+          {!isFillingActive && !isCompletionState && (
+            <p className="text-center text-[11px] text-[#5c6562]">
+              {detection?.stepInfo?.captchaDetected
+                ? 'CAPTCHA detected — complete manually.'
+                : hasEditableFields
+                  ? `${totalDetected} field${totalDetected === 1 ? '' : 's'} detected · Never clicks Next or Submit automatically.`
+                  : displayDomain
+                    ? `Viewing ${displayDomain}`
+                    : 'Open an application form to autofill.'}
+            </p>
           )}
 
           {existingAppMatch && !isCompletionState && (

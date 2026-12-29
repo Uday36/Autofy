@@ -144,13 +144,23 @@ describe('Priority 7 P0 + P1 regression checks', () => {
     assert.match(appSrc, /onClearGlobalBanners=\{clearGlobalBanners\}/);
   });
 
-  it('removes Needs Your Input, Form Details, and Skipped UI across application screens', () => {
+  it('keeps legacy Needs Your Input / Form Details headings removed while rendering live Fill progress & compact missing-question cards', () => {
     const fillSrc = readPopupFile('components/fill/FillScreen.jsx');
     const previewSrc = readPopupFile('components/assistant/AutofillPreview.jsx');
+    const progressSrc = readPopupFile('components/fill/LiveFillProgressCard.jsx');
+    const missingSrc = readPopupFile('components/fill/MissingQuestionsCard.jsx');
+
     assert.doesNotMatch(fillSrc, /NeedsInputList|Needs Your Input/i);
     assert.doesNotMatch(fillSrc, /FilledFieldsDrawer|Form details/i);
-    assert.doesNotMatch(fillSrc, /skippedCount|\bskipped\b/i);
     assert.doesNotMatch(previewSrc, /label:\s*'Skipped'/);
+    assert.match(fillSrc, /<LiveFillProgressCard/);
+    assert.match(fillSrc, /<MissingQuestionsCard/);
+    assert.match(progressSrc, /Reading application form/);
+    assert.match(progressSrc, /Filling \$\{Math\.min\(displayIndex, displayTotal\)\} of \$\{displayTotal\}/);
+    assert.match(progressSrc, /Unresolved/);
+    assert.match(progressSrc, /Skipped/);
+    assert.match(missingSrc, /Questions to confirm/);
+    assert.match(missingSrc, /Save to Answer Memory/);
     assert.equal(
       fs.existsSync(path.resolve(extensionRoot, 'src/popup/components/fill/NeedsInputList.jsx')),
       false

@@ -25,6 +25,12 @@ import {
   runActivePageScan,
 } from '../services/formDetection.js';
 import { extractJobFromActiveTab } from '../services/jobAnalysis.js';
+import {
+  buildJobContextFingerprint,
+  clearJobContextForTab,
+  getRetainedJobContext,
+  saveJobContextForTab,
+} from '../services/jobContextStore.js';
 import { getActivePageContext } from '../services/pageContext.js';
 import { requestSiteAccessPermission } from '../services/permissions.js';
 import {
@@ -38,6 +44,7 @@ import DocsScreen from './components/docs/DocsScreen.jsx';
 import AutoEmailScreen from './components/email/AutoEmailScreen.jsx';
 import ApplicationFoundScreen from './components/fill/ApplicationFoundScreen.jsx';
 import FillScreen from './components/fill/FillScreen.jsx';
+import JobContextScreen from './components/fill/JobContextScreen.jsx';
 import HomeScreen from './components/home/HomeScreen.jsx';
 import AppHeader from './components/layout/AppHeader.jsx';
 import ProfileMenu from './components/layout/ProfileMenu.jsx';
@@ -59,6 +66,7 @@ const VIEW_META = {
 };
 
 const HOME_FEATURE_META = {
+  job: { title: APP_NAME, subtitle: 'Job detected on page', showBack: true },
   found: { title: APP_NAME, subtitle: 'Application form found', showBack: true },
   fill: { title: 'Fill Application', subtitle: 'Resume, profile & AI autofill', showBack: true },
   email: { title: 'Auto Email', subtitle: 'AI email & Gmail draft with resume', showBack: true },
@@ -73,21 +81,28 @@ export default function App() {
   });
 
   const [activeView, setActiveView] = useState('fill'); // 'fill' | 'docs' | 'profile' | 'settings'
-  const [homeFeature, setHomeFeature] = useState(null); // null | 'found' | 'fill' | 'email' | 'apply'
+  const [homeFeature, setHomeFeature] = useState(null); // null | 'job' | 'found' | 'fill' | 'email' | 'apply'
   const [selectedJob, setSelectedJob] = useState(null);
   const [fillSessionContext, setFillSessionContext] = useState(null);
+  const [activeJobContext, setActiveJobContext] = useState(null);
+  const [waitingForForm, setWaitingForForm] = useState(false);
   const [dismissedDetectionKey, setDismissedDetectionKey] = useState('');
   const [pastedJd, setPastedJd] = useState('');
   const activeTabIdRef = useRef(null);
   const autoOpenedKeyRef = useRef('');
+  const lastJobFpRef = useRef('');
   const detectTimerRef = useRef(null);
   const delayedDetectTimersRef = useRef([]);
   const homeFeatureRef = useRef(null);
   const activeViewRef = useRef('fill');
   const dismissedKeyRef = useRef('');
+  const activeJobContextRef = useRef(null);
+  const waitingForFormRef = useRef(false);
   homeFeatureRef.current = homeFeature;
   activeViewRef.current = activeView;
   dismissedKeyRef.current = dismissedDetectionKey;
+  activeJobContextRef.current = activeJobContext;
+  waitingForFormRef.current = waitingForForm;
   const [profileInitialTab, setProfileInitialTab] = useState('profile');
   const [historyOpenSignal, setHistoryOpenSignal] = useState(0);
   const inSidePanel = isRunningInSidePanel();
@@ -177,8 +192,12 @@ export default function App() {
     const fp = String(detection?.stepInfo?.stepFingerprint || '');
     const detKey = `${tabId || 'tab'}::${cleanUrl}::${fp}`;
 
-    // Never hijack another active workflow (Fill, Auto Apply, Auto Email, Docs, Profile, Settings)
-    if (activeViewRef.current !== 'fill' || homeFeatureRef.current !== null) {
+    // Never hijack another active workflow (Fill, Auto Apply, Auto Email, Docs, Profile, Settings).
+    // Allow auto-transition from Home (null) OR from Job Context / Waiting for form ('job').
+    if (
+      activeViewRef.current !== 'fill' ||
+      (homeFeatureRef.current !== null && homeFeatureRef.current !== 'job')
+    ) {
       return false;
     }
     if (detKey === autoOpenedKeyRef.current || detKey === dismissedKeyRef.current) {
@@ -186,6 +205,11 @@ export default function App() {
     }
 
     autoOpenedKeyRef.current = detKey;
+
+    const retained =
+      (Number.isInteger(tabId) ? await getRetainedJobContext(tabId, url) : null) ||
+      activeJobContextRef.current ||
+      null;
 
     let jdInfo = null;
     try {
@@ -195,25 +219,55 @@ export default function App() {
       jdInfo = null;
     }
 
+    const bestTitle = jdInfo?.jobTitle || detection?.jobTitle || retained?.jobTitle || '';
+    const bestCompany = jdInfo?.companyName || detection?.companyName || retained?.companyName || '';
+    const bestLocation = jdInfo?.location || retained?.location || '';
+    const bestJd =
+      (jdInfo?.jobDescription || '').length >= 80
+        ? jdInfo.jobDescription
+        : retained?.jobDescription || jdInfo?.jobDescription || '';
+
+    const mergedJob = {
+      title: bestTitle,
+      company: bestCompany,
+      location: bestLocation,
+      workMode: jdInfo?.workMode || retained?.workMode || '',
+      country: jdInfo?.country || retained?.country || '',
+      experienceRequirement: jdInfo?.experienceRequirement || retained?.experienceRequirement || '',
+      url: url || detection?.stepInfo?.sanitizedUrl || retained?.sourceUrl || '',
+      jobDescription: bestJd,
+    };
+
     const ctxObj = {
       detectionKey: detKey,
       tabId: Number.isInteger(tabId) ? tabId : null,
       url: url || detection?.stepInfo?.sanitizedUrl || '',
       detection,
-      job: {
-        title: jdInfo?.jobTitle || detection?.jobTitle || '',
-        company: jdInfo?.companyName || detection?.companyName || '',
-        location: jdInfo?.location || '',
-        url: url || detection?.stepInfo?.sanitizedUrl || '',
-        jobDescription: jdInfo?.jobDescription || '',
-      },
-      extractedJd: jdInfo?.jobDescription || '',
+      job: mergedJob,
+      extractedJd: bestJd,
+      ...(retained?.tailoredResumeId
+        ? {
+            tailoredResumeId: retained.tailoredResumeId,
+            tailoredResumeTitle: retained.tailoredResumeTitle || 'Tailored Resume',
+          }
+        : {}),
     };
+
+    if (Number.isInteger(tabId) && (bestTitle || bestJd)) {
+      saveJobContextForTab(tabId, {
+        ...mergedJob,
+        jobTitle: bestTitle,
+        companyName: bestCompany,
+        sourceUrl: mergedJob.url,
+        waitingForForm: false,
+      }).catch(() => {});
+    }
 
     setErrorMessage('');
     setSuccessMessage('');
+    setWaitingForForm(false);
     setFillSessionContext(ctxObj);
-    setSelectedJob(ctxObj.job);
+    setSelectedJob(mergedJob);
     setHomeFeature('found');
     return true;
   }, []);
@@ -225,6 +279,20 @@ export default function App() {
         const ctx = await getActivePageContext();
         activeTabIdRef.current = Number.isInteger(ctx?.tabId) ? ctx.tabId : null;
         if (!ctx || ctx.pageType !== 'web') return;
+
+        // Check retained cross-page/new-tab job context first (handles "Please Wait" redirects).
+        const retained = Number.isInteger(ctx.tabId)
+          ? await getRetainedJobContext(ctx.tabId, ctx.url)
+          : null;
+        if (retained) {
+          setActiveJobContext(retained);
+          if (retained.waitingForForm) {
+            setWaitingForForm(true);
+            if (activeViewRef.current === 'fill' && homeFeatureRef.current === null) {
+              setHomeFeature('job');
+            }
+          }
+        }
 
         const cached = await getActivePageDetectionResults();
         let result = cached?.ok ? cached.result : null;
@@ -241,6 +309,41 @@ export default function App() {
             url: ctx.url,
             detection: result,
           });
+          return;
+        }
+
+        // No form yet: check whether this page is a job listing (automatic background JD capture).
+        if (
+          activeViewRef.current === 'fill' &&
+          (homeFeatureRef.current === null || homeFeatureRef.current === 'job')
+        ) {
+          const extracted = await extractJobFromActiveTab();
+          if (
+            extracted?.ok &&
+            (extracted.pageKind === 'job_detail' ||
+              ((extracted.jobDescription || '').length >= 220 && extracted.jobTitle))
+          ) {
+            const fp = buildJobContextFingerprint({
+              url: ctx.url,
+              jobTitle: extracted.jobTitle,
+              companyName: extracted.companyName,
+              jobDescription: extracted.jobDescription,
+            });
+            const jobKey = `job::${ctx.tabId || 'tab'}::${fp}`;
+            if (fp !== lastJobFpRef.current) {
+              lastJobFpRef.current = fp;
+              const saved = await saveJobContextForTab(ctx.tabId, {
+                ...extracted,
+                url: ctx.url,
+                sourceUrl: ctx.url,
+                waitingForForm: Boolean(waitingForFormRef.current),
+              });
+              setActiveJobContext(saved || { ...extracted, tabId: ctx.tabId, sourceUrl: ctx.url });
+            }
+            if (homeFeatureRef.current === null && jobKey !== dismissedKeyRef.current) {
+              setHomeFeature('job');
+            }
+          }
         }
       } catch {
         // Non-fatal: active tab may be restricted or navigating.
@@ -272,7 +375,7 @@ export default function App() {
 
       if (forceScan) {
         clearDelayed();
-        for (const delay of [900, 2200]) {
+        for (const delay of [900, 2200, 4500]) {
           delayedDetectTimersRef.current.push(
             setTimeout(() => inspectForApplicationForm({ forceScan: false }), delay)
           );
@@ -404,11 +507,18 @@ export default function App() {
       if (!targetFeature && fillSessionContext?.detectionKey) {
         // User explicitly navigated back to Home from this form — do not bounce them back immediately.
         setDismissedDetectionKey(fillSessionContext.detectionKey);
+      } else if (!targetFeature && activeJobContext?.fingerprint) {
+        setDismissedDetectionKey(`job::${activeJobContext.tabId || 'tab'}::${activeJobContext.fingerprint}`);
+        if (activeJobContext.tabId) {
+          clearJobContextForTab(activeJobContext.tabId).catch(() => {});
+        }
       }
       setHomeFeature(targetFeature);
       if (!targetFeature) {
         setSelectedJob(null);
         setFillSessionContext(null);
+        setActiveJobContext(null);
+        setWaitingForForm(false);
       }
     }
     if (nextView === 'docs' && options?.initialJobDescription !== undefined) {
@@ -593,6 +703,7 @@ export default function App() {
 
   const isSignedIn = authState.authenticated && Boolean(authState.user);
   const isHomeView = isSignedIn && activeView === 'fill' && !homeFeature;
+  const isJobView = isSignedIn && activeView === 'fill' && homeFeature === 'job';
   const isFoundView = isSignedIn && activeView === 'fill' && homeFeature === 'found';
   const isFillView = isSignedIn && activeView === 'fill' && homeFeature === 'fill';
   const currentMeta = isSignedIn
@@ -638,11 +749,11 @@ export default function App() {
     <div className={containerClass}>
       {!showAuthCanvas && (
         <AppHeader
-          variant={isHomeView || isFoundView || isFillView ? 'brand' : 'default'}
+          variant={isHomeView || isJobView || isFoundView || isFillView ? 'brand' : 'default'}
           title={currentMeta.title}
           subtitle={currentMeta.subtitle}
-          showBack={!isHomeView && !isFoundView && !isFillView && isSignedIn}
-          showHomeButton={isFoundView || isFillView}
+          showBack={!isHomeView && !isJobView && !isFoundView && !isFillView && isSignedIn}
+          showHomeButton={isJobView || isFoundView || isFillView}
           onBack={() => navigate('fill')}
           onHome={() => navigate('fill')}
           badgeLabel={headerBadge?.label}
@@ -724,7 +835,7 @@ export default function App() {
       ) : (
         <main
           className={`flex-1 space-y-3 overflow-y-auto px-3.5 py-3 ${
-            isFoundView || isFillView ? 'autofy-auth-grid-bg' : 'autofy-warm-bg'
+            isJobView || isFoundView || isFillView ? 'autofy-auth-grid-bg' : 'autofy-warm-bg'
           }`}
         >
           <Banner
@@ -742,9 +853,58 @@ export default function App() {
 
           {authState.loading ? (
             <LoadingState message="Restoring your session..." />
+          ) : isJobView ? (
+            <JobContextScreen
+              resume={summaryData.resume}
+              profile={summaryData.profile}
+              jobContext={activeJobContext}
+              waitingForForm={waitingForForm}
+              formDetected={false}
+              onStartFillNormal={(ctx) => {
+                clearGlobalBanners();
+                setFillSessionContext({
+                  tabId: ctx?.tabId || activeTabIdRef.current,
+                  url: ctx?.sourceUrl || ctx?.url || '',
+                  job: ctx,
+                  extractedJd: ctx?.jobDescription || '',
+                });
+                setSelectedJob(ctx || null);
+                setWaitingForForm(false);
+                setHomeFeature('fill');
+              }}
+              onProceedWithTailored={({ tailoredResumeId, tailoredResumeTitle, jobContext: ctx }) => {
+                clearGlobalBanners();
+                setFillSessionContext({
+                  tabId: ctx?.tabId || activeTabIdRef.current,
+                  url: ctx?.sourceUrl || ctx?.url || '',
+                  job: ctx,
+                  extractedJd: ctx?.jobDescription || '',
+                  tailoredResumeId,
+                  tailoredResumeTitle,
+                });
+                setWaitingForForm(false);
+                setHomeFeature('fill');
+              }}
+              onEnterWaitingMode={async ({ tailoredResumeId, tailoredResumeTitle } = {}) => {
+                setWaitingForForm(true);
+                const tabId = activeJobContext?.tabId || activeTabIdRef.current;
+                if (tabId && activeJobContext) {
+                  const updated = await saveJobContextForTab(tabId, {
+                    ...activeJobContext,
+                    waitingForForm: true,
+                    ...(tailoredResumeId ? { tailoredResumeId, tailoredResumeTitle } : {}),
+                  });
+                  if (updated) setActiveJobContext(updated);
+                }
+              }}
+              onBackToHome={() => navigate('fill')}
+              onChangeResume={() => navigate('profile', { profileTab: 'resume' })}
+              onUnauthorized={handleUnauthorized}
+            />
           ) : isFoundView ? (
             <ApplicationFoundScreen
               resume={summaryData.resume}
+              profile={summaryData.profile}
               fillContext={fillSessionContext}
               onFillApplication={(ctx) => {
                 clearGlobalBanners();
@@ -821,6 +981,7 @@ export default function App() {
             />
           ) : activeView === 'profile' ? (
             <ProfileHubScreen
+              user={authState.user}
               initialTab={profileInitialTab}
               onBack={() => navigate('fill')}
               onUnauthorized={handleUnauthorized}

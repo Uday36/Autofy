@@ -189,6 +189,15 @@ const MATCH_RULES = [
     getValue: (v) => v.location,
   },
   {
+    source: 'personal.headline',
+    confidence: 0.88,
+    test: (probe, field) =>
+      isCandidateContactProbe(probe) &&
+      (field.type === 'text' || field.type === 'textarea') &&
+      /\b(?:professional\s*)?headline\b|\bprofile\s*title\b/.test(probe),
+    getValue: (v) => v.headline,
+  },
+  {
     source: 'summary',
     confidence: 0.8,
     test: (probe, field) =>
@@ -244,6 +253,16 @@ const MATCH_RULES = [
     getValue: (v) => v.educationGrade,
   },
   {
+    source: 'education.startYear',
+    confidence: 0.86,
+    test: (probe, field) =>
+      isPrimaryRepeatableProbe(probe, field?.sectionHeading) &&
+      (field.type === 'text' || field.type === 'number' || field.type === 'select' || field.type === 'custom-select') &&
+      (field?.sectionKind === 'education' || /\beducation|school|university|college|academic\b/i.test(`${probe} ${field?.sectionHeading || ''}`)) &&
+      /\bstart\s*year\b|\byear\s*of\s*joining\b|\badmission\s*year\b/.test(probe),
+    getValue: (v) => v.educationStartYear,
+  },
+  {
     source: 'education.endYear',
     confidence: 0.86,
     test: (probe, field) =>
@@ -251,6 +270,30 @@ const MATCH_RULES = [
       (field.type === 'text' || field.type === 'number' || field.type === 'select' || field.type === 'custom-select' || field.type === 'radio-group') &&
       /\bgraduation\s*year\b|\byear\s*of\s*(?:passing|graduation|completion)\b|\bpassing\s*year\b|\bexpected\s*graduation\b|\bend\s*year\b|\bbatch\b/.test(probe),
     getValue: (v) => v.educationEndYear,
+  },
+  {
+    source: 'experience.currentCompany',
+    confidence: 0.9,
+    test: (probe, field) =>
+      (field.type === 'text' || field.type === 'textarea') &&
+      /\b(?:current|present)\s*(?:company|employer|organi[sz]ation)\b/.test(probe),
+    getValue: (v) => v.currentCompany,
+  },
+  {
+    source: 'experience.previousCompany',
+    confidence: 0.88,
+    test: (probe, field) =>
+      (field.type === 'text' || field.type === 'textarea') &&
+      /\b(?:previous|prior|last|former)\s*(?:company|employer|organi[sz]ation)\b/.test(probe),
+    getValue: (v) => v.previousCompany,
+  },
+  {
+    source: 'experience.currentTitle',
+    confidence: 0.88,
+    test: (probe, field) =>
+      (field.type === 'text' || field.type === 'textarea') &&
+      /\b(?:current|present)\s*(?:job\s*title|role|position|designation)\b/.test(probe),
+    getValue: (v) => v.currentTitle,
   },
   {
     source: 'education',
@@ -331,6 +374,7 @@ export function buildAutofillPlan({
   profile = null,
   answerMemories = [],
   hasUploadedResume = false,
+  deferRepeatableSections = false,
 }) {
   const valueMap = buildProfileValueMap(profile);
   const items = [];
@@ -359,6 +403,7 @@ export function buildAutofillPlan({
       expectedType: field.type || '',
       expectedName: field.name || '',
       expectedLabel: field.label || '',
+      ...(field.sectionHeading ? { sectionHeading: field.sectionHeading } : {}),
       ...(Array.isArray(field.options) && field.options.length > 0 ? { options: field.options } : {}),
     };
 
@@ -383,6 +428,29 @@ export function buildAutofillPlan({
         approved: false,
         allowOverwrite: false,
         reason: 'Field has no stable identifier and must be filled manually to avoid targeting the wrong input.',
+      });
+      continue;
+    }
+
+    // 0b. When repeatable section automation runs in Pass 2, defer fields inside
+    // active multi-entry sections so Pass 1 never puts education[0]/experience[0]
+    // or top-level profile summary into repeated entry rows.
+    if (deferRepeatableSections && field.insideRepeatableSection) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        ...identityMeta,
+        status: MATCH_STATUS.SKIPPED,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: 'repeatable_section_deferred',
+        confidence: 0,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Handled by repeatable section automation.',
       });
       continue;
     }
@@ -474,6 +542,80 @@ export function buildAutofillPlan({
       rawAcMatch && !rawAcMatch.sensitive && !isCandidateContactProbe(probe)
         ? null
         : rawAcMatch;
+
+    // Context-verified current/previous employer fields: fill ONLY when the profile explicitly
+    // marks an experience as `current: true` (for current company) or has a non-current prior
+    // entry (for previous company). Never substitute previous employer into Current Company.
+    if (
+      !acMatch?.sensitive &&
+      (field.type === 'text' || field.type === 'textarea') &&
+      /\b(?:current|present)\s*(?:company|employer|organi[sz]ation)\b/.test(probe) &&
+      valueMap.currentCompany
+    ) {
+      const currentVal = String(field.currentValue || '').trim();
+      const isMatch = currentVal.toLowerCase() === valueMap.currentCompany.toLowerCase();
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        ...identityMeta,
+        status: isMatch
+          ? MATCH_STATUS.ALREADY_POPULATED
+          : currentVal
+            ? MATCH_STATUS.CONFLICT_EXISTING
+            : MATCH_STATUS.READY,
+        proposedValue: valueMap.currentCompany,
+        currentValue: currentVal,
+        matchSource: 'experience.currentCompany',
+        confidence: 0.92,
+        approved: !currentVal,
+        allowOverwrite: false,
+        reason: isMatch
+          ? 'Already matches your current company.'
+          : currentVal
+            ? 'Already contains a different value. Approve explicitly to overwrite.'
+            : 'Matched from your current experience entry.',
+      });
+      continue;
+    }
+
+    if (
+      !acMatch?.sensitive &&
+      (field.type === 'text' || field.type === 'textarea') &&
+      /\b(?:previous|prior|last|former)\s*(?:company|employer|organi[sz]ation)\b/.test(probe) &&
+      valueMap.previousCompany
+    ) {
+      const currentVal = String(field.currentValue || '').trim();
+      const isMatch = currentVal.toLowerCase() === valueMap.previousCompany.toLowerCase();
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        ...identityMeta,
+        status: isMatch
+          ? MATCH_STATUS.ALREADY_POPULATED
+          : currentVal
+            ? MATCH_STATUS.CONFLICT_EXISTING
+            : MATCH_STATUS.READY,
+        proposedValue: valueMap.previousCompany,
+        currentValue: currentVal,
+        matchSource: 'experience.previousCompany',
+        confidence: 0.9,
+        approved: !currentVal,
+        allowOverwrite: false,
+        reason: isMatch
+          ? 'Already matches your previous company.'
+          : currentVal
+            ? 'Already contains a different value. Approve explicitly to overwrite.'
+            : 'Matched from your previous experience entry.',
+      });
+      continue;
+    }
+
     if (
       field.category === FIELD_CATEGORIES.EMPLOYMENT_QUESTIONS ||
       MANUAL_ONLY_PATTERNS.test(probe) ||

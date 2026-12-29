@@ -7,6 +7,12 @@
  * demographics/EEO, criminal history, or legal consent declarations.
  */
 
+import {
+  analyzeQuestionSemantics,
+  findSemanticMemoryMatches,
+  normalizeQuestionText,
+} from '../../../shared/answerSemantics.js';
+
 const STORAGE_KEY_PREFIX = 'autofy_local_saved_answers_v1:';
 const MAX_SAVED_ENTRIES = 100;
 
@@ -71,12 +77,7 @@ function getStorageKey(userId) {
 }
 
 export function normalizeQuestionKey(text = '') {
-  return String(text || '')
-    .toLowerCase()
-    .replace(/\s*\*+\s*$/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return normalizeQuestionText(text);
 }
 
 function tokenizeQuestion(text = '') {
@@ -125,6 +126,7 @@ export async function saveLocalSavedAnswer(
 
   const key = getStorageKey(userId);
   const normalized = normalizeQuestionKey(cleanQ);
+  const semantics = analyzeQuestionSemantics(cleanQ);
   const existing = await getLocalSavedAnswers(userId, { chromeApi });
   const now = new Date().toISOString();
 
@@ -132,6 +134,11 @@ export async function saveLocalSavedAnswer(
     id: `local:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`,
     questionText: cleanQ,
     normalizedKey: normalized,
+    normalizedTopic: semantics.normalizedTopic,
+    normalizedMeaning: semantics.normalizedMeaning,
+    category: semantics.category,
+    contextKey: semantics.contextKey,
+    verificationStatus: 'user_confirmed',
     answerText: cleanA,
     fieldType,
     source: 'local_memory',
@@ -140,11 +147,76 @@ export async function saveLocalSavedAnswer(
 
   const next = [
     updatedEntry,
-    ...existing.filter((item) => normalizeQuestionKey(item.questionText) !== normalized),
+    ...existing.filter(
+      (item) =>
+        !(
+          normalizeQuestionKey(item.questionText) === normalized ||
+          (semantics.normalizedTopic !== 'general_question' &&
+            item.normalizedMeaning === semantics.normalizedMeaning &&
+            (item.contextKey || '') === (semantics.contextKey || ''))
+        )
+    ),
   ].slice(0, MAX_SAVED_ENTRIES);
 
   await chromeApi.storage.local.set({ [key]: next });
   return { ok: true, entry: updatedEntry };
+}
+
+export async function updateLocalSavedAnswer(
+  userId,
+  id,
+  patch = {},
+  { chromeApi = getChromeApi() } = {}
+) {
+  if (!userId || !id || !chromeApi?.storage?.local) {
+    return { ok: false, error: 'Missing required answer details.' };
+  }
+  const key = getStorageKey(userId);
+  const existing = await getLocalSavedAnswers(userId, { chromeApi });
+  const idx = existing.findIndex((item) => item.id === id);
+  if (idx === -1) {
+    return { ok: false, error: 'Saved answer not found.' };
+  }
+
+  const prev = existing[idx];
+  const nextQ = patch.questionText !== undefined ? String(patch.questionText).trim().slice(0, 400) : prev.questionText;
+  const nextA = patch.answerText !== undefined ? String(patch.answerText).trim().slice(0, 2500) : prev.answerText;
+  if (!nextQ || !nextA) {
+    return { ok: false, error: 'Question and answer cannot be empty.' };
+  }
+  if (isBlockedFromLocalMemory(nextQ)) {
+    return { ok: false, error: 'Sensitive personal, government ID, demographic, or legal answers are not saved.' };
+  }
+
+  const semantics = analyzeQuestionSemantics(nextQ);
+  const updated = {
+    ...prev,
+    questionText: nextQ,
+    normalizedKey: normalizeQuestionKey(nextQ),
+    normalizedTopic: semantics.normalizedTopic,
+    normalizedMeaning: semantics.normalizedMeaning,
+    category: semantics.category,
+    contextKey: semantics.contextKey,
+    verificationStatus: 'edited',
+    answerText: nextA,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const next = [...existing];
+  next[idx] = updated;
+  await chromeApi.storage.local.set({ [key]: next });
+  return { ok: true, entry: updated };
+}
+
+export async function deleteLocalSavedAnswer(userId, id, { chromeApi = getChromeApi() } = {}) {
+  if (!userId || !id || !chromeApi?.storage?.local) {
+    return { ok: false };
+  }
+  const key = getStorageKey(userId);
+  const existing = await getLocalSavedAnswers(userId, { chromeApi });
+  const next = existing.filter((item) => item.id !== id);
+  await chromeApi.storage.local.set({ [key]: next });
+  return { ok: true };
 }
 
 export async function clearLocalSavedAnswers(userId, { chromeApi = getChromeApi() } = {}) {
@@ -157,51 +229,17 @@ export async function clearLocalSavedAnswers(userId, { chromeApi = getChromeApi(
 }
 
 /**
- * Finds the single best matching saved answer (from backend AnswerMemory and/or
- * local saved answers) for a form question. Returns `null` when similarity is weak.
+ * Finds the single best semantically compatible saved answer (from backend
+ * AnswerMemory and/or local saved answers) for a form question.
+ * Returns `null` when similarity is weak or contexts conflict (e.g., India vs US,
+ * authorization vs sponsorship, Java vs JavaScript, expected vs current salary).
  */
 export function findBestSavedAnswerMatch(questionText = '', savedAnswers = []) {
-  const qNorm = normalizeQuestionKey(questionText);
-  if (!qNorm || qNorm.length < 3 || isBlockedFromLocalMemory(questionText)) {
-    return null;
-  }
-
-  const qTokens = tokenizeQuestion(questionText);
-  let best = null;
-
-  for (const entry of Array.isArray(savedAnswers) ? savedAnswers : []) {
-    const entryQ = entry?.questionText || '';
-    const entryA = String(entry?.answerText || '').trim();
-    if (!entryQ || !entryA || isBlockedFromLocalMemory(entryQ)) continue;
-
-    const eNorm = normalizeQuestionKey(entryQ);
-    if (!eNorm) continue;
-
-    // Exact normalized match
-    if (eNorm === qNorm) {
-      return { entry, score: 1.0, exact: true };
-    }
-
-    // High token-overlap match (Jaccard + containment for concise labels)
-    const eTokens = tokenizeQuestion(entryQ);
-    if (qTokens.size === 0 || eTokens.size === 0) continue;
-
-    let overlap = 0;
-    for (const token of qTokens) {
-      if (eTokens.has(token)) overlap += 1;
-    }
-    if (overlap === 0) continue;
-
-    const union = qTokens.size + eTokens.size - overlap;
-    const jaccard = union > 0 ? overlap / union : 0;
-    const containment = overlap / Math.min(qTokens.size, eTokens.size);
-
-    // Require strong match so unrelated questions never cross-contaminate.
-    const score = Math.max(jaccard, overlap >= 2 && containment >= 0.8 ? 0.88 : 0);
-    if (score >= 0.72 && (!best || score > best.score)) {
-      best = { entry, score, exact: false };
-    }
-  }
-
-  return best;
+  const hits = findSemanticMemoryMatches(questionText, savedAnswers, {
+    minScore: 0.72,
+    allowTopicMatch: false,
+    limit: 1,
+    isBlockedFn: isBlockedFromLocalMemory,
+  });
+  return hits[0] || null;
 }

@@ -35,6 +35,43 @@ export async function prepareAutofillPlan({ fields = [], hasUploadedResume = fal
   };
 }
 
+export async function prepareFormScanOnTab(tabId) {
+  const chromeApi = getChromeApi();
+  if (!chromeApi?.tabs || !tabId) {
+    return {
+      ok: false,
+      error: 'Active browser tab is unavailable for scanning.',
+    };
+  }
+
+  const injected = await ensureContentScript(tabId, { chromeApi });
+  if (!injected.ok) {
+    return injected;
+  }
+
+  try {
+    const response = await chromeApi.tabs.sendMessage(tabId, {
+      type: EXTENSION_MESSAGES.AUTOFILL_PREPARE_SCAN,
+    });
+    if (!response?.ok) {
+      return {
+        ok: false,
+        error: response?.error || 'Could not scan the full application form.',
+      };
+    }
+    return {
+      ok: true,
+      result: response,
+      observing: Boolean(response.observing),
+    };
+  } catch {
+    return {
+      ok: false,
+      error: 'Lost connection to the page while scanning.',
+    };
+  }
+}
+
 export async function executeAutofillOnTab(tabId, approvedItems) {
   const chromeApi = getChromeApi();
   if (!chromeApi?.tabs || !tabId) {
@@ -75,6 +112,37 @@ export async function executeAutofillOnTab(tabId, approvedItems) {
   }
 }
 
+export async function executeRepeatableSectionsOnTab(tabId, profile) {
+  const chromeApi = getChromeApi();
+  if (!chromeApi?.tabs || !tabId || !profile) {
+    return { ok: true, summary: { sectionsProcessed: 0, entriesAdded: 0, entriesFilled: 0, entriesFailed: 0 }, sections: [] };
+  }
+
+  const injected = await ensureContentScript(tabId, { chromeApi });
+  if (!injected.ok) {
+    return injected;
+  }
+
+  try {
+    const response = await chromeApi.tabs.sendMessage(tabId, {
+      type: EXTENSION_MESSAGES.AUTOFILL_FILL_REPEATABLE,
+      profile,
+    });
+    if (!response?.ok) {
+      return {
+        ok: false,
+        error: response?.error || 'Could not fill repeatable sections.',
+      };
+    }
+    return response;
+  } catch {
+    return {
+      ok: false,
+      error: 'Lost connection while adding repeatable entries.',
+    };
+  }
+}
+
 export async function stopAutofillOnTab(tabId) {
   const chromeApi = getChromeApi();
   if (!chromeApi?.tabs || !tabId) {
@@ -92,7 +160,7 @@ export async function stopAutofillOnTab(tabId) {
   return { ok: true };
 }
 
-export async function focusFieldOnTab(tabId, fieldId) {
+export async function focusFieldOnTab(tabId, fieldId, { attention = false, chipLabel = 'Answer it' } = {}) {
   const chromeApi = getChromeApi();
   if (!chromeApi?.tabs || !tabId || !fieldId) {
     return { ok: false };
@@ -102,9 +170,28 @@ export async function focusFieldOnTab(tabId, fieldId) {
     const response = await chromeApi.tabs.sendMessage(tabId, {
       type: EXTENSION_MESSAGES.AUTOFILL_FOCUS_FIELD,
       fieldId,
+      attention,
+      chipLabel,
     });
     return { ok: Boolean(response?.ok) };
   } catch {
     return { ok: false };
   }
+}
+
+export async function hideOverlayOnTab(tabId) {
+  const chromeApi = getChromeApi();
+  if (!chromeApi?.tabs || !tabId) {
+    return { ok: true };
+  }
+
+  try {
+    await chromeApi.tabs.sendMessage(tabId, {
+      type: EXTENSION_MESSAGES.AUTOFILL_HIDE_OVERLAY,
+    });
+  } catch {
+    // Ignore if tab closed or script unloaded.
+  }
+
+  return { ok: true };
 }

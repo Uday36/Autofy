@@ -254,6 +254,52 @@ export function classifyPageKind({ doc, url = '', jobTitle = '', jobDescription 
   return 'general_page';
 }
 
+function extractWorkMode(text = '') {
+  const hay = String(text || '');
+  if (/\b(?:remote|work\s*from\s*home|wfh)\b/i.test(hay)) return 'Remote';
+  if (/\bhybrid\b/i.test(hay)) return 'Hybrid';
+  if (/\b(?:on[\s-]*site|in[\s-]*office|work\s*from\s*office|wfo)\b/i.test(hay)) return 'On-site';
+  return '';
+}
+
+function extractExperienceRequirement(text = '') {
+  const hay = String(text || '');
+  const range = hay.match(/\b(\d+\s*[-–to]+\s*\d+\s*\+?\s*(?:years?|yrs?))\b/i);
+  if (range) return range[1].replace(/\s+/g, ' ').trim();
+  const minYrs = hay.match(/\b(\d+\s*\+\s*(?:years?|yrs?))\b/i);
+  if (minYrs) return minYrs[1].trim();
+  if (/\bfreshers?\b|\b0\s*[-–]\s*1\s*year|\bno\s+prior\s+experience\b/i.test(hay)) return 'Fresher';
+  return '';
+}
+
+function extractCountryHint(location = '', url = '') {
+  const probe = `${location || ''} ${url || ''}`;
+  if (/\bindia\b|bengaluru|bangalore|mumbai|delhi|pune|hyderabad|chennai|noida|gurgaon|\.in\b/i.test(probe)) return 'India';
+  if (/\bunited\s*states\b|\busa\b|san\s*francisco|new\s*york|austin|seattle/i.test(probe)) return 'United States';
+  if (/\bunited\s*kingdom\b|\buk\b|london/i.test(probe)) return 'United Kingdom';
+  if (/\bcanada\b|toronto|vancouver/i.test(probe)) return 'Canada';
+  if (/\bremote\b/i.test(location || '')) return 'Remote';
+  return '';
+}
+
+const APPLY_BTN_REGEX =
+  /^(?:quick\s*apply|easy\s*apply|apply\s*(?:now|for\s+this\s+job|on\s+company\s+site|online|here)?|register\s*(?:now)?)$/i;
+
+export function findPortalApplyControl(doc = globalThis.document) {
+  if (!doc?.querySelectorAll) return null;
+  const nodes = Array.from(doc.querySelectorAll('a, button, [role="button"]'));
+  for (const el of nodes) {
+    if (!isNodeVisible(el)) continue;
+    const text = cleanPlainText(el.getAttribute?.('aria-label') || el.textContent || '', 80);
+    if (!text) continue;
+    if (/\b(?:submit|save|cancel|delete|remove|share|bookmark)\b/i.test(text)) continue;
+    if (APPLY_BTN_REGEX.test(text)) {
+      return { el, label: text };
+    }
+  }
+  return null;
+}
+
 export function extractJobDetailsFromDocument({
   doc = globalThis.document,
   url = '',
@@ -267,6 +313,10 @@ export function extractJobDetailsFromDocument({
       companyName: '',
       companyWebsite: '',
       location: '',
+      workMode: '',
+      country: '',
+      experienceRequirement: '',
+      applyButtonLabel: '',
       employmentType: '',
       jobDescription: '',
       sourceUrl: '',
@@ -308,6 +358,8 @@ export function extractJobDetailsFromDocument({
 
   const safeSourceUrl = sanitizeHttpUrl(url);
   const pageKind = classifyPageKind({ doc, url, jobTitle, jobDescription });
+  const applyHit = findPortalApplyControl(doc);
+  const combinedHint = `${jobTitle}\n${ld.location}\n${jobDescription.slice(0, 2500)}`;
 
   return {
     ok: true,
@@ -316,6 +368,10 @@ export function extractJobDetailsFromDocument({
     companyName,
     companyWebsite: ld.companyWebsite,
     location: ld.location,
+    workMode: extractWorkMode(combinedHint),
+    country: extractCountryHint(ld.location || jobDescription.slice(0, 1200), url),
+    experienceRequirement: extractExperienceRequirement(combinedHint),
+    applyButtonLabel: applyHit?.label || '',
     employmentType: ld.employmentType,
     jobDescription,
     sourceUrl: safeSourceUrl,

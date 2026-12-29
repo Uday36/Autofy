@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { downloadResumeFile } from '../../../services/api.js';
+import { computeLocalSkillMatch } from '../../../services/jobContextStore.js';
 import Banner from '../ui/Banner.jsx';
 import { IconDownload, IconFormDoc } from '../ui/Icons.jsx';
 
 export default function ApplicationFoundScreen({
   resume = null,
+  profile = null,
   fillContext = null,
   onFillApplication,
   onChangeResume,
@@ -17,6 +19,11 @@ export default function ApplicationFoundScreen({
   const [jobDescription, setJobDescription] = useState(initialJd);
   const [downloading, setDownloading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+
+  const skillMatch = useMemo(
+    () => computeLocalSkillMatch(jobDescription || initialJd, profile, resume),
+    [jobDescription, initialJd, profile, resume]
+  );
 
   const hasResume = Boolean(resume);
   const resumeName = resume?.originalFileName || 'No resume uploaded';
@@ -87,6 +94,32 @@ export default function ApplicationFoundScreen({
                 <p className="mt-1 truncate text-[11px] font-medium text-[#5c6562]">
                   {jobMetaLine}
                 </p>
+              )}
+
+              {fillContext?.tailoredResumeTitle && (
+                <p className="mt-1 rounded-[3px] border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                  Tailored copy ready · Original résumé unchanged
+                </p>
+              )}
+
+              {skillMatch.total > 0 && (
+                <div className="mt-2 space-y-1">
+                  <p className="text-[10px] font-semibold text-[#18221f]">
+                    {skillMatch.label} · {skillMatch.matched.length} of {skillMatch.total} skills matched
+                  </p>
+                  {skillMatch.matched.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {skillMatch.matched.slice(0, 6).map((skill) => (
+                        <span
+                          key={skill}
+                          className="rounded-[2px] border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-800"
+                        >
+                          {skill}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
 
               <button

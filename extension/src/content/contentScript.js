@@ -12,9 +12,15 @@ import {
 } from './autofill/autofillController.js';
 import { highlightFieldElement } from './autofill/fieldFiller.js';
 import { createFormObserver } from './engine/observerManager.js';
-import { extractJobDetailsFromDocument } from './job/jobExtractor.js';
+import { expandAndDiscoverFormSections } from './engine/scanner.js';
+import { executeRepeatableSections } from './repeatable/repeatableSectionEngine.js';
+import {
+  extractJobDetailsFromDocument,
+  findPortalApplyControl,
+} from './job/jobExtractor.js';
 import { findNavigationControl } from './multipage/stepDetector.js';
 import { waitForStepTransition } from './multipage/transitionWatcher.js';
+import { createProgressOverlay } from './ui/progressOverlay.js';
 
 /**
  * Autofy Content Script — Phase 6 Detection, Phase 7 User-Approved Autofill,
@@ -39,10 +45,44 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
   let observer = null;
   let navListenersBound = false;
   let transitionCancelRequested = false;
+  let repeatableStopRequested = false;
 
-  const autofillController = createAutofillController({
+  const emitAutofillProgress = (progress) => {
+    try {
+      const p = chrome.runtime?.sendMessage?.({
+        type: EXTENSION_MESSAGES.AUTOFILL_PROGRESS,
+        tabUrl: globalThis.location?.href || lastKnownHref,
+        progress,
+      });
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {});
+      }
+    } catch {
+      // Side panel may be closed; floating overlay stays synced on page.
+    }
+  };
+
+  let autofillController = null;
+  const progressOverlay = createProgressOverlay({
+    doc: globalThis.document,
+    onStop: () => {
+      transitionCancelRequested = true;
+      repeatableStopRequested = true;
+      autofillController?.requestStop();
+      emitAutofillProgress({ stage: 'stopped', stoppedEarly: true });
+    },
+  });
+
+  autofillController = createAutofillController({
     doc: globalThis.document,
     EventImpl: globalThis.Event,
+    onProgress: (progress) => {
+      progressOverlay.update(progress);
+      emitAutofillProgress(progress);
+    },
+    onFieldVerified: (el) => {
+      progressOverlay.flashField(el);
+    },
   });
 
   const runScan = () => {
@@ -178,6 +218,7 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
     transitionCancelRequested = true;
     stopWatching();
     autofillController.requestStop();
+    progressOverlay.hide();
     lastResult = null;
     lastStepFingerprint = null;
   };
@@ -237,15 +278,90 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
       return false;
     }
 
+    if (type === EXTENSION_MESSAGES.AUTOFILL_PREPARE_SCAN) {
+      progressOverlay.update({ stage: 'scanning', total: lastResult?.fields?.length || 0 });
+      emitAutofillProgress({ stage: 'scanning', total: lastResult?.fields?.length || 0 });
+      expandAndDiscoverFormSections({
+        doc: globalThis.document,
+        win: globalThis.window,
+      })
+        .then((discoveryMeta) => {
+          const { result, transitionDetected, previousStepFingerprint } = runScan();
+          startWatching();
+          const sectionHeading = result?.sectionsDetected?.[0] || '';
+          const scanProgress = {
+            stage: 'scanning',
+            total: result?.fields?.length || 0,
+            sectionHeading,
+          };
+          progressOverlay.update(scanProgress);
+          emitAutofillProgress(scanProgress);
+          sendResponse({
+            ...result,
+            observing: Boolean(observer?.isActive()),
+            transitionDetected,
+            previousStepFingerprint,
+            discoveryMeta,
+          });
+        })
+        .catch(() => {
+          const { result } = runScan();
+          sendResponse({
+            ...result,
+            observing: Boolean(observer?.isActive()),
+          });
+        });
+      return true;
+    }
+
     if (type === EXTENSION_MESSAGES.AUTOFILL_EXECUTE) {
       const items = Array.isArray(message?.items) ? message.items : [];
       autofillController
         .execute(items)
         .then((result) => sendResponse(result))
-        .catch(() =>
+        .catch(() => {
+          progressOverlay.hide();
           sendResponse({
             ok: false,
             error: 'An unexpected error occurred while filling form fields.',
+          });
+        });
+      return true;
+    }
+
+    if (type === EXTENSION_MESSAGES.AUTOFILL_FILL_REPEATABLE) {
+      repeatableStopRequested = false;
+      const profile = message?.profile || null;
+      executeRepeatableSections({
+        doc: globalThis.document,
+        win: globalThis.window,
+        profile,
+        EventImpl: globalThis.Event,
+        shouldStop: () => repeatableStopRequested,
+        onProgress: (rep) => {
+          const msg = {
+            stage: 'filling',
+            total: rep.entryTotal || 1,
+            currentIndex: rep.entryIndex || 1,
+            currentLabel: rep.currentLabel || `Adding ${rep.sectionLabel || 'entries'}...`,
+            sectionHeading: rep.sectionLabel || '',
+            filled: 0,
+            alreadyPopulated: 0,
+            unresolved: 0,
+            skipped: 0,
+            pending: Math.max(0, (rep.entryTotal || 1) - (rep.entryIndex || 1)),
+            repeatable: true,
+          };
+          progressOverlay.update(msg);
+          emitAutofillProgress(msg);
+        },
+        onFieldVerified: (el) => progressOverlay.flashField(el),
+      })
+        .then((result) => sendResponse(result))
+        .catch(() =>
+          sendResponse({
+            ok: false,
+            error: 'Could not complete repeatable section entries.',
           })
         );
       return true;
@@ -253,15 +369,28 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
 
     if (type === EXTENSION_MESSAGES.AUTOFILL_STOP) {
       transitionCancelRequested = true;
+      repeatableStopRequested = true;
       autofillController.requestStop();
+      progressOverlay.update({ stage: 'stopped', stoppedEarly: true });
+      emitAutofillProgress({ stage: 'stopped', stoppedEarly: true });
       sendResponse({ ok: true });
       return false;
     }
 
     if (type === EXTENSION_MESSAGES.AUTOFILL_FOCUS_FIELD) {
       const el = findElementByFieldId(message?.fieldId, globalThis.document);
-      const focused = highlightFieldElement(el);
+      const focused = message?.attention
+        ? progressOverlay.showAttentionField(el, {
+            chipLabel: message?.chipLabel || 'Answer it',
+          })
+        : highlightFieldElement(el);
       sendResponse({ ok: focused });
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AUTOFILL_HIDE_OVERLAY) {
+      progressOverlay.hide();
+      sendResponse({ ok: true });
       return false;
     }
 
@@ -314,6 +443,19 @@ import { waitForStepTransition } from './multipage/transitionWatcher.js';
         url: globalThis.location?.href || '',
       });
       sendResponse(extracted);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.JOB_FOCUS_APPLY_CONTROL) {
+      const hit = findPortalApplyControl(globalThis.document);
+      if (!hit?.el) {
+        sendResponse({ ok: false, error: 'Could not find an Apply button on this page.' });
+        return false;
+      }
+      const focused = progressOverlay.showAttentionField(hit.el, {
+        chipLabel: 'Press here',
+      });
+      sendResponse({ ok: focused, label: hit.label });
       return false;
     }
 

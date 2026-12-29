@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { analyzeQuestionSemantics } from '../../../shared/answerSemantics.js';
 import { ANSWER_SOURCES, ANSWER_STATUS } from '../../../shared/constants.js';
 import { AnswerMemory, toPublicAnswerMemory } from '../models/AnswerMemory.js';
 import { JobAnalysis } from '../models/JobAnalysis.js';
@@ -167,11 +168,16 @@ export async function createAnswerMemory(
     );
   }
 
+  const sem = analyzeQuestionSemantics(questionText, jobContextHint);
   const normalizedTopic = classifyQuestionTopic(questionText);
   const created = await MemoryModel.create({
     userId,
     questionText: questionText.trim(),
     normalizedTopic,
+    category: sem.category,
+    normalizedMeaning: sem.normalizedMeaning,
+    contextKey: sem.contextKey,
+    verificationStatus: 'user_confirmed',
     answerText: answerText.trim(),
     source,
     jobContextHint: String(jobContextHint || '').trim(),
@@ -206,9 +212,16 @@ export async function updateAnswerMemory(
   if (patch.answerText !== undefined) {
     existing.answerText = patch.answerText.trim();
     existing.source = ANSWER_SOURCES.USER_EDITED;
+    existing.verificationStatus = 'edited';
   }
   if (patch.jobContextHint !== undefined) {
     existing.jobContextHint = patch.jobContextHint.trim();
+  }
+  if (patch.questionText !== undefined || patch.jobContextHint !== undefined) {
+    const sem = analyzeQuestionSemantics(existing.questionText, existing.jobContextHint || '');
+    existing.category = sem.category;
+    existing.normalizedMeaning = sem.normalizedMeaning;
+    existing.contextKey = sem.contextKey;
   }
 
   await existing.save();

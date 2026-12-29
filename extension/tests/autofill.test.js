@@ -233,7 +233,7 @@ describe('Intelligent field matcher & safety rules', () => {
     assert.equal(byId['id:exp'].approved, false);
   });
 
-  it('blocks ambiguous, sensitive, demographic, legal, and resume upload fields from auto-filling', () => {
+  it('maps current:true company explicitly while blocking ambiguous, sensitive, demographic, legal, and resume upload fields', () => {
     const fields = [
       { id: 'id:cc', label: 'Current Company', name: 'current_company', type: 'text', category: FIELD_CATEGORIES.EXPERIENCE },
       { id: 'id:sal', label: 'Expected Salary', name: 'salary', type: 'number', category: FIELD_CATEGORIES.EMPLOYMENT_QUESTIONS },
@@ -248,11 +248,16 @@ describe('Intelligent field matcher & safety rules', () => {
     ];
 
     const plan = buildAutofillPlan({ fields, profile: SAMPLE_PROFILE, hasUploadedResume: true });
-    for (const item of plan) {
-      assert.equal(item.approved, false);
-    }
     const byId = Object.fromEntries(plan.map((p) => [p.fieldId, p]));
-    assert.equal(byId['id:cc'].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
+    // Current Company maps ONLY when profile explicitly marks current: true
+    assert.equal(byId['id:cc'].status, MATCH_STATUS.READY);
+    assert.equal(byId['id:cc'].proposedValue, 'Acme Corp');
+    assert.equal(byId['id:cc'].approved, true);
+
+    // Every other sensitive/ambiguous/legal/file/unknown field remains strictly blocked
+    for (const id of ['id:sal', 'id:np', 'id:yoe', 'id:wa', 'id:sp', 'id:gen', 'id:tos', 'id:cv', 'id:unk']) {
+      assert.equal(byId[id].approved, false, `${id} must stay blocked`);
+    }
     assert.equal(byId['id:sal'].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
     assert.equal(byId['id:np'].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
     assert.equal(byId['id:yoe'].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
@@ -262,6 +267,14 @@ describe('Intelligent field matcher & safety rules', () => {
     assert.equal(byId['id:tos'].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
     assert.equal(byId['id:cv'].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
     assert.equal(byId['id:unk'].status, MATCH_STATUS.SKIPPED);
+
+    // Without current:true, Current Company stays manual (never filled from prior employer)
+    const noCurrent = buildAutofillPlan({
+      fields: [{ id: 'id:cc', label: 'Current Company', name: 'current_company', type: 'text', category: FIELD_CATEGORIES.EXPERIENCE }],
+      profile: { ...SAMPLE_PROFILE, experience: [{ company: 'Old Co', jobTitle: 'Dev', current: false }] },
+    });
+    assert.equal(noCurrent[0].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
+    assert.equal(noCurrent[0].approved, false);
   });
 
   it('handles missing profile values and existing populated/conflicting values safely', () => {

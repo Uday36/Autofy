@@ -1,4 +1,8 @@
 import { ANSWER_STATUS, SKILL_CATEGORIES } from '../../../shared/constants.js';
+import {
+  analyzeQuestionSemantics,
+  findSemanticMemoryMatches,
+} from '../../../shared/answerSemantics.js';
 import { sanitizeUntrustedText } from './jobDescriptionParser.js';
 
 const SENSITIVE_QUESTION_REGEX = new RegExp(
@@ -106,6 +110,10 @@ export function isSensitiveQuestion(questionText = '') {
  * Deterministically classifies an open-ended question into a reusable topic key.
  */
 export function classifyQuestionTopic(questionText = '') {
+  const sem = analyzeQuestionSemantics(questionText);
+  if (sem.normalizedTopic && sem.normalizedTopic !== 'general_question') {
+    return sem.normalizedTopic;
+  }
   const normalized = String(questionText || '').toLowerCase().replace(/[_-]+/g, ' ').trim();
   for (const rule of TOPIC_RULES) {
     if (rule.test(normalized)) {
@@ -283,43 +291,28 @@ export function buildVerifiedCandidateSnapshot(profile = null, resumeParsedData 
 }
 
 /**
- * Selects up to 3 most relevant saved AnswerMemory items for a question.
- * Never attaches sensitive saved items.
+ * Selects up to 3 most relevant saved AnswerMemory items for a question using
+ * meaning- and context-aware matching. Never attaches sensitive items or
+ * incompatible contexts (e.g., Java vs JavaScript, auth vs sponsorship, India vs US).
  */
 export function findRelevantMemoryEntries(questionText = '', memoryDocs = []) {
-  const topic = classifyQuestionTopic(questionText);
-  const qTokens = tokenize(questionText);
-  const scored = [];
+  const semanticHits = findSemanticMemoryMatches(questionText, memoryDocs, {
+    minScore: 0.45,
+    allowTopicMatch: true,
+    limit: 3,
+    isBlockedFn: isSensitiveQuestion,
+  });
 
-  for (const doc of Array.isArray(memoryDocs) ? memoryDocs : []) {
-    if (!doc || !doc.answerText || isSensitiveQuestion(doc.questionText)) continue;
-
-    let score = 0;
-    if (doc.normalizedTopic && doc.normalizedTopic === topic && topic !== 'general_question') {
-      score += 3;
-    }
-
-    const mTokens = tokenize(doc.questionText);
-    let overlap = 0;
-    for (const token of qTokens) {
-      if (mTokens.has(token)) overlap += 1;
-    }
-    score += overlap;
-
-    if (score >= 2 || (topic !== 'general_question' && doc.normalizedTopic === topic)) {
-      scored.push({
-        id: String(doc._id || doc.id),
-        questionText: doc.questionText,
-        normalizedTopic: doc.normalizedTopic || 'general_question',
-        answerText: doc.answerText,
-        jobContextHint: doc.jobContextHint || '',
-        score,
-      });
-    }
-  }
-
-  scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, 3);
+  return semanticHits.map((hit) => ({
+    id: String(hit.entry._id || hit.entry.id),
+    questionText: hit.entry.questionText,
+    normalizedTopic: hit.entry.normalizedTopic || hit.semantics?.normalizedTopic || 'general_question',
+    category: hit.entry.category || hit.semantics?.category || 'common',
+    contextKey: hit.entry.contextKey || hit.semantics?.contextKey || '',
+    answerText: hit.entry.answerText,
+    jobContextHint: hit.entry.jobContextHint || '',
+    score: hit.score,
+  }));
 }
 
 function extractHintCompany(jobContextHint = '') {

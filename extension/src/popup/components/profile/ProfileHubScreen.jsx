@@ -10,6 +10,7 @@ const PROFILE_TABS = [
 ];
 
 export default function ProfileHubScreen({
+  user = null,
   initialTab = 'profile',
   onBack,
   onUnauthorized,
@@ -75,6 +76,7 @@ export default function ProfileHubScreen({
         />
       ) : (
         <AnswerMemorySection
+          user={user}
           onUnauthorized={onUnauthorized}
           onClearGlobalBanners={onClearGlobalBanners}
         />

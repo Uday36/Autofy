@@ -238,6 +238,7 @@ export function buildDirectAutofillPayload(plan = [], { allowAiAnswers = false }
       expectedType: item.expectedType || item.type || '',
       expectedName: item.expectedName || '',
       expectedLabel: item.expectedLabel || item.label || '',
+      ...(item.sectionHeading ? { sectionHeading: item.sectionHeading } : {}),
       matchSource: item.matchSource || null,
       approved: autoSet.has(item.fieldId),
       value: isAiFill ? item.aiAnswer : item.proposedValue || '',

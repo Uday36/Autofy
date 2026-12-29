@@ -207,7 +207,11 @@ export function buildProfileValueMap(profile) {
   const locationParts = parseLocationParts(safeProfile.personal?.location);
   const skills = collectAllSkills(safeProfile);
   const latestEdu = safeProfile.education?.[0] || {};
-  const latestExp = safeProfile.experience?.[0] || safeProfile.internships?.[0] || {};
+  const expList = Array.isArray(safeProfile.experience) ? safeProfile.experience : [];
+  const currentExp = expList.find((e) => e && e.current === true) || null;
+  const previousExp =
+    expList.find((e) => e && e.current !== true && e !== currentExp) || null;
+  const latestExp = currentExp || expList[0] || safeProfile.internships?.[0] || {};
   const latestInternship = safeProfile.internships?.[0] || {};
 
   return {
@@ -215,6 +219,7 @@ export function buildProfileValueMap(profile) {
     firstName: names.firstName,
     middleName: names.middleName,
     lastName: names.lastName,
+    headline: cleanStr(safeProfile.personal?.headline || safeProfile.headline, 180),
     email: cleanStr(safeProfile.personal?.email, 254),
     phone: cleanStr(safeProfile.personal?.phone, 40),
     location: locationParts.full,
@@ -238,6 +243,10 @@ export function buildProfileValueMap(profile) {
     educationGrade: cleanStr(latestEdu.grade, 40),
     educationSummary: formatEducationSummary(safeProfile.education),
     educationAll: formatAllEducation(safeProfile.education),
+    currentCompany: cleanStr(currentExp?.company, 200),
+    currentTitle: cleanStr(currentExp?.jobTitle, 160),
+    previousCompany: cleanStr(previousExp?.company, 200),
+    previousTitle: cleanStr(previousExp?.jobTitle, 160),
     latestExperienceCompany: cleanStr(latestExp.company, 200),
     latestExperienceTitle: cleanStr(latestExp.jobTitle, 160),
     experienceAll: formatAllExperience(safeProfile.experience, safeProfile.internships),

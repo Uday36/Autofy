@@ -5,6 +5,11 @@ import {
   fetchAnswerMemories,
   updateAnswerMemory,
 } from '../../../services/api.js';
+import {
+  deleteLocalSavedAnswer,
+  getLocalSavedAnswers,
+  updateLocalSavedAnswer,
+} from '../../../services/userAnswersStore.js';
 import Banner from '../ui/Banner.jsx';
 import InlineConfirmDelete from '../ui/InlineConfirmDelete.jsx';
 import LoadingState from '../ui/LoadingState.jsx';
@@ -17,10 +22,13 @@ const SOURCE_LABELS = {
 };
 
 export default function AnswerMemorySection({
+  user = null,
   onUnauthorized,
   onClearGlobalBanners,
 }) {
+  const userId = user?.id || user?._id || '';
   const [items, setItems] = useState([]);
+  const [localItems, setLocalItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
   const [errorMessage, setErrorMessage] = useState('');
@@ -50,10 +58,16 @@ export default function AnswerMemorySection({
         return;
       }
       setItems(res.data?.items || []);
+      if (userId) {
+        const local = await getLocalSavedAnswers(userId);
+        setLocalItems(local);
+      } else {
+        setLocalItems([]);
+      }
     } finally {
       setLoading(false);
     }
-  }, [onUnauthorized]);
+  }, [onUnauthorized, userId]);
 
   useEffect(() => {
     loadMemories();
@@ -122,6 +136,43 @@ export default function AnswerMemorySection({
       setItems((prev) => prev.map((it) => (it.id === id ? res.data.item : it)));
       setEditingId(null);
       setSuccessMessage('Saved answer updated.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSaveLocalEdit = async (id) => {
+    if (!userId) return;
+    setErrorMessage('');
+    setSuccessMessage('');
+    setBusyId(id);
+    try {
+      const res = await updateLocalSavedAnswer(userId, id, {
+        questionText: editQuestion.trim(),
+        answerText: editAnswer.trim(),
+      });
+      if (!res.ok) {
+        setErrorMessage(res.error || 'Could not update local answer.');
+        return;
+      }
+      setLocalItems((prev) => prev.map((it) => (it.id === id ? res.entry : it)));
+      setEditingId(null);
+      setSuccessMessage('Saved answer updated.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteLocal = async (id) => {
+    if (!userId) return;
+    setErrorMessage('');
+    setSuccessMessage('');
+    setBusyId(id);
+    try {
+      await deleteLocalSavedAnswer(userId, id);
+      setLocalItems((prev) => prev.filter((it) => it.id !== id));
+      if (editingId === id) setEditingId(null);
+      setSuccessMessage('Saved answer deleted.');
     } finally {
       setBusyId(null);
     }
@@ -225,14 +276,16 @@ export default function AnswerMemorySection({
 
       {loading ? (
         <LoadingState message="Loading saved answers..." />
-      ) : items.length === 0 ? (
+      ) : items.length === 0 && localItems.length === 0 ? (
         <section className="rounded-xl border border-slate-200 bg-white p-4 text-center">
           <p className="text-xs font-medium text-slate-700">No saved answers yet</p>
           <p className="mt-1 text-[10px] text-slate-500">
-            Check &quot;Save to memory&quot; when answering a question on Fill, or click + Add above.
+            Check &quot;Save to Answer Memory&quot; when answering a question on Fill, or click + Add above.
           </p>
         </section>
       ) : (
+        <div className="space-y-3">
+        {items.length > 0 && (
         <ul className="space-y-2">
           {items.map((item) => {
             const isEditing = editingId === item.id;
@@ -302,7 +355,12 @@ export default function AnswerMemorySection({
                     </p>
                     <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
                       <span className="truncate">
-                        {item.jobContextHint || item.normalizedTopic.replace(/_/g, ' ')}
+                        {item.jobContextHint ||
+                          [item.category, item.contextKey]
+                            .filter(Boolean)
+                            .join(' · ')
+                            .replace(/_/g, ' ') ||
+                          item.normalizedTopic.replace(/_/g, ' ')}
                         {item.usageCount > 0 ? ` · used ${item.usageCount}x` : ''}
                       </span>
                       <div className="flex shrink-0 items-center gap-2">
@@ -328,6 +386,101 @@ export default function AnswerMemorySection({
             );
           })}
         </ul>
+        )}
+
+        {localItems.length > 0 && (
+          <section className="space-y-2">
+            <p className="px-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+              Confirmed form answers ({localItems.length})
+            </p>
+            <ul className="space-y-2">
+              {localItems.map((item) => {
+                const isEditing = editingId === item.id;
+                const isBusy = busyId === item.id;
+                return (
+                  <li
+                    key={item.id}
+                    className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3 text-[11px]"
+                  >
+                    {isEditing ? (
+                      <div className="space-y-1.5">
+                        <input
+                          type="text"
+                          value={editQuestion}
+                          aria-label="Edit local saved question"
+                          onChange={(e) => setEditQuestion(e.target.value)}
+                          className="w-full rounded-md border border-slate-300 px-2 py-1 text-[11px] text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                        />
+                        <textarea
+                          rows={2}
+                          value={editAnswer}
+                          aria-label="Edit local saved answer"
+                          onChange={(e) => setEditAnswer(e.target.value)}
+                          className="w-full resize-none rounded-md border border-slate-300 px-2 py-1 text-[11px] text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                        />
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleSaveLocalEdit(item.id)}
+                            className="flex-1 rounded-md bg-indigo-600 px-2.5 py-1 text-[10px] font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+                          >
+                            {isBusy ? 'Saving...' : 'Save'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setEditingId(null)}
+                            className="rounded-md border border-slate-200 px-2.5 py-1 text-[10px] font-medium text-slate-600 hover:bg-slate-50"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="min-w-0 flex-1 font-medium text-slate-900">
+                            {item.questionText}
+                          </p>
+                          <StatusBadge label="Confirmed" tone="emerald" dot={false} />
+                        </div>
+                        <p className="whitespace-pre-wrap text-[10px] leading-relaxed text-slate-600">
+                          {item.answerText}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-1.5 text-[10px] text-slate-500">
+                          <span className="truncate">
+                            {[item.category, item.contextKey]
+                              .filter(Boolean)
+                              .join(' · ')
+                              .replace(/_/g, ' ') || 'Confirmed locally'}
+                          </span>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => startEdit(item)}
+                              className="rounded font-medium text-indigo-600 hover:text-indigo-700"
+                            >
+                              Edit
+                            </button>
+                            <InlineConfirmDelete
+                              itemName={item.questionText || 'saved answer'}
+                              disabled={isBusy}
+                              busy={isBusy}
+                              onConfirm={() => handleDeleteLocal(item.id)}
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+        </div>
       )}
     </div>
   );

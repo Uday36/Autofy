@@ -164,4 +164,150 @@ test.describe('Autofy MV3 Extension E2E (Chromium — Representative Local Test 
       await page.close();
     }
   });
+
+  test('dynamic repeatable sections: Workable editor_commit, multi-row append, and broken Add safe failure in Chromium', async () => {
+    const hasLocalPermission = await ext.serviceWorker.evaluate(async () =>
+      chrome.permissions.contains({ origins: ['http://127.0.0.1/*'] })
+    );
+    test.skip(
+      !hasLocalPermission,
+      'Autofy uses optional_host_permissions; grant site access on 127.0.0.1 to execute content script.'
+    );
+
+    const RICH_PROFILE = {
+      ...TEST_PROFILE,
+      education: [
+        { institution: 'Oriental College of Technology', degree: 'B.Tech', field: 'Information Technology', startYear: '2022', endYear: '2026' },
+        { institution: 'ABC Higher Secondary School', degree: 'Class XII', field: 'Science', startYear: '2020', endYear: '2022' },
+      ],
+      experience: [
+        { company: 'Company Alpha', jobTitle: 'Frontend Developer', startDate: '2025-01', current: true, responsibilities: ['Built React UI'] },
+        { company: 'Company Beta', jobTitle: 'Software Engineer', startDate: '2023-06', endDate: '2024-12', current: false, responsibilities: ['Express APIs'] },
+        { company: 'Company Gamma', jobTitle: 'Intern', startDate: '2022-05', endDate: '2022-08', current: false, responsibilities: ['QA Testing'] },
+      ],
+    };
+
+    // 1. Workable-style inline editor + Update + disabled + Add + async new editor
+    const wkPage = await ext.context.newPage();
+    await wkPage.goto(`${server.baseUrl}/workable-repeatable`, { waitUntil: 'domcontentloaded' });
+    const wkTabId = await ext.findTabIdByUrlPrefix(`${server.baseUrl}/workable-repeatable`);
+    await ext.injectContentScript(wkTabId);
+
+    // Run Pass 1 (standard scan + autofill with deferRepeatableSections: true) THEN Pass 2 repeatable!
+    const wkScan = await ext.sendToTab(wkTabId, { type: EXTENSION_MESSAGES.DETECTION_SCAN });
+    const wkPlan = buildAutofillPlan({
+      fields: wkScan.fields,
+      profile: RICH_PROFILE,
+      hasUploadedResume: true,
+      deferRepeatableSections: true,
+    });
+    const wkPayload = buildDirectAutofillPayload(wkPlan, { allowAiAnswers: false });
+    await ext.sendToTab(wkTabId, { type: EXTENSION_MESSAGES.AUTOFILL_EXECUTE, items: wkPayload });
+
+    const wkRes = await ext.sendToTab(wkTabId, {
+      type: EXTENSION_MESSAGES.AUTOFILL_FILL_REPEATABLE,
+      profile: RICH_PROFILE,
+    });
+    expect(wkRes.ok).toBe(true);
+    expect(wkRes.summary.entriesAdded).toBe(3); // 1 extra Edu + 2 extra Exp
+    expect(wkRes.summary.entriesFilled).toBe(5); // 2 Edu + 3 Exp
+
+    const eduCards = wkPage.locator('#wk-edu-saved .saved-entry');
+    expect(await eduCards.count()).toBe(2);
+    const eduText0 = await eduCards.nth(0).innerText();
+    const eduText1 = await eduCards.nth(1).innerText();
+    expect(eduText0).toContain('Oriental College of Technology');
+    expect(eduText0).toContain('B.Tech');
+    expect(eduText1).toContain('ABC Higher Secondary School');
+    expect(eduText1).toContain('Class XII');
+    expect(eduText1).not.toContain('Oriental College');
+
+    const expCards = wkPage.locator('#wk-exp-saved .saved-entry');
+    expect(await expCards.count()).toBe(3);
+    expect(await expCards.nth(0).innerText()).toContain('Company Alpha');
+    expect(await expCards.nth(0).innerText()).toContain('Frontend Developer');
+    expect(await expCards.nth(1).innerText()).toContain('Company Beta');
+    expect(await expCards.nth(1).innerText()).toContain('Software Engineer');
+    expect(await expCards.nth(1).innerText()).not.toContain('Company Alpha');
+    expect(await expCards.nth(2).innerText()).toContain('Company Gamma');
+    expect(await expCards.nth(2).innerText()).toContain('Intern');
+    expect(await expCards.nth(2).innerText()).not.toContain('Company Alpha');
+    await wkPage.close();
+
+    // 2. Multi-row append style (+ Add another appends second <fieldset>)
+    const mrPage = await ext.context.newPage();
+    await mrPage.goto(`${server.baseUrl}/multi-row-repeatable`, { waitUntil: 'domcontentloaded' });
+    const mrTabId = await ext.findTabIdByUrlPrefix(`${server.baseUrl}/multi-row-repeatable`);
+    await ext.injectContentScript(mrTabId);
+    const mrRes = await ext.sendToTab(mrTabId, {
+      type: EXTENSION_MESSAGES.AUTOFILL_FILL_REPEATABLE,
+      profile: RICH_PROFILE,
+    });
+    expect(mrRes.ok).toBe(true);
+    expect(mrRes.summary.entriesAdded).toBe(1);
+    expect(mrRes.summary.entriesFilled).toBe(2);
+    expect(await mrPage.inputValue('#mr_s1')).toBe('Oriental College of Technology');
+    expect(await mrPage.inputValue('#mr_d1')).toBe('B.Tech');
+    expect(await mrPage.inputValue('#mr_s2')).toBe('ABC Higher Secondary School');
+    expect(await mrPage.inputValue('#mr_d2')).toBe('Class XII');
+    await mrPage.close();
+
+    // 3. Broken Add button: clicks once only and reports honest partial status
+    const bkPage = await ext.context.newPage();
+    await bkPage.goto(`${server.baseUrl}/broken-add-repeatable`, { waitUntil: 'domcontentloaded' });
+    const bkTabId = await ext.findTabIdByUrlPrefix(`${server.baseUrl}/broken-add-repeatable`);
+    await ext.injectContentScript(bkTabId);
+    const bkRes = await ext.sendToTab(bkTabId, {
+      type: EXTENSION_MESSAGES.AUTOFILL_FILL_REPEATABLE,
+      profile: RICH_PROFILE,
+    });
+    expect(bkRes.ok).toBe(true);
+    expect(bkRes.summary.entriesFilled).toBe(1);
+    expect(bkRes.summary.entriesFailed).toBe(1);
+    expect(bkRes.sections[0].status).toBe('partial');
+    expect(await bkPage.evaluate(() => window.__addClicks)).toBe(1);
+    await bkPage.close();
+  });
+
+  test('job listing delayed JD capture -> Quick Apply highlight -> delayed redirect form detection in Chromium', async () => {
+    const hasLocalPermission = await ext.serviceWorker.evaluate(async () =>
+      chrome.permissions.contains({ origins: ['http://127.0.0.1/*'] })
+    );
+    test.skip(
+      !hasLocalPermission,
+      'Autofy uses optional_host_permissions; grant site access on 127.0.0.1 to execute content script.'
+    );
+
+    const page = await ext.context.newPage();
+    const listingUrl = `${server.baseUrl}/job-listing`;
+    await page.goto(listingUrl, { waitUntil: 'domcontentloaded' });
+    const tabId = await ext.findTabIdByUrlPrefix(listingUrl);
+    await ext.injectContentScript(tabId);
+
+    // Wait for delayed JD to render (120ms in fixture)
+    await page.waitForSelector('#job-description', { timeout: 3000 });
+    const extracted = await ext.sendToTab(tabId, { type: EXTENSION_MESSAGES.JOB_EXTRACT_DETAILS });
+    expect(extracted.ok).toBe(true);
+    expect(extracted.jobTitle).toBe('Software Developer Internship');
+    expect(extracted.companyName).toBe('Boatigo');
+    expect(extracted.workMode).toBe('Remote');
+    expect(extracted.country).toBe('India');
+    expect(extracted.experienceRequirement).toBe('Fresher');
+    expect(extracted.applyButtonLabel).toBe('Quick Apply');
+
+    // Highlight Apply button without clicking it
+    const focusRes = await ext.sendToTab(tabId, { type: EXTENSION_MESSAGES.JOB_FOCUS_APPLY_CONTROL });
+    expect(focusRes.ok).toBe(true);
+    expect(focusRes.label).toBe('Quick Apply');
+    expect(page.url()).toContain('/job-listing'); // Never auto-clicked!
+
+    // User clicks Quick Apply -> "Please Wait" spinner -> delayed form mounts
+    await page.click('#quick-apply-btn');
+    await page.waitForSelector('#delayed-form', { timeout: 4000 });
+    await ext.injectContentScript(tabId);
+    const formScan = await ext.sendToTab(tabId, { type: EXTENSION_MESSAGES.DETECTION_SCAN });
+    expect(formScan.ok).toBe(true);
+    expect(formScan.fields.length).toBeGreaterThanOrEqual(3);
+    await page.close();
+  });
 });

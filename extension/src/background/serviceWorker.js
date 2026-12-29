@@ -9,6 +9,10 @@ import {
   openSidePanel,
 } from '../services/sidePanel.js';
 import { clearTabState, saveTabState } from '../services/tabStateStore.js';
+import {
+  clearJobContextForTab,
+  linkOpenerTabContext,
+} from '../services/jobContextStore.js';
 
 function initializeServiceWorker() {
   configureTrustedStorageAccess();
@@ -79,9 +83,18 @@ if (chrome.tabs?.onUpdated?.addListener) {
   });
 }
 
+if (chrome.tabs?.onCreated?.addListener) {
+  chrome.tabs.onCreated.addListener((tab) => {
+    if (Number.isInteger(tab?.id) && Number.isInteger(tab?.openerTabId)) {
+      linkOpenerTabContext(tab.id, tab.openerTabId).catch(() => {});
+    }
+  });
+}
+
 if (chrome.tabs?.onRemoved?.addListener) {
   chrome.tabs.onRemoved.addListener((tabId) => {
     clearTabState(tabId).catch(() => {});
+    clearJobContextForTab(tabId).catch(() => {});
     broadcastTabContextChanged({
       changeKind: 'removed',
       tabId,

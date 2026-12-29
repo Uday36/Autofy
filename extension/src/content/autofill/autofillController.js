@@ -265,9 +265,21 @@ export function createAutofillController({
   settleMs = 20,
   confirmDelayMs,
   waitFn,
+  onProgress = null,
+  onFieldVerified = null,
 } = {}) {
   let running = false;
   let stopRequested = false;
+
+  const emitProgress = (payload) => {
+    if (typeof onProgress === 'function') {
+      try {
+        onProgress(payload);
+      } catch {
+        // Never allow UI progress observers to abort filling.
+      }
+    }
+  };
 
   return {
     isRunning() {
@@ -300,11 +312,62 @@ export function createAutofillController({
         stoppedEarly: false,
       };
 
+      const uniqueItems = [];
+      const seenInitIds = new Set();
+      for (const it of approvedItems) {
+        if (it?.fieldId && !seenInitIds.has(it.fieldId)) {
+          seenInitIds.add(it.fieldId);
+          uniqueItems.push(it);
+        }
+      }
+      const uniqueCount = uniqueItems.length;
+      const tileStatusMap = new Map(
+        uniqueItems.map((it) => [
+          it.fieldId,
+          {
+            fieldId: it.fieldId,
+            kind:
+              it.matchSource === 'resume_upload' || it.expectedType === 'file'
+                ? 'file'
+                : it.matchSource === 'open_ended_question'
+                  ? 'ai'
+                  : 'field',
+            status: 'pending',
+          },
+        ])
+      );
+      const setTileStatus = (fieldId, status) => {
+        const entry = tileStatusMap.get(fieldId);
+        if (entry) entry.status = status;
+      };
+      let processedCount = 0;
+
+      const snapshotProgress = (stage, currentItem = null) => {
+        const unresolved = summary.manualActionRequired + summary.failedVerification;
+        return {
+          stage,
+          total: uniqueCount,
+          currentIndex: processedCount,
+          currentLabel: currentItem?.label || '',
+          sectionHeading: currentItem?.sectionHeading || '',
+          filled: summary.filled,
+          alreadyPopulated: summary.alreadyPopulated,
+          unresolved,
+          skipped: summary.skipped,
+          pending: Math.max(0, uniqueCount - processedCount),
+          stoppedEarly: summary.stoppedEarly,
+          statuses: Array.from(tileStatusMap.values()).slice(0, 60),
+        };
+      };
+
+      emitProgress(snapshotProgress('filling', approvedItems[0] || null));
+
       try {
         for (const item of approvedItems) {
           if (stopRequested) {
             summary.stoppedEarly = true;
             summary.skipped += 1;
+            processedCount += 1;
             results.push({
               fieldId: item.fieldId,
               label: item.label || item.fieldId,
@@ -323,6 +386,13 @@ export function createAutofillController({
 
           if (!item.approved) {
             summary.skipped += 1;
+            processedCount += 1;
+            const isManualHint =
+              item.matchSource === 'manual_only_question' ||
+              item.matchSource === 'legal_declaration' ||
+              item.matchSource === 'resume_upload' ||
+              item.expectedType === 'file';
+            setTileStatus(item.fieldId, isManualHint ? 'needs_input' : 'skipped');
             results.push({
               fieldId: item.fieldId,
               label: item.label || item.fieldId,
@@ -331,11 +401,20 @@ export function createAutofillController({
               verified: false,
               reason: item.reason || 'Not approved by user.',
             });
+            emitProgress(snapshotProgress('filling', item));
             continue;
           }
 
+          setTileStatus(item.fieldId, 'active');
+          emitProgress({
+            ...snapshotProgress('filling', item),
+            currentIndex: Math.min(uniqueCount, processedCount + 1),
+          });
+
           if (isUnstableLocatorId(item.fieldId)) {
             summary.manualActionRequired += 1;
+            processedCount += 1;
+            setTileStatus(item.fieldId, 'needs_input');
             results.push({
               fieldId: item.fieldId,
               label: item.label || item.fieldId,
@@ -344,12 +423,15 @@ export function createAutofillController({
               verified: false,
               reason: 'Field has no stable identifier and must be filled manually to avoid targeting the wrong input.',
             });
+            emitProgress(snapshotProgress('filling', item));
             continue;
           }
 
           const el = resolveElement(item.fieldId, doc, { expectedType: item.expectedType || '' });
           if (!el) {
             summary.failedVerification += 1;
+            processedCount += 1;
+            setTileStatus(item.fieldId, 'needs_input');
             results.push({
               fieldId: item.fieldId,
               label: item.label || item.fieldId,
@@ -358,6 +440,7 @@ export function createAutofillController({
               verified: false,
               reason: 'Field could not be found on the page.',
             });
+            emitProgress(snapshotProgress('filling', item));
             continue;
           }
 
@@ -381,6 +464,8 @@ export function createAutofillController({
             : verifyElementIdentity(el, item, inputType, label);
           if (!identityCheck.ok) {
             summary.failedVerification += 1;
+            processedCount += 1;
+            setTileStatus(item.fieldId, 'needs_input');
             results.push({
               fieldId: item.fieldId,
               label: label || item.label,
@@ -389,11 +474,14 @@ export function createAutofillController({
               verified: false,
               reason: identityCheck.reason,
             });
+            emitProgress(snapshotProgress('filling', item));
             continue;
           }
 
           if (inputType === 'file') {
             summary.manualActionRequired += 1;
+            processedCount += 1;
+            setTileStatus(item.fieldId, 'needs_input');
             results.push({
               fieldId: item.fieldId,
               label: label || item.label,
@@ -402,12 +490,15 @@ export function createAutofillController({
               verified: false,
               reason: 'Select your resume file manually.',
             });
+            emitProgress(snapshotProgress('filling', item));
             continue;
           }
 
           // Re-check sensitivity & editability immediately before writing.
           if (isSensitiveField(el, label) || !isEditableLiveElement(el)) {
             summary.skipped += 1;
+            processedCount += 1;
+            setTileStatus(item.fieldId, 'skipped');
             results.push({
               fieldId: item.fieldId,
               label: label || item.label,
@@ -416,6 +507,7 @@ export function createAutofillController({
               verified: false,
               reason: 'Field is sensitive, hidden, disabled, or read-only.',
             });
+            emitProgress(snapshotProgress('filling', item));
             continue;
           }
 
@@ -426,6 +518,8 @@ export function createAutofillController({
             )
           ) {
             summary.manualActionRequired += 1;
+            processedCount += 1;
+            setTileStatus(item.fieldId, 'needs_input');
             results.push({
               fieldId: item.fieldId,
               label: label || item.label,
@@ -434,12 +528,15 @@ export function createAutofillController({
               verified: false,
               reason: 'Legal agreements and declarations must be checked manually.',
             });
+            emitProgress(snapshotProgress('filling', item));
             continue;
           }
 
           const desiredValue = String(item.value ?? '').trim();
           if (!desiredValue) {
             summary.skipped += 1;
+            processedCount += 1;
+            setTileStatus(item.fieldId, 'skipped');
             results.push({
               fieldId: item.fieldId,
               label: label || item.label,
@@ -448,6 +545,7 @@ export function createAutofillController({
               verified: false,
               reason: 'No value provided.',
             });
+            emitProgress(snapshotProgress('filling', item));
             continue;
           }
 
@@ -460,6 +558,8 @@ export function createAutofillController({
             const countryCheck = checkPhoneCountryCodeMatch(desiredValue, countryCodeInfo);
             if (!countryCheck.ok) {
               summary.manualActionRequired += 1;
+              processedCount += 1;
+              setTileStatus(item.fieldId, 'needs_input');
               results.push({
                 fieldId: item.fieldId,
                 label: label || item.label,
@@ -468,6 +568,7 @@ export function createAutofillController({
                 verified: false,
                 reason: countryCheck.reason,
               });
+              emitProgress(snapshotProgress('filling', item));
               continue;
             }
           }
@@ -485,6 +586,8 @@ export function createAutofillController({
 
               if (isExactMatch) {
                 summary.alreadyPopulated += 1;
+                processedCount += 1;
+                setTileStatus(item.fieldId, 'filled');
                 results.push({
                   fieldId: item.fieldId,
                   label: label || item.label,
@@ -495,10 +598,13 @@ export function createAutofillController({
                     ? 'Phone number already matches your profile (normalized format).'
                     : 'Field already has this value.',
                 });
+                emitProgress(snapshotProgress('filling', item));
                 continue;
               }
               if (!item.allowOverwrite) {
                 summary.skipped += 1;
+                processedCount += 1;
+                setTileStatus(item.fieldId, 'skipped');
                 results.push({
                   fieldId: item.fieldId,
                   label: label || item.label,
@@ -507,6 +613,7 @@ export function createAutofillController({
                   verified: false,
                   reason: 'Skipped to preserve existing user-entered value.',
                 });
+                emitProgress(snapshotProgress('filling', item));
                 continue;
               }
             }
@@ -521,6 +628,8 @@ export function createAutofillController({
 
             if (matchesIntended) {
               summary.alreadyPopulated += 1;
+              processedCount += 1;
+              setTileStatus(item.fieldId, 'filled');
               results.push({
                 fieldId: item.fieldId,
                 label: label || item.label,
@@ -531,6 +640,8 @@ export function createAutofillController({
               });
             } else {
               summary.manualActionRequired += 1;
+              processedCount += 1;
+              setTileStatus(item.fieldId, 'needs_input');
               results.push({
                 fieldId: item.fieldId,
                 label: label || item.label,
@@ -541,6 +652,7 @@ export function createAutofillController({
                   'Existing selection differs from or cannot be verified against the intended value. Review manually.',
               });
             }
+            emitProgress(snapshotProgress('filling', item));
             continue;
           }
 
@@ -552,6 +664,8 @@ export function createAutofillController({
           });
 
           if (!fillAttempt.applied) {
+            processedCount += 1;
+            setTileStatus(item.fieldId, 'needs_input');
             if (fillAttempt.manualRequired) {
               summary.manualActionRequired += 1;
               results.push({
@@ -573,6 +687,7 @@ export function createAutofillController({
                 reason: fillAttempt.reason,
               });
             }
+            emitProgress(snapshotProgress('filling', item));
             continue;
           }
 
@@ -628,9 +743,11 @@ export function createAutofillController({
             }
           }
 
+          processedCount += 1;
           if (verification.stoppedEarly) {
             summary.stoppedEarly = true;
             summary.failedVerification += 1;
+            setTileStatus(item.fieldId, 'needs_input');
             results.push({
               fieldId: item.fieldId,
               label: label || item.label,
@@ -641,6 +758,7 @@ export function createAutofillController({
             });
           } else if (verification.verified && fillAttempt.alreadySelected) {
             summary.alreadyPopulated += 1;
+            setTileStatus(item.fieldId, item.matchSource === 'open_ended_question' ? 'ai' : 'filled');
             results.push({
               fieldId: item.fieldId,
               label: label || item.label,
@@ -651,6 +769,14 @@ export function createAutofillController({
             });
           } else if (verification.verified) {
             summary.filled += 1;
+            setTileStatus(item.fieldId, item.matchSource === 'open_ended_question' ? 'ai' : 'filled');
+            if (typeof onFieldVerified === 'function') {
+              try {
+                onFieldVerified(el, item);
+              } catch {
+                // Never break autofill on visual highlight failures.
+              }
+            }
             results.push({
               fieldId: item.fieldId,
               label: label || item.label,
@@ -663,6 +789,7 @@ export function createAutofillController({
             });
           } else {
             summary.failedVerification += 1;
+            setTileStatus(item.fieldId, 'needs_input');
             results.push({
               fieldId: item.fieldId,
               label: label || item.label,
@@ -672,8 +799,10 @@ export function createAutofillController({
               reason: verification.reason,
             });
           }
+          emitProgress(snapshotProgress('filling', item));
         }
 
+        emitProgress(snapshotProgress(summary.stoppedEarly ? 'stopped' : 'completed', null));
         return { ok: true, summary, results };
       } finally {
         running = false;

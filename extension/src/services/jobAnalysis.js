@@ -9,6 +9,24 @@ function getChromeApi(overrideChrome) {
  * Extracts job description text and available metadata from the active tab on user request.
  * Reuses the existing activeTab + scripting content script injection flow.
  */
+export async function focusApplyControlOnTab(tabId, { chromeApi = getChromeApi() } = {}) {
+  if (!chromeApi?.tabs || !tabId) {
+    return { ok: false, error: 'Active tab is unavailable.' };
+  }
+  const injected = await ensureContentScript(tabId, { chromeApi });
+  if (!injected.ok) return injected;
+  try {
+    const response = await chromeApi.tabs.sendMessage(tabId, {
+      type: EXTENSION_MESSAGES.JOB_FOCUS_APPLY_CONTROL,
+    });
+    return response?.ok
+      ? { ok: true, label: response.label || 'Apply' }
+      : { ok: false, error: response?.error || 'Apply button not found.' };
+  } catch {
+    return { ok: false, error: 'Could not reach the active page.' };
+  }
+}
+
 export async function extractJobFromActiveTab({ chromeApi = getChromeApi() } = {}) {
   if (!chromeApi?.tabs || typeof chromeApi.tabs.query !== 'function') {
     return {

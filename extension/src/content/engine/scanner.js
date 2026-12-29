@@ -15,6 +15,10 @@ import {
 import { cleanSafeText, resolveFieldLabel } from './labelResolver.js';
 import { getNormalizedInputType, isSensitiveField } from './sensitivityFilter.js';
 import { detectFormStep } from '../multipage/stepDetector.js';
+import {
+  discoverRepeatableSections,
+  isElementInsideRepeatableSection,
+} from '../repeatable/repeatableSectionEngine.js';
 
 export { collectElementsAcrossRoots };
 
@@ -731,6 +735,7 @@ export function scanDocumentForms({
   const isGoogleForms =
     adapterId === 'google-forms' || isGoogleFormsUrl(effectiveUrl) || isInsideGoogleFormsDom(doc);
   const handledAriaWidgets = new WeakSet();
+  const repeatableSections = isGoogleForms ? [] : discoverRepeatableSections(doc, win);
 
   const seenElements = new WeakSet();
   const seenById = new Map();
@@ -847,6 +852,7 @@ export function scanDocumentForms({
     const isAutofillHelperFile =
       inputType === 'file' && AUTOFILL_HELPER_FILE_REGEX.test(`${label} ${description} ${sectionHeading}`);
 
+    const insideRepeatableSection = isElementInsideRepeatableSection(el, repeatableSections);
     const fieldEntry = {
       id,
       label,
@@ -858,6 +864,7 @@ export function scanDocumentForms({
       confidence,
       detectionMethod: method,
       editable: true,
+      ...(insideRepeatableSection ? { insideRepeatableSection: true } : {}),
       ...(isAutofillHelperFile ? { isAutofillHelperFile: true } : {}),
       ...(selectOptions.length > 0 ? { options: selectOptions } : {}),
       ...(description ? { description } : {}),
@@ -1144,11 +1151,14 @@ export function scanDocumentForms({
   });
 
   const categories = {};
+  const sectionsSet = new Set();
   let requiredCount = 0;
   for (const field of fields) {
     categories[field.category] = (categories[field.category] || 0) + 1;
     if (field.required) requiredCount += 1;
+    if (field.sectionHeading) sectionsSet.add(field.sectionHeading);
   }
+  const sectionsDetected = Array.from(sectionsSet).slice(0, 20);
 
   return {
     ok: true,
@@ -1160,6 +1170,7 @@ export function scanDocumentForms({
     companyName: metadata.companyName,
     jobTitle: metadata.jobTitle,
     stepInfo,
+    sectionsDetected,
     unsupportedFields,
     unsupportedSummary,
     fields,
@@ -1172,6 +1183,58 @@ export function scanDocumentForms({
     },
     scannedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Safely discovers lazy-loaded or collapsed application form sections ONLY when
+ * explicitly requested by the user starting Fill Application.
+ *
+ * Strictly safe:
+ * - Expands only native closed `<details>` elements containing form inputs (never clicks arbitrary buttons or Submit/Next).
+ * - Steps gently through the scrollable document to reveal IntersectionObserver-gated lazy inputs, then restores scroll position.
+ */
+export async function expandAndDiscoverFormSections({
+  doc = globalThis.document,
+  win = globalThis.window,
+  waitFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  maxSteps = 4,
+} = {}) {
+  const expandedCount = { value: 0 };
+  try {
+    const detailsNodes = doc?.querySelectorAll?.('details:not([open])') || [];
+    for (const det of Array.from(detailsNodes).slice(0, 12)) {
+      if (det.querySelector?.('input, textarea, select')) {
+        det.open = true;
+        expandedCount.value += 1;
+      }
+    }
+  } catch {
+    // Ignore read-only DOM nodes.
+  }
+
+  const startY = Number(win?.scrollY ?? 0);
+  const scrollHeight = Number(doc?.documentElement?.scrollHeight || doc?.body?.scrollHeight || 0);
+  const viewH = Number(win?.innerHeight || 800);
+  if (typeof win?.scrollTo === 'function' && scrollHeight > viewH * 1.4) {
+    const steps = Math.min(maxSteps, Math.ceil(scrollHeight / Math.max(viewH, 600)));
+    for (let i = 1; i <= steps; i += 1) {
+      const targetY = Math.min(scrollHeight - viewH, Math.round((scrollHeight / steps) * i));
+      try {
+        win.scrollTo({ top: targetY, behavior: 'instant' });
+      } catch {
+        win.scrollTo(0, targetY);
+      }
+      await waitFn(90);
+    }
+    try {
+      win.scrollTo({ top: startY, behavior: 'instant' });
+    } catch {
+      win.scrollTo(0, startY);
+    }
+    await waitFn(60);
+  }
+
+  return { expandedDetails: expandedCount.value };
 }
 
 const AUTOFILL_HELPER_FILE_REGEX =
