@@ -77,21 +77,65 @@ function wrapTextToLines(text, maxWidth, fontSize, isBold = false) {
   return lines;
 }
 
-function sanitizePdfFileName(title) {
-  const stem = normalizePdfText(title || 'Autofy_Optimized_Resume')
-    .replace(/[^a-zA-Z0-9._ -]/g, '')
-    .replace(/\s+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_|_$/g, '')
-    .slice(0, 80);
-  return `${stem || 'Autofy_Optimized_Resume'}.pdf`;
+const FORBIDDEN_FILENAME_TOKENS = new Set([
+  'autofy',
+  'ai',
+  'optimized',
+  'optimised',
+  'tailored',
+  'customized',
+  'customised',
+  'generated',
+  'fillo',
+]);
+
+function toCleanFileSegment(raw, maxLen = 40) {
+  return normalizePdfText(raw || '')
+    .replace(/[^a-zA-Z0-9\s_-]/g, ' ')
+    .split(/[\s_-]+/)
+    .filter((token) => token && !FORBIDDEN_FILENAME_TOKENS.has(token.toLowerCase()))
+    .join('_')
+    .slice(0, maxLen)
+    .replace(/^_+|_+$/g, '');
+}
+
+/**
+ * Generates a natural, employer-facing PDF filename with NO AI, optimization,
+ * tailoring, or Autofy branding labels (e.g. `Uday_Sahu_Frontend_Developer.pdf`).
+ */
+export function buildProfessionalDocumentFileName({
+  fullName = '',
+  jobTitle = '',
+  kind = 'resume',
+} = {}) {
+  const cleanName = toCleanFileSegment(fullName, 36);
+  const cleanRole = toCleanFileSegment(jobTitle, 36);
+
+  if (kind === 'cover_letter') {
+    const parts = [cleanName, 'Cover_Letter', cleanRole].filter(Boolean);
+    const stem = parts.join('_').slice(0, 80).replace(/^_+|_+$/g, '');
+    return `${stem || 'Cover_Letter'}.pdf`;
+  }
+
+  const parts = [cleanName, cleanRole || 'Resume'].filter(Boolean);
+  const stem = parts.join('_').slice(0, 80).replace(/^_+|_+$/g, '');
+  return `${stem || 'Resume'}.pdf`;
+}
+
+function sanitizePdfFileName(title, fallback = 'Resume') {
+  const cleaned = toCleanFileSegment(String(title || '').replace(/\.pdf$/i, ''), 80);
+  return `${cleaned || fallback}.pdf`;
 }
 
 /**
  * Generates a standards-compliant, single-column, selectable-text, ATS-friendly
- * PDF 1.4 document with zero external dependencies.
+ * PDF 1.4 document with zero external dependencies and no AI/branding labels.
  */
-export function generateOptimizedResumePdf({ resumeContent = {}, title = 'Optimized Resume' } = {}) {
+export function generateOptimizedResumePdf({
+  resumeContent = {},
+  title = 'Resume',
+  fileName = '',
+} = {}) {
   const pages = [];
   let currentOps = [];
   let y = PAGE_HEIGHT - MARGIN_TOP;
@@ -296,10 +340,13 @@ export function generateOptimizedResumePdf({ resumeContent = {}, title = 'Optimi
 
   commitPage();
   if (pages.length === 0) {
-    pages.push('BT /F1 10 Tf 50 720 Td (Optimized Resume) Tj ET');
+    pages.push('BT /F1 10 Tf 50 720 Td (Resume) Tj ET');
   }
 
-  return assemblePdfDocument(pages, sanitizePdfFileName(title));
+  const resolvedFileName = fileName
+    ? sanitizePdfFileName(fileName, 'Resume')
+    : sanitizePdfFileName(title, 'Resume');
+  return assemblePdfDocument(pages, resolvedFileName);
 }
 
 function assemblePdfDocument(pages, fileName) {
@@ -370,7 +417,11 @@ function assemblePdfDocument(pages, fileName) {
  * Generates a clean, ATS-friendly, selectable-text PDF 1.4 cover letter
  * using standard Helvetica / Helvetica-Bold Type 1 fonts (zero external dependencies).
  */
-export function generateCoverLetterPdf({ letterContent = {}, title = 'Cover Letter' } = {}) {
+export function generateCoverLetterPdf({
+  letterContent = {},
+  title = 'Cover Letter',
+  fileName = '',
+} = {}) {
   const pages = [];
   let currentOps = [];
   let y = PAGE_HEIGHT - MARGIN_TOP;
@@ -480,5 +531,8 @@ export function generateCoverLetterPdf({ letterContent = {}, title = 'Cover Lett
     pages.push('BT /F1 10 Tf 50 720 Td (Cover Letter) Tj ET');
   }
 
-  return assemblePdfDocument(pages, sanitizePdfFileName(title || 'Autofy_Cover_Letter'));
+  const resolvedFileName = fileName
+    ? sanitizePdfFileName(fileName, 'Cover_Letter')
+    : sanitizePdfFileName(title || 'Cover_Letter', 'Cover_Letter');
+  return assemblePdfDocument(pages, resolvedFileName);
 }

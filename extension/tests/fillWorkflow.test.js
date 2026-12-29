@@ -293,7 +293,7 @@ describe('Priority 2 & 3 validation, auto-scan & minimal popup wiring', () => {
     const manifest = JSON.parse(fs.readFileSync(path.resolve(extensionRoot, 'public/manifest.json'), 'utf8'));
 
     assert.match(appSrc, /useState\('fill'\)/);
-    assert.match(navSrc, /grid-cols-4/);
+    assert.match(navSrc, /grid-cols-2/);
     assert.match(profileHubSrc, /AnswerMemorySection/);
     assert.equal(/^export\s+(?:async\s+)?function\s+generateApplicationAnswers\s*\(/m.test(apiSrc), true);
     assert.equal(/^export\s+(?:async\s+)?function\s+fetchAnswerMemories\s*\(/m.test(apiSrc), true);

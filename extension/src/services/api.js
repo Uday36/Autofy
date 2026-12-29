@@ -547,7 +547,7 @@ export function updateOptimizedResume(id, patch) {
 export function downloadOptimizedResumePdf(id) {
   return authenticatedDownloadBlob(
     `${API_PATHS.OPTIMIZED_RESUMES}/${encodeURIComponent(id)}/download`,
-    'Autofy_Optimized_Resume.pdf'
+    'Resume.pdf'
   );
 }
 
@@ -603,7 +603,7 @@ export function updateCoverLetter(id, patch) {
 export function downloadCoverLetterPdf(id) {
   return authenticatedDownloadBlob(
     `${API_PATHS.COVER_LETTERS}/${encodeURIComponent(id)}/download`,
-    'Autofy_Cover_Letter.pdf'
+    'Cover_Letter.pdf'
   );
 }
 

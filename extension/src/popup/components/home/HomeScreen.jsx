@@ -1,513 +1,190 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BROWSER_DISCOVERY_PORTALS } from '../../../content/discovery/portalExtractor.js';
-import {
-  checkJobsAvailability,
-  discoverJobs,
-} from '../../../services/api.js';
-import {
-  loadBrowserDiscoveryState,
-  runBrowserDiscovery,
-  saveBrowserDiscoveryState,
-} from '../../../services/browserDiscoveryAgent.js';
-import {
-  APPLICATION_STATUS,
-  APPLICATION_WORKFLOWS,
-  buildApplicationRecord,
-  getApplicationHistory,
-  saveApplicationRecord,
-} from '../../../services/applicationHistory.js';
+import { useCallback, useEffect, useState } from 'react';
+import { getActivePageDetectionResults, runActivePageScan } from '../../../services/formDetection.js';
+import { extractJobFromActiveTab } from '../../../services/jobAnalysis.js';
 import { getActivePageContext } from '../../../services/pageContext.js';
-import {
-  getHiddenJobKeys,
-  getSavedJobs,
-  hideJob,
-  isJobSaved,
-  toggleSavedJob,
-} from '../../../services/savedJobsStore.js';
-import {
-  buildFeedFooterText,
-  formatCompanySubtitle,
-  getCompanyAvatarTheme,
-  partitionClosingSoon,
-} from '../../utils/homeFeedHelpers.js';
+import { isDetectedApplicationForm } from '../../utils/fillWorkflow.js';
 import Banner from '../ui/Banner.jsx';
-import {
-  IconClipboard,
-  IconClock,
-  IconSearch,
-} from '../ui/Icons.jsx';
-import { CompactJobCard, TopMatchCard } from './JobCard.jsx';
+import { IconFormDoc, IconSparkles } from '../ui/Icons.jsx';
 
-const FEED_TABS = [
-  { id: 'for_you', label: 'For you' },
-  { id: 'closing_soon', label: 'Closing' },
-  { id: 'saved', label: 'Saved' },
-];
-
-const INITIAL_FILTERS = {
-  location: '',
-  workMode: 'all',
-  experienceLevel: 'all',
-  jobType: 'all',
-  postedWithinDays: 0,
-};
-
+/**
+ * Default Home Screen = Fill Application.
+ *
+ * Strictly focused on starting a job application in one of two clear modes:
+ * 1. Tailor to Fill — analyzes the current job description and lets the user choose
+ *    between optimizing a separate job-specific resume or continuing without optimization.
+ * 2. Fill Application — fills using the original uploaded resume, profile, and Answer Memory.
+ *
+ * All job discovery & job listings live exclusively inside Auto Apply.
+ */
 export default function HomeScreen({
-  user,
   resume = null,
-  profile = null,
-  onOpenJobInFill,
-  onPasteJobDescription,
-  onOpenAutoApply,
+  onStartTailorToFill,
+  onStartFillApplication,
+  onChangeResume,
   onRequestSiteAccess,
-  onUnauthorized,
   onClearGlobalBanners,
 }) {
-  const userId = user?.id || user?._id || '';
-
-  const [activeTab, setActiveTab] = useState('for_you');
-  const [searchText, setSearchText] = useState('');
-  const [filters, setFilters] = useState(INITIAL_FILTERS);
-  const [showFilters, setShowFilters] = useState(false);
-  const [pausedDiscovery, setPausedDiscovery] = useState(null);
-  const [resumingDiscovery, setResumingDiscovery] = useState(false);
-
   const [pageStatus, setPageStatus] = useState({
     checking: true,
-    hasJob: false,
     permissionRequired: false,
+    hasForm: false,
+    hasJob: false,
     title: '',
     company: '',
+    location: '',
+    workMode: '',
   });
-
-  const [jobs, setJobs] = useState([]);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [totalFound, setTotalFound] = useState(0);
-  const [totalAvailable, setTotalAvailable] = useState(0);
-  const [categoryCounts, setCategoryCounts] = useState(null);
-  const [savedJobs, setSavedJobs] = useState([]);
-  const [savedStatuses, setSavedStatuses] = useState({});
-  const [hiddenKeys, setHiddenKeys] = useState([]);
-  const [recentApp, setRecentApp] = useState(null);
-  const [openedUrls, setOpenedUrls] = useState(new Set());
-  const [showAllClosing, setShowAllClosing] = useState(false);
-
-  const [loadingJobs, setLoadingJobs] = useState(true);
+  const [busyMode, setBusyMode] = useState(null); // 'tailor' | 'fill' | null
   const [errorMessage, setErrorMessage] = useState('');
-  const [infoMessage, setInfoMessage] = useState('');
 
-  const inspectActiveTab = useCallback(async () => {
+  const inspectCurrentPage = useCallback(async () => {
     try {
       const ctx = await getActivePageContext();
       if (!ctx || ctx.pageType === 'permission_required') {
         setPageStatus({
           checking: false,
-          hasJob: false,
           permissionRequired: ctx?.pageType === 'permission_required',
+          hasForm: false,
+          hasJob: false,
           title: '',
           company: '',
+          location: '',
+          workMode: '',
         });
         return;
       }
+      if (ctx.pageType !== 'web') {
+        setPageStatus({
+          checking: false,
+          permissionRequired: false,
+          hasForm: false,
+          hasJob: false,
+          title: '',
+          company: '',
+          location: '',
+          workMode: '',
+        });
+        return;
+      }
+
+      const [detRes, jobRes] = await Promise.all([
+        getActivePageDetectionResults().catch(() => null),
+        extractJobFromActiveTab().catch(() => null),
+      ]);
+
+      const detected = detRes?.ok ? detRes.result : null;
+      const hasForm = isDetectedApplicationForm(detected);
+      const hasJob = Boolean(
+        jobRes?.ok &&
+          (jobRes.pageKind === 'job_detail' ||
+            (jobRes.jobTitle && (jobRes.jobDescription || '').length >= 80))
+      );
+
       setPageStatus({
         checking: false,
-        hasJob: false,
         permissionRequired: false,
-        title: '',
-        company: '',
+        hasForm,
+        hasJob,
+        title: jobRes?.jobTitle || detected?.jobTitle || '',
+        company: jobRes?.companyName || detected?.companyName || '',
+        location: jobRes?.location || '',
+        workMode: jobRes?.workMode || '',
       });
     } catch {
       setPageStatus({
         checking: false,
-        hasJob: false,
         permissionRequired: false,
+        hasForm: false,
+        hasJob: false,
         title: '',
         company: '',
+        location: '',
+        workMode: '',
       });
     }
   }, []);
 
-  const loadJobs = useCallback(
-    async ({
-      query = '',
-      tab = 'for_you',
-      activeFilters = INITIAL_FILTERS,
-      nextPage = 1,
-      append = false,
-    } = {}) => {
-      if (tab === 'saved') return;
-      if (append) {
-        setLoadingMore(true);
-      } else {
-        setLoadingJobs(true);
-      }
-      setErrorMessage('');
-      try {
-        const res = await discoverJobs({
-          query: String(query || '').trim(),
-          location: activeFilters.location.trim(),
-          workMode: activeFilters.workMode,
-          experienceLevel: activeFilters.experienceLevel,
-          jobType: activeFilters.jobType,
-          postedWithinDays: Number(activeFilters.postedWithinDays) || 0,
-          tab,
-          page: nextPage,
-          limit: 40,
-        });
-        if (!res.ok) {
-          if (res.status === 401 && onUnauthorized) {
-            onUnauthorized(res.error);
-            return;
-          }
-          setErrorMessage(res.error || 'Could not load jobs right now.');
-          if (!append) {
-            setJobs([]);
-            setTotalFound(0);
-            setTotalAvailable(0);
-            setHasMore(false);
-          }
-          return;
-        }
-        const incoming = Array.isArray(res.data?.jobs) ? res.data.jobs : [];
-        setJobs((prev) => {
-          if (!append) return incoming;
-          const seen = new Set(prev.map((j) => j.id || j.url));
-          return [...prev, ...incoming.filter((j) => !seen.has(j.id || j.url))];
-        });
-        setPage(Number(res.data?.page) || nextPage);
-        setHasMore(Boolean(res.data?.hasMore));
-        setTotalFound(Number(res.data?.totalFound) || incoming.length);
-        setTotalAvailable(
-          Number(res.data?.totalAvailable) || Number(res.data?.totalFound) || incoming.length
-        );
-        if (res.data?.categoryCounts) {
-          setCategoryCounts(res.data.categoryCounts);
-        }
-      } finally {
-        setLoadingJobs(false);
-        setLoadingMore(false);
-      }
-    },
-    [onUnauthorized]
-  );
-
   useEffect(() => {
-    inspectActiveTab();
-    loadJobs({ query: '', tab: 'for_you', activeFilters: INITIAL_FILTERS });
-    if (userId) {
-      Promise.all([
-        getSavedJobs(userId),
-        getHiddenJobKeys(userId),
-        getApplicationHistory(userId, { workflow: APPLICATION_WORKFLOWS.FILL_ASSISTED }),
-        loadBrowserDiscoveryState(userId),
-      ]).then(([saved, hidden, history, discoveryState]) => {
-        setSavedJobs(saved);
-        setHiddenKeys(hidden);
-        const list = Array.isArray(history) ? history : [];
-        setRecentApp(list[0] || null);
-        setOpenedUrls(
-          new Set(list.map((h) => String(h.url || '').toLowerCase()).filter(Boolean))
-        );
-        if (discoveryState?.status === 'paused' && discoveryState?.currentPortalId) {
-          setPausedDiscovery(discoveryState);
-        }
-      });
-    }
-  }, [inspectActiveTab, loadJobs, userId]);
+    inspectCurrentPage();
+  }, [inspectCurrentPage]);
 
-  // Check real availability of Saved Jobs when user opens the Saved tab.
-  useEffect(() => {
-    if (activeTab !== 'saved' || savedJobs.length === 0) return;
-    const urls = savedJobs.map((j) => j.url).filter((u) => /^https?:\/\//i.test(u || '')).slice(0, 15);
-    if (urls.length === 0) return;
-    checkJobsAvailability(urls)
-      .then((res) => {
-        if (!res?.ok || !Array.isArray(res.data?.results)) return;
-        const map = {};
-        for (const item of res.data.results) {
-          if (item?.url && item?.status) {
-            map[item.url.toLowerCase()] = item.status;
-          }
-        }
-        setSavedStatuses(map);
-      })
-      .catch(() => {});
-  }, [activeTab, savedJobs]);
-
-  const handlePasteText = useCallback(
-    (rawText) => {
-      const cleaned = String(rawText || '').trim();
-      if (!cleaned) return;
-      if (cleaned.length >= 60) {
-        if (onPasteJobDescription) {
-          onPasteJobDescription(cleaned);
-        }
-      } else {
-        setSearchText(cleaned);
-        setActiveTab('for_you');
-        loadJobs({ query: cleaned, tab: 'for_you', activeFilters: filters });
-      }
-    },
-    [filters, loadJobs, onPasteJobDescription]
-  );
-
-  const handlePasteButton = useCallback(async () => {
-    setErrorMessage('');
-    try {
-      if (navigator?.clipboard?.readText) {
-        const text = await navigator.clipboard.readText();
-        if (text && text.trim()) {
-          handlePasteText(text);
-          return;
-        }
-      }
-      if (onPasteJobDescription) {
-        onPasteJobDescription('');
-      }
-    } catch {
-      if (onPasteJobDescription) {
-        onPasteJobDescription('');
-      }
-    }
-  }, [handlePasteText, onPasteJobDescription]);
-
-  useEffect(() => {
-    const onKeyPaste = (event) => {
-      const tag = String(event.target?.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || event.target?.isContentEditable) {
-        return;
-      }
-      const pasted = event.clipboardData?.getData?.('text/plain');
-      if (pasted && pasted.trim()) {
-        event.preventDefault();
-        handlePasteText(pasted);
-      }
-    };
-    window.addEventListener('paste', onKeyPaste);
-    return () => window.removeEventListener('paste', onKeyPaste);
-  }, [handlePasteText]);
-
-  const visibleJobs = useMemo(() => {
-    const hiddenSet = new Set(hiddenKeys);
-    return jobs.filter((job) => {
-      const key = String(job.url || job.id || '').trim().toLowerCase();
-      return !hiddenSet.has(key);
-    });
-  }, [jobs, hiddenKeys]);
-
-  const topMatch = activeTab === 'for_you' ? visibleJobs[0] || null : null;
-  const remainingJobs = activeTab === 'for_you' ? visibleJobs.slice(1) : visibleJobs;
-  const closingEntries = useMemo(
-    () => (activeTab === 'for_you' ? partitionClosingSoon(visibleJobs) : []),
-    [activeTab, visibleJobs]
-  );
-  const displayedClosing = showAllClosing ? closingEntries : closingEntries.slice(0, 3);
-  const footerMeta = useMemo(
-    () =>
-      buildFeedFooterText({
-        shownCount: visibleJobs.length,
-        totalFound,
-        totalAvailable,
-      }),
-    [visibleJobs.length, totalFound, totalAvailable]
-  );
-
-  const activeFilterCount = useMemo(() => {
-    let n = 0;
-    if (filters.location.trim()) n += 1;
-    if (filters.workMode !== 'all') n += 1;
-    if (filters.experienceLevel !== 'all') n += 1;
-    if (filters.jobType !== 'all') n += 1;
-    if (filters.postedWithinDays > 0) n += 1;
-    return n;
-  }, [filters]);
-
-  const hasActiveSearchOrFilter = Boolean(searchText.trim() || activeFilterCount > 0);
-
-  const pausedPortalName = useMemo(() => {
-    if (!pausedDiscovery?.currentPortalId) return '';
-    const match = BROWSER_DISCOVERY_PORTALS.find((p) => p.id === pausedDiscovery.currentPortalId);
-    return match?.name || '';
-  }, [pausedDiscovery]);
-
-  const handleResumeDiscovery = async () => {
-    if (!userId || !pausedDiscovery || resumingDiscovery) return;
-    setResumingDiscovery(true);
-    try {
-      const next = await runBrowserDiscovery({
-        userId,
-        selectedPortals: pausedDiscovery.selectedPortals || [],
-        profile,
-        resume,
-        existingState: pausedDiscovery,
-      });
-      if (next?.status === 'paused' && next?.currentPortalId) {
-        setPausedDiscovery(next);
-      } else {
-        setPausedDiscovery(null);
-      }
-      if (next?.totalSaved > 0 && activeTab !== 'saved') {
-        loadJobs({ query: searchText, tab: activeTab, activeFilters: filters });
-      }
-    } finally {
-      setResumingDiscovery(false);
-    }
-  };
-
-  const handleDismissPausedDiscovery = async () => {
-    if (!userId || !pausedDiscovery) {
-      setPausedDiscovery(null);
-      return;
-    }
-    await saveBrowserDiscoveryState(userId, { ...pausedDiscovery, status: 'stopped' });
-    setPausedDiscovery(null);
-  };
-
-  const handleSelectTab = (nextTab) => {
-    setActiveTab(nextTab);
-    if (nextTab !== 'saved') {
-      loadJobs({ query: searchText, tab: nextTab, activeFilters: filters });
-    }
-  };
-
-  const handleFilterChange = (patch) => {
-    const next = { ...filters, ...patch };
-    setFilters(next);
-    if (activeTab !== 'saved') {
-      loadJobs({ query: searchText, tab: activeTab, activeFilters: next });
-    }
-  };
-
-  const handleSearchSubmit = (event) => {
-    event.preventDefault();
+  const handleTailorClick = async () => {
+    if (busyMode) return;
     if (onClearGlobalBanners) onClearGlobalBanners();
-    const targetTab = activeTab === 'saved' ? 'for_you' : activeTab;
-    setActiveTab(targetTab);
-    loadJobs({ query: searchText, tab: targetTab, activeFilters: filters });
-  };
-
-  const handleToggleSave = async (job) => {
-    if (!userId) return;
-    const res = await toggleSavedJob(userId, job);
-    setSavedJobs(res.items);
-    setInfoMessage(res.saved ? 'Job saved.' : 'Removed from saved jobs.');
-  };
-
-  const handleHide = async (job) => {
-    if (!userId) return;
-    const next = await hideJob(userId, job);
-    setHiddenKeys(next);
-  };
-
-  const handleCopyLink = async (job) => {
-    if (!job?.url) return;
+    setErrorMessage('');
+    setBusyMode('tailor');
     try {
-      await navigator.clipboard.writeText(job.url);
-      setInfoMessage('Job link copied.');
+      await onStartTailorToFill?.();
     } catch {
-      setErrorMessage('Could not copy link.');
+      setErrorMessage('Could not inspect the current page for job details.');
+    } finally {
+      setBusyMode(null);
     }
   };
 
-  const handleOpenJob = async (job) => {
-    if (!job?.url || !/^https?:\/\//i.test(job.url)) {
-      setErrorMessage('This listing does not have a valid official application URL.');
-      return;
-    }
-
-    if (userId) {
-      let domain = '';
-      try {
-        domain = new URL(job.url).hostname.replace(/^www\./i, '');
-      } catch {
-        domain = job.source || '';
+  const handleFillClick = async () => {
+    if (busyMode) return;
+    if (onClearGlobalBanners) onClearGlobalBanners();
+    setErrorMessage('');
+    setBusyMode('fill');
+    try {
+      // Trigger a quick background scan when starting directly on a fresh page.
+      if (!pageStatus.hasForm && !pageStatus.permissionRequired) {
+        await runActivePageScan({ rescan: false }).catch(() => null);
       }
-      const record = buildApplicationRecord({
-        userId,
-        workflow: APPLICATION_WORKFLOWS.FILL_ASSISTED,
-        url: job.url,
-        domain,
-        companyName: job.company,
-        jobTitle: job.title,
-        location: job.location,
-        status: APPLICATION_STATUS.IN_PROGRESS,
-        resume,
-        plan: [],
-        fillResults: [],
-      });
-      await saveApplicationRecord(userId, record, {
-        workflow: APPLICATION_WORKFLOWS.FILL_ASSISTED,
-      });
-      setRecentApp(record);
-      setOpenedUrls((prev) => new Set([...prev, job.url.toLowerCase()]));
-    }
-
-    if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
-      await chrome.tabs.create({ url: job.url, active: true });
-    } else if (typeof window !== 'undefined') {
-      window.open(job.url, '_blank', 'noopener,noreferrer');
-    }
-
-    if (onOpenJobInFill) {
-      onOpenJobInFill(job);
+      await onStartFillApplication?.();
+    } catch {
+      setErrorMessage('Could not start Fill Application on this page.');
+    } finally {
+      setBusyMode(null);
     }
   };
 
-  const handleOpenRecent = async () => {
-    if (!recentApp) return;
-    if (recentApp.url && /^https?:\/\//i.test(recentApp.url)) {
-      if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
-        await chrome.tabs.create({ url: recentApp.url, active: true });
-      } else if (typeof window !== 'undefined') {
-        window.open(recentApp.url, '_blank', 'noopener,noreferrer');
-      }
-    }
-    if (onOpenJobInFill) {
-      onOpenJobInFill({
-        title: recentApp.jobTitle || '',
-        company: recentApp.companyName || '',
-        location: recentApp.location || '',
-        url: recentApp.url || '',
-      });
-    }
-  };
-
-  const recentAvatar = recentApp
-    ? getCompanyAvatarTheme(recentApp.companyName || recentApp.domain || 'J')
-    : null;
+  const hasResume = Boolean(resume);
+  const resumeName = resume?.originalFileName || 'No resume uploaded';
+  const metaLine = [pageStatus.company, pageStatus.location, pageStatus.workMode]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <div className="mx-auto flex w-full max-w-[440px] flex-col gap-3">
       <Banner tone="error" message={errorMessage} onDismiss={() => setErrorMessage('')} />
-      {!errorMessage && (
-        <Banner tone="success" message={infoMessage} onDismiss={() => setInfoMessage('')} />
-      )}
 
-      {/* Top Page Status + Recently Viewed */}
+      {/* Current Page Status */}
       <section
         aria-label="Current page status"
-        className="rounded-[4px] border border-dashed border-[#d7d0c1] bg-[#faf7f0] px-3 py-2.5"
+        className="rounded-[4px] border border-[#dcd5c8] bg-white px-3.5 py-3 shadow-[0_1px_3px_rgba(16,55,48,0.04)]"
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0 flex-1">
-            {pageStatus.hasJob ? (
-              <p className="truncate text-[12px] font-semibold text-[#15453b]">
-                {pageStatus.title || 'Application form detected'}
-                {pageStatus.company ? (
-                  <span className="font-normal text-[#5c6662]"> · {pageStatus.company}</span>
-                ) : null}
+            <div className="flex items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  pageStatus.hasForm || pageStatus.hasJob
+                    ? 'bg-[#16a34a]'
+                    : pageStatus.permissionRequired
+                      ? 'bg-amber-500'
+                      : 'bg-[#9aa39f]'
+                }`}
+              />
+              <p className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[#5c6562]">
+                {pageStatus.checking
+                  ? 'Checking page'
+                  : pageStatus.permissionRequired
+                    ? 'Site access needed'
+                    : pageStatus.hasForm
+                      ? 'Application form ready'
+                      : pageStatus.hasJob
+                        ? 'Job posting detected'
+                        : 'Fill Application'}
               </p>
-            ) : (
-              <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[12.5px]">
-                <span className="font-semibold text-[#18221f]">
-                  {pageStatus.checking ? 'Checking this page...' : 'No job found on this page'}
-                </span>
-                <span className="text-[12px] font-semibold text-[#3f4845]">
-                  Ctrl+V <span className="font-normal text-[#6a726f]">pastes one</span>
-                </span>
-              </p>
+            </div>
+            <p className="mt-1 text-[13px] font-bold leading-snug text-[#18221f]">
+              {pageStatus.title || 'Open a job listing or application form'}
+            </p>
+            {metaLine && (
+              <p className="mt-0.5 truncate text-[11px] text-[#5c6562]">{metaLine}</p>
             )}
           </div>
 
@@ -515,377 +192,74 @@ export default function HomeScreen({
             <button
               type="button"
               onClick={onRequestSiteAccess}
-              className="shrink-0 rounded-[4px] border border-[#114239]/40 bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#114239] hover:bg-[#f2ede2]"
+              className="shrink-0 rounded-[4px] border border-[#114239] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#114239] transition hover:bg-[#f2ede2]"
             >
               Allow
             </button>
           )}
         </div>
-
-        {recentApp && (
-          <div className="mt-2 flex items-center gap-2.5 border-t border-dashed border-[#e1d9cb] pt-2">
-            <div
-              aria-hidden="true"
-              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] text-xs font-bold ${recentAvatar.bg} ${recentAvatar.text}`}
-            >
-              {recentAvatar.letter}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-medium text-[#727b77]">Recently viewed</p>
-              <p className="truncate text-[12px] font-semibold text-[#18221f]">
-                {recentApp.jobTitle || recentApp.domain || 'Recent application'}
-              </p>
-              {recentApp.companyName && (
-                <p className="truncate text-[11px] text-[#5c6562]">{recentApp.companyName}</p>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={handleOpenRecent}
-              className="shrink-0 rounded-[4px] border border-[#d6cfc1] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1b2b27] transition hover:border-[#bfb6a5] hover:bg-[#faf8f4]"
-            >
-              Open
-            </button>
-          </div>
-        )}
       </section>
 
-      {/* Search Bar + Paste */}
-      <form
-        onSubmit={handleSearchSubmit}
-        className="flex h-[44px] items-center gap-1.5 rounded-[4px] border border-[#dfd8ca] bg-white pl-3 pr-1.5"
-      >
-        <IconSearch className="h-4 w-4 shrink-0 text-[#5c6562]" />
-        <input
-          type="text"
-          value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
-          placeholder='Try "Node.js"'
-          aria-label="Search jobs"
-          className="h-8 min-w-0 flex-1 bg-transparent text-[13px] text-[#18221f] outline-none placeholder:text-[#8c8982]"
-        />
+      {/* Two Clear Starting Modes */}
+      <section aria-label="Application modes" className="space-y-2.5">
         <button
           type="button"
-          onClick={() => setShowFilters((prev) => !prev)}
-          className={`h-8 shrink-0 rounded-[4px] px-2 text-[11.5px] font-semibold transition ${
-            activeFilterCount > 0 || showFilters
-              ? 'bg-[#edf6ef] text-[#15453b]'
-              : 'text-[#5c6562] hover:bg-[#f6f2e9] hover:text-[#15453b]'
-          }`}
+          disabled={busyMode !== null}
+          onClick={handleTailorClick}
+          className="flex w-full items-start gap-3 rounded-[4px] border border-[#114239] bg-[#114239] p-3.5 text-left text-white shadow-[0_1px_3px_rgba(16,55,48,0.1)] transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60"
         >
-          Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
-        </button>
-        <button
-          type="button"
-          onClick={handlePasteButton}
-          className="flex h-8 shrink-0 items-center gap-1.5 rounded-[4px] border border-[#d6cfc1] bg-white px-2.5 text-[12px] font-semibold text-[#18221f] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15453b]/30"
-        >
-          <IconClipboard className="h-3.5 w-3.5 text-[#4c5652]" />
-          Paste
-        </button>
-      </form>
-
-      {/* Expandable Filter Panel */}
-      {showFilters && (
-        <div className="grid grid-cols-2 gap-1.5 rounded-[4px] border border-[#e0d9cc] bg-white p-2.5 text-[11px]">
-          <input
-            type="text"
-            value={filters.location}
-            onChange={(e) => handleFilterChange({ location: e.target.value })}
-            placeholder="Location"
-            aria-label="Filter by location"
-            className="col-span-2 h-8 rounded-[4px] border border-[#d7d0c3] px-2 text-[11px] outline-none focus:border-[#114239]"
-          />
-          <select
-            value={filters.workMode}
-            onChange={(e) => handleFilterChange({ workMode: e.target.value })}
-            aria-label="Filter by work mode"
-            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
-          >
-            <option value="all">Any mode</option>
-            <option value="remote">Remote</option>
-            <option value="hybrid">Hybrid</option>
-            <option value="onsite">On-site</option>
-          </select>
-          <select
-            value={filters.experienceLevel}
-            onChange={(e) => handleFilterChange({ experienceLevel: e.target.value })}
-            aria-label="Filter by experience level"
-            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
-          >
-            <option value="all">Any experience</option>
-            <option value="intern">Internship</option>
-            <option value="fresher">Fresher</option>
-            <option value="entry">Entry-level</option>
-            <option value="mid">Mid-level</option>
-            <option value="senior">Senior</option>
-          </select>
-          <select
-            value={filters.jobType}
-            onChange={(e) => handleFilterChange({ jobType: e.target.value })}
-            aria-label="Filter by job type"
-            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
-          >
-            <option value="all">Any type</option>
-            <option value="internship">Internship</option>
-            <option value="full-time">Full-time</option>
-            <option value="contract">Contract</option>
-          </select>
-          <select
-            value={String(filters.postedWithinDays)}
-            onChange={(e) => handleFilterChange({ postedWithinDays: Number(e.target.value) })}
-            aria-label="Filter by posting date"
-            className="h-8 rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] outline-none focus:border-[#114239]"
-          >
-            <option value="0">Any date</option>
-            <option value="1">Last 24h</option>
-            <option value="3">Last 3 days</option>
-            <option value="7">Last 7 days</option>
-          </select>
-          {activeFilterCount > 0 && (
-            <button
-              type="button"
-              onClick={() => handleFilterChange(INITIAL_FILTERS)}
-              className="col-span-2 h-7 rounded-[4px] border border-[#d8d1c4] bg-[#faf8f4] text-[10px] font-semibold text-[#114239] hover:bg-[#f1ece2]"
-            >
-              Clear filters
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Left-aligned warm capsule tab track matching reference screenshots */}
-      <div className="flex items-center">
-        <div
-          role="tablist"
-          aria-label="Job feed tabs"
-          className="inline-flex items-center rounded-full bg-[#efebe2] p-[3px]"
-        >
-          {FEED_TABS.map((tab) => {
-            const count =
-              tab.id === 'saved'
-                ? savedJobs.length
-                : tab.id === 'closing_soon'
-                  ? categoryCounts?.closingSoon
-                  : null;
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => handleSelectTab(tab.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold leading-none transition ${
-                  selected
-                    ? 'bg-white text-[#18221f] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                    : 'text-[#525b58] hover:text-[#18221f]'
-                }`}
-              >
-                <span>{tab.label}</span>
-                {typeof count === 'number' && (count > 0 || tab.id === 'saved') && (
-                  <span className="rounded-full bg-[#e5dfd2] px-1.5 py-[2px] text-[10.5px] leading-none text-[#3d4744]">
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Single actionable prompt only when background discovery genuinely needs user input */}
-      {pausedDiscovery && (
-        <div
-          role="status"
-          className="flex items-center justify-between gap-2 rounded-[4px] border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900"
-        >
-          <span className="min-w-0 truncate font-medium">
-            {pausedPortalName
-              ? `Sign in on ${pausedPortalName} to continue.`
-              : 'Sign in in the opened tab to continue.'}
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] bg-white/15">
+            <IconSparkles className="h-4 w-4 text-white" />
           </span>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              disabled={resumingDiscovery}
-              onClick={handleResumeDiscovery}
-              className="rounded-[4px] border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
-            >
-              {resumingDiscovery ? 'Working...' : 'Continue'}
-            </button>
-            <button
-              type="button"
-              onClick={handleDismissPausedDiscovery}
-              aria-label="Dismiss notice"
-              className="rounded px-1 text-sm leading-none text-amber-700 hover:text-amber-950"
-            >
-              ×
-            </button>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[13px] font-bold leading-tight">
+              {busyMode === 'tailor' ? 'Analyzing job...' : 'Tailor to Fill'}
+            </span>
+            <span className="mt-1 block text-[11px] leading-snug text-white/85">
+              Analyze the job description and prepare a job-specific application.
+            </span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={busyMode !== null}
+          onClick={handleFillClick}
+          className="flex w-full items-start gap-3 rounded-[4px] border border-[#d8d1c4] bg-white p-3.5 text-left text-[#18221f] shadow-[0_1px_2px_rgba(16,55,48,0.04)] transition hover:border-[#bfb6a5] hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30 disabled:opacity-60"
+        >
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border border-[#e3dcd0] bg-[#faf8f4] text-[#114239]">
+            <IconFormDoc className="h-4 w-4" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[13px] font-bold leading-tight text-[#114239]">
+              {busyMode === 'fill' ? 'Opening form...' : 'Fill Application'}
+            </span>
+            <span className="mt-1 block text-[11px] leading-snug text-[#5c6562]">
+              Fill using your original resume, profile, and saved answers.
+            </span>
+          </span>
+        </button>
+      </section>
+
+      {/* Active Original Resume Summary */}
+      <section className="flex items-center justify-between gap-2.5 rounded-[4px] border border-[#dcd5c8] bg-white px-3.5 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex h-8 w-7 shrink-0 items-center justify-center rounded-[2px] border border-[#ddd6c8] bg-[#faf8f4] text-[#5c6562]">
+            <IconFormDoc className="h-3.5 w-3.5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[10px] font-medium text-[#6a726f]">Original resume</p>
+            <p className="truncate text-[12px] font-semibold text-[#18221f]">{resumeName}</p>
           </div>
         </div>
-      )}
-
-      {/* Feed Body */}
-      {activeTab === 'saved' ? (
-        savedJobs.length === 0 ? (
-          <div className="rounded-[6px] border border-[#e0d9cc] bg-white px-4 py-7 text-center">
-            <p className="text-[12px] font-medium text-[#5c6562]">No saved jobs yet.</p>
-          </div>
-        ) : (
-          <ul className="overflow-hidden rounded-[6px] border border-[#e0d9cc] bg-white">
-            {savedJobs.map((job) => (
-              <CompactJobCard
-                key={job.id || job.url}
-                job={job}
-                saved
-                opened={openedUrls.has(String(job.url || '').toLowerCase())}
-                availabilityStatus={savedStatuses[String(job.url || '').toLowerCase()] || null}
-                onOpenJob={handleOpenJob}
-                onToggleSave={handleToggleSave}
-              />
-            ))}
-          </ul>
-        )
-      ) : loadingJobs ? (
-        <div className="flex flex-col items-center justify-center rounded-[6px] border border-[#e0d9cc] bg-white px-4 py-8 text-center">
-          <div className="mb-2 h-5 w-5 animate-spin rounded-full border-2 border-[#e5dfd3] border-t-[#114239]" />
-          <p className="text-[12px] text-[#5c6662]">Finding jobs...</p>
-        </div>
-      ) : visibleJobs.length === 0 ? (
-        <div className="rounded-[6px] border border-[#e0d9cc] bg-white px-4 py-7 text-center">
-          <p className="text-[12px] font-medium text-[#5c6562]">
-            {hasActiveSearchOrFilter ? 'No matching jobs found.' : 'No jobs found yet.'}
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-2.5">
-          {/* Unified crisp white feed container (matches Screenshots 1 & 2) */}
-          <div className="overflow-hidden rounded-[6px] border border-[#e0d9cc] bg-white shadow-[0_1px_2px_rgba(17,66,57,0.03)]">
-            {topMatch && (
-              <div className={closingEntries.length > 0 || remainingJobs.length > 0 ? 'border-b border-[#ece6da]' : ''}>
-                <TopMatchCard
-                  job={topMatch}
-                  embedded
-                  saved={isJobSaved(savedJobs, topMatch)}
-                  onOpenJob={handleOpenJob}
-                  onToggleSave={handleToggleSave}
-                  onHideJob={handleHide}
-                  onCopyLink={handleCopyLink}
-                />
-              </div>
-            )}
-
-            {closingEntries.length > 0 && (
-              <section className={remainingJobs.length > 0 ? 'border-b border-[#ece6da]' : ''}>
-                <div className="flex items-center justify-between border-b border-[#f2ede3] px-3.5 py-2.5">
-                  <div className="flex items-center gap-1.5 text-[13.5px] font-bold text-[#18221f]">
-                    <IconClock className="h-4 w-4 text-[#5c6562]" />
-                    <span>Closing soon</span>
-                  </div>
-                  <span className="text-[12px] text-[#6a726f]">
-                    {closingEntries.length}
-                  </span>
-                </div>
-                <ul>
-                  {displayedClosing.map(({ job, closing }) => {
-                    const av = getCompanyAvatarTheme(job.company);
-                    const subtitle = formatCompanySubtitle(job.company, job.location);
-                    return (
-                      <li
-                        key={`closing-${job.id}`}
-                        className="border-t border-[#f2ede3] first:border-t-0"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleOpenJob(job)}
-                          className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition hover:bg-[#fcfbf8]"
-                        >
-                          <div
-                            aria-hidden="true"
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] text-[13px] font-bold ${av.bg} ${av.text}`}
-                          >
-                            {av.letter}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-[13.5px] font-bold leading-snug text-[#18221f]">
-                              {job.title}
-                            </p>
-                            {subtitle && (
-                              <p className="truncate text-[12px] text-[#636c69]">{subtitle}</p>
-                            )}
-                          </div>
-                          <span className={`shrink-0 text-[12px] font-semibold ${closing.urgent ? 'text-[#b45309]' : 'text-[#3b4441]'}`}>
-                            {closing.short}
-                          </span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-                {closingEntries.length > 3 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllClosing((prev) => !prev)}
-                    className="w-full border-t border-[#f2ede3] px-3.5 py-2.5 text-left text-[12px] font-medium text-[#4c5652] hover:bg-[#faf8f4]"
-                  >
-                    {showAllClosing ? 'Show fewer' : `${closingEntries.length - 3} more ▾`}
-                  </button>
-                )}
-              </section>
-            )}
-
-            {remainingJobs.length > 0 && (
-              <ul>
-                {remainingJobs.map((job) => (
-                  <CompactJobCard
-                    key={job.id || job.url}
-                    job={job}
-                    saved={isJobSaved(savedJobs, job)}
-                    opened={openedUrls.has(String(job.url || '').toLowerCase())}
-                    onOpenJob={handleOpenJob}
-                    onToggleSave={handleToggleSave}
-                  />
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {hasMore && (
-            <button
-              type="button"
-              disabled={loadingMore}
-              onClick={() =>
-                loadJobs({
-                  query: searchText,
-                  tab: activeTab,
-                  activeFilters: filters,
-                  nextPage: page + 1,
-                  append: true,
-                })
-              }
-              className="h-9 w-full rounded-[4px] border border-[#d8d1c4] bg-white px-3 text-[12px] font-semibold text-[#114239] transition hover:bg-[#faf8f4] disabled:opacity-60"
-            >
-              {loadingMore ? 'Loading more...' : 'Load more jobs'}
-            </button>
-          )}
-
-          {footerMeta && (
-            <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 py-1 text-[11px]">
-              <span className="text-[#6a726f]">{footerMeta.primary}</span>
-              {footerMeta.secondary && (
-                <button
-                  type="button"
-                  onClick={onOpenAutoApply}
-                  className="font-semibold text-[#114239] underline-offset-2 hover:underline"
-                >
-                  {footerMeta.secondary} ↗
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+        <button
+          type="button"
+          onClick={onChangeResume}
+          className="h-8 shrink-0 rounded-[4px] border border-[#d8d1c4] bg-white px-2.5 text-[11px] font-semibold text-[#1b2b27] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+        >
+          {hasResume ? 'Change' : 'Upload'}
+        </button>
+      </section>
     </div>
   );
 }

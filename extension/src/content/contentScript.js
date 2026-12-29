@@ -10,6 +10,7 @@ import {
   createAutofillController,
   findElementByFieldId,
 } from './autofill/autofillController.js';
+import { attachAndVerifyFileOnInput } from './autofill/fileUploader.js';
 import { highlightFieldElement } from './autofill/fieldFiller.js';
 import { createFormObserver } from './engine/observerManager.js';
 import { expandAndDiscoverFormSections } from './engine/scanner.js';
@@ -327,6 +328,19 @@ import { createProgressOverlay } from './ui/progressOverlay.js';
           });
         });
       return true;
+    }
+
+    if (type === EXTENSION_MESSAGES.AUTOFILL_UPLOAD_FILE) {
+      const outcome = attachAndVerifyFileOnInput({
+        fieldId: message?.fieldId,
+        fileKind: message?.fileKind || 'resume',
+        fileName: message?.fileName,
+        mimeType: message?.mimeType || 'application/pdf',
+        base64Data: message?.base64Data,
+        doc: globalThis.document,
+      });
+      sendResponse(outcome);
+      return false;
     }
 
     if (type === EXTENSION_MESSAGES.AUTOFILL_FILL_REPEATABLE) {

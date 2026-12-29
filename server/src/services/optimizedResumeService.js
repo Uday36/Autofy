@@ -9,7 +9,10 @@ import { ProfessionalProfile, toPublicProfile } from '../models/ProfessionalProf
 import { Resume } from '../models/Resume.js';
 import { AppError } from '../utils/appError.js';
 import { runGeminiResumeOptimization } from './aiProviderService.js';
-import { generateOptimizedResumePdf } from './pdfGeneratorService.js';
+import {
+  buildProfessionalDocumentFileName,
+  generateOptimizedResumePdf,
+} from './pdfGeneratorService.js';
 import {
   buildBaselineResumeData,
   guardOptimizedResume,
@@ -206,9 +209,16 @@ export async function getOptimizedResumePdfDownload(
     });
   }
 
+  const fileName = buildProfessionalDocumentFileName({
+    fullName: doc.resumeContent?.contact?.fullName || '',
+    jobTitle: doc.jobContext?.jobTitle || '',
+    kind: 'resume',
+  });
+
   return pdfGenerator({
     resumeContent: doc.resumeContent || {},
-    title: doc.title || 'Autofy_Optimized_Resume',
+    title: doc.jobContext?.jobTitle || 'Resume',
+    fileName,
   });
 }
 

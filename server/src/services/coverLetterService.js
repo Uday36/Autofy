@@ -11,7 +11,10 @@ import { Resume } from '../models/Resume.js';
 import { AppError } from '../utils/appError.js';
 import { runGeminiCoverLetterGeneration } from './aiProviderService.js';
 import { guardCoverLetter } from './coverLetterGuardService.js';
-import { generateCoverLetterPdf } from './pdfGeneratorService.js';
+import {
+  buildProfessionalDocumentFileName,
+  generateCoverLetterPdf,
+} from './pdfGeneratorService.js';
 import { buildBaselineResumeData } from './resumeOptimizationGuardService.js';
 
 function assertDatabaseConnected() {
@@ -308,9 +311,16 @@ export async function getCoverLetterPdfDownload(
     throw new AppError(404, 'Cover letter not found.', { code: 'COVER_LETTER_NOT_FOUND' });
   }
 
+  const fileName = buildProfessionalDocumentFileName({
+    fullName: doc.letterContent?.contact?.fullName || '',
+    jobTitle: doc.jobContext?.jobTitle || '',
+    kind: 'cover_letter',
+  });
+
   return pdfGenerator({
     letterContent: doc.letterContent || {},
-    title: doc.title || 'Autofy_Cover_Letter',
+    title: doc.jobContext?.jobTitle ? `${doc.jobContext.jobTitle} Cover Letter` : 'Cover Letter',
+    fileName,
   });
 }
 

@@ -8,6 +8,11 @@ import {
 } from '../../../services/api.js';
 import { focusApplyControlOnTab } from '../../../services/jobAnalysis.js';
 import { computeLocalSkillMatch } from '../../../services/jobContextStore.js';
+import {
+  buildCleanDocumentFileName,
+  createJobContextId,
+  saveJobDocumentBinding,
+} from '../../../services/jobDocumentStore.js';
 import { getCompanyAvatarTheme } from '../../utils/homeFeedHelpers.js';
 import Banner from '../ui/Banner.jsx';
 import { IconDownload, IconFormDoc } from '../ui/Icons.jsx';
@@ -24,18 +29,17 @@ function triggerDownload(blob, fileName) {
 }
 
 /**
- * Job Context & Dual-Mode Fill Application Screen (modeled on the 51s reference recording).
+ * Job Context, JD Analysis & Resume Optimization Choice Screen.
  *
- * Shows automatically when Autofy detects a job listing or retains job context across
- * Apply -> Loading / Redirect / New Tab -> Application Form.
- *
- * Strictly separates:
- * - **Tailor & apply**: runs existing JD Analysis + Optimized Resume backend APIs,
- *   lets the user review & edit factual changes, keeps the original resume unchanged,
- *   generates a separate tailored PDF copy only after user approval, then proceeds.
- * - **Fill application**: uses ONLY original resume + profile + Answer Memory.
+ * After analyzing the job description, clearly offers:
+ * 1. "Optimize Resume for This Job" — generates a separate, truthful, layout-preserving
+ *    job-specific PDF with a clean professional filename (NO AI/tailoring/Autofy labels),
+ *    bound exclusively to this job's unique `jobContextId`.
+ * 2. "Continue Without Resume Optimization" — keeps the original uploaded resume,
+ *    ProfessionalProfile, and Answer Memory untouched.
  */
 export default function JobContextScreen({
+  user = null,
   resume = null,
   profile = null,
   jobContext = null,
@@ -48,13 +52,15 @@ export default function JobContextScreen({
   onChangeResume,
   onUnauthorized,
 }) {
+  const userId = user?.id || user?._id || '';
   const [showDescription, setShowDescription] = useState(false);
-  const [busy, setBusy] = useState(null); // 'tailor' | 'approve' | 'download' | 'highlight' | null
+  const [busy, setBusy] = useState(null); // 'analyze' | 'optimize' | 'approve' | 'download' | 'highlight' | null
   const [errorMessage, setErrorMessage] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
 
-  // Tailor & Apply inline review state (keeps original resume completely untouched).
-  const [tailorState, setTailorState] = useState(null);
+  // Inline JD analysis & review state (original resume strictly preserved).
+  const [analysisResult, setAnalysisResult] = useState(null);
+  const [resumeDraftState, setResumeDraftState] = useState(null);
   const [draftSummary, setDraftSummary] = useState('');
   const [draftSkills, setDraftSkills] = useState('');
 
@@ -67,7 +73,35 @@ export default function JobContextScreen({
   const jdText = jobContext?.jobDescription || jobContext?.extractedJd || '';
   const applyLabel = jobContext?.applyButtonLabel || 'Quick Apply';
   const hasResume = Boolean(resume);
-  const resumeName = resume?.originalFileName || 'No résumé uploaded';
+  const resumeName = resume?.originalFileName || 'No resume uploaded';
+
+  const jobContextId = useMemo(
+    () =>
+      jobContext?.jobContextId ||
+      createJobContextId({
+        url: jobContext?.sourceUrl || jobContext?.url || '',
+        jobTitle: jobTitle !== 'Job opening' ? jobTitle : '',
+        companyName,
+        tabId: jobContext?.tabId ?? null,
+      }),
+    [jobContext, jobTitle, companyName]
+  );
+
+  const candidateFullName =
+    profile?.personal?.fullName ||
+    [profile?.personal?.firstName, profile?.personal?.lastName].filter(Boolean).join(' ') ||
+    resume?.parsedData?.personal?.fullName ||
+    '';
+
+  const professionalPdfFileName = useMemo(
+    () =>
+      buildCleanDocumentFileName({
+        fullName: candidateFullName,
+        jobTitle: jobTitle !== 'Job opening' ? jobTitle : '',
+        kind: 'resume',
+      }),
+    [candidateFullName, jobTitle]
+  );
 
   const avatar = useMemo(() => getCompanyAvatarTheme(companyName || jobTitle), [companyName, jobTitle]);
   const skillMatch = useMemo(
@@ -93,7 +127,7 @@ export default function JobContextScreen({
           onUnauthorized(res.error);
           return;
         }
-        setErrorMessage(res.error || 'Could not download your saved résumé.');
+        setErrorMessage(res.error || 'Could not download your saved resume.');
         return;
       }
       triggerDownload(res.blob, res.fileName || resumeName);
@@ -102,50 +136,73 @@ export default function JobContextScreen({
     }
   };
 
-  const handleStartTailor = async () => {
+  const ensureJobAnalysis = async () => {
+    if (analysisResult?.id) return analysisResult;
+    if (!jdText || jdText.trim().length < 60) {
+      setErrorMessage('Job description is not available yet. You can continue without resume optimization.');
+      return null;
+    }
+
+    const analysisRes = await analyzeJobDescription({
+      jobTitle: jobTitle !== 'Job opening' ? jobTitle : '',
+      companyName,
+      location,
+      sourceUrl: jobContext?.sourceUrl || jobContext?.url || '',
+      jobDescription: jdText.slice(0, 20000),
+    });
+    if (!analysisRes.ok) {
+      if (analysisRes.status === 401 && onUnauthorized) {
+        onUnauthorized(analysisRes.error);
+        return null;
+      }
+      setErrorMessage(analysisRes.error || 'Could not analyze this job description.');
+      return null;
+    }
+    const analysisDoc = analysisRes.data?.analysis || { id: analysisRes.data?.id };
+    if (!analysisDoc?.id) {
+      setErrorMessage('Job analysis completed without an identifier.');
+      return null;
+    }
+    setAnalysisResult(analysisDoc);
+
+    if (userId) {
+      await saveJobDocumentBinding(userId, {
+        jobContextId,
+        tabId: jobContext?.tabId ?? null,
+        sourceUrl: jobContext?.sourceUrl || jobContext?.url || '',
+        companyName,
+        jobTitle: jobTitle !== 'Job opening' ? jobTitle : '',
+        jobAnalysisId: analysisDoc.id,
+        originalResumeId: resume?.id || resume?._id || null,
+        originalResumeFileName: resume?.originalFileName || null,
+        status: 'active',
+      });
+    }
+
+    return analysisDoc;
+  };
+
+  const handleOptimizeForJob = async () => {
     setErrorMessage('');
     setInfoMessage('');
-    if (!jdText || jdText.trim().length < 60) {
-      setErrorMessage('Job description is not available yet. Expand and paste it, or use normal Fill Application.');
-      return;
-    }
-    setBusy('tailor');
+    setBusy('optimize');
     try {
-      const analysisRes = await analyzeJobDescription({
-        jobTitle: jobTitle !== 'Job opening' ? jobTitle : '',
-        companyName,
-        location,
-        sourceUrl: jobContext?.sourceUrl || jobContext?.url || '',
-        jobDescription: jdText.slice(0, 20000),
-      });
-      if (!analysisRes.ok) {
-        if (analysisRes.status === 401 && onUnauthorized) {
-          onUnauthorized(analysisRes.error);
-          return;
-        }
-        setErrorMessage(analysisRes.error || 'Could not analyze this job description.');
-        return;
-      }
+      const analysisDoc = await ensureJobAnalysis();
+      if (!analysisDoc?.id) return;
 
-      const analysisId = analysisRes.data?.analysis?.id || analysisRes.data?.id;
-      if (!analysisId) {
-        setErrorMessage('Job analysis completed without an identifier.');
-        return;
-      }
-
-      const optRes = await generateOptimizedResume(analysisId);
+      const optRes = await generateOptimizedResume(analysisDoc.id);
       if (!optRes.ok) {
         if (optRes.status === 401 && onUnauthorized) {
           onUnauthorized(optRes.error);
           return;
         }
-        setErrorMessage(optRes.error || 'Could not prepare a tailored copy.');
+        setErrorMessage(optRes.error || 'Could not prepare a job-specific resume.');
         return;
       }
 
       const optDoc = optRes.data?.optimizedResume;
-      setTailorState({
-        analysis: analysisRes.data?.analysis || null,
+      setResumeDraftState({
+        analysis: analysisDoc,
         optimizedResume: optDoc,
       });
       setDraftSummary(optDoc?.resumeContent?.summary || '');
@@ -155,21 +212,21 @@ export default function JobContextScreen({
     }
   };
 
-  const handleApproveTailoredAndContinue = async () => {
-    if (!tailorState?.optimizedResume?.id) return;
+  const handleApproveAndContinue = async () => {
+    if (!resumeDraftState?.optimizedResume?.id) return;
     setErrorMessage('');
     setBusy('approve');
     try {
-      const optId = tailorState.optimizedResume.id;
+      const optId = resumeDraftState.optimizedResume.id;
       const nextSkills = draftSkills
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
 
       const updateRes = await updateOptimizedResume(optId, {
-        title: tailorState.optimizedResume.title || `${jobTitle} - ${companyName || 'Tailored'}`.slice(0, 180),
+        title: jobTitle !== 'Job opening' ? jobTitle.slice(0, 180) : 'Resume',
         resumeContent: {
-          ...tailorState.optimizedResume.resumeContent,
+          ...resumeDraftState.optimizedResume.resumeContent,
           summary: draftSummary.trim(),
           skills: nextSkills,
         },
@@ -179,33 +236,58 @@ export default function JobContextScreen({
           onUnauthorized(updateRes.error);
           return;
         }
-        setErrorMessage(updateRes.error || 'Could not save tailored resume changes.');
+        setErrorMessage(updateRes.error || 'Could not save resume updates.');
         return;
+      }
+
+      // Bind this job-specific resume strictly to THIS jobContextId only (never global default).
+      if (userId) {
+        await saveJobDocumentBinding(userId, {
+          jobContextId,
+          tabId: jobContext?.tabId ?? null,
+          sourceUrl: jobContext?.sourceUrl || jobContext?.url || '',
+          companyName,
+          jobTitle: jobTitle !== 'Job opening' ? jobTitle : '',
+          jobAnalysisId: resumeDraftState.analysis?.id || null,
+          originalResumeId: resume?.id || resume?._id || null,
+          originalResumeFileName: resume?.originalFileName || null,
+          useJobSpecificResume: true,
+          jobSpecificResumeId: optId,
+          jobSpecificResumeFileName: professionalPdfFileName,
+          status: 'active',
+        });
       }
 
       const pdfRes = await downloadOptimizedResumePdf(optId);
       if (pdfRes.ok) {
-        triggerDownload(
-          pdfRes.blob,
-          pdfRes.fileName || `Autofy_Tailored_${(companyName || 'Resume').replace(/[^a-z0-9]/gi, '_')}.pdf`
-        );
+        triggerDownload(pdfRes.blob, professionalPdfFileName);
       } else if (pdfRes.status === 401 && onUnauthorized) {
         onUnauthorized(pdfRes.error);
         return;
       }
 
-      setInfoMessage('Separate tailored PDF created. Original résumé remains unchanged.');
+      const enrichedContext = {
+        ...jobContext,
+        jobContextId,
+        jobAnalysisId: resumeDraftState.analysis?.id || null,
+      };
+
+      setInfoMessage(`Prepared ${professionalPdfFileName}. Your original resume remains unchanged.`);
       if (formDetected) {
         onProceedWithTailored?.({
-          tailoredResumeId: optId,
-          tailoredResumeTitle: updateRes.data?.optimizedResume?.title || 'Tailored Resume',
-          jobContext,
+          jobContextId,
+          jobAnalysisId: resumeDraftState.analysis?.id || null,
+          jobSpecificResumeId: optId,
+          jobSpecificResumeFileName: professionalPdfFileName,
+          jobContext: enrichedContext,
         });
       } else {
         onEnterWaitingMode?.({
           mode: 'tailor',
-          tailoredResumeId: optId,
-          tailoredResumeTitle: updateRes.data?.optimizedResume?.title || 'Tailored Resume',
+          jobContextId,
+          jobAnalysisId: resumeDraftState.analysis?.id || null,
+          jobSpecificResumeId: optId,
+          jobSpecificResumeFileName: professionalPdfFileName,
         });
       }
     } finally {
@@ -213,17 +295,39 @@ export default function JobContextScreen({
     }
   };
 
-  const handleNormalFillClick = async () => {
+  const handleContinueWithoutOptimization = async () => {
     setErrorMessage('');
+    if (userId) {
+      await saveJobDocumentBinding(userId, {
+        jobContextId,
+        tabId: jobContext?.tabId ?? null,
+        sourceUrl: jobContext?.sourceUrl || jobContext?.url || '',
+        companyName,
+        jobTitle: jobTitle !== 'Job opening' ? jobTitle : '',
+        jobAnalysisId: analysisResult?.id || null,
+        originalResumeId: resume?.id || resume?._id || null,
+        originalResumeFileName: resume?.originalFileName || null,
+        useJobSpecificResume: false,
+        jobSpecificResumeId: null,
+        jobSpecificResumeFileName: null,
+        status: 'active',
+      });
+    }
+
+    const enrichedContext = {
+      ...jobContext,
+      jobContextId,
+      jobAnalysisId: analysisResult?.id || null,
+    };
+
     if (formDetected) {
-      onStartFillNormal?.(jobContext);
+      onStartFillNormal?.(enrichedContext);
       return;
     }
-    // No form visible yet -> highlight the portal Apply button cleanly & enter Waiting mode!
     if (jobContext?.tabId) {
       await focusApplyControlOnTab(jobContext.tabId);
     }
-    onEnterWaitingMode?.({ mode: 'normal' });
+    onEnterWaitingMode?.({ mode: 'normal', jobContextId });
   };
 
   const handleShowApplyControl = async () => {
@@ -239,7 +343,7 @@ export default function JobContextScreen({
     }
   };
 
-  // Compact Waiting-for-form View (matches 51s recording 00:25–00:48!)
+  // Waiting-for-form View
   if (waitingForForm && !formDetected) {
     return (
       <div className="space-y-3 pt-1">
@@ -248,7 +352,6 @@ export default function JobContextScreen({
           <Banner tone="info" message={infoMessage} onDismiss={() => setInfoMessage('')} />
         )}
 
-        {/* Pinned compact job context header */}
         <section className="flex items-center justify-between gap-2.5 rounded-[4px] border border-[#dcd5c8] bg-white px-3 py-2.5 shadow-[0_1px_2px_rgba(16,55,48,0.04)]">
           <div className="flex min-w-0 items-center gap-2.5">
             <span
@@ -304,7 +407,7 @@ export default function JobContextScreen({
           ) : (
             <button
               type="button"
-              onClick={() => onStartFillNormal?.(jobContext)}
+              onClick={() => onStartFillNormal?.({ ...jobContext, jobContextId })}
               className="h-9 flex-1 rounded-[4px] border border-[#d8d1c4] bg-white px-3 text-[12px] font-semibold text-[#114239] hover:bg-[#faf8f4]"
             >
               Fill anyway
@@ -315,35 +418,31 @@ export default function JobContextScreen({
     );
   }
 
-  // Inline Tailor & Apply Review Screen (original resume strictly preserved!)
-  if (tailorState?.optimizedResume) {
+  // Review screen for the job-specific resume before binding it strictly to this jobContextId.
+  if (resumeDraftState?.optimizedResume) {
     return (
       <div className="space-y-3 pt-1">
         <Banner tone="error" message={errorMessage} onDismiss={() => setErrorMessage('')} />
         <section className="space-y-2.5 rounded-[4px] border border-[#dcd5c8] bg-white p-3.5 shadow-[0_1px_3px_rgba(16,55,48,0.05)]">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h2 className="text-[14px] font-bold text-[#114239]">Review tailored résumé</h2>
+              <h2 className="text-[14px] font-bold text-[#114239]">Review updated resume</h2>
               <p className="mt-0.5 text-[10px] text-[#5c6562]">
-                Original résumé stays unchanged. A separate tailored PDF copy is created only when you approve.
+                Saved as <strong>{professionalPdfFileName}</strong> for this job only. Original resume stays unchanged.
               </p>
             </div>
             <button
               type="button"
-              onClick={() => setTailorState(null)}
+              onClick={() => setResumeDraftState(null)}
               className="text-[10px] font-semibold text-[#5c6562] hover:text-[#114239]"
             >
               Cancel
             </button>
           </div>
 
-          <p className="rounded-[3px] border border-amber-200 bg-amber-50/80 px-2.5 py-1.5 text-[10px] leading-snug text-amber-900">
-            Format note: Tailored copy exports as a clean Autofy PDF to avoid corrupting your uploaded binary layout.
-          </p>
-
           <div className="space-y-1">
             <label htmlFor="tailor-summary" className="text-[10px] font-semibold text-[#18221f]">
-              Tailored Summary (grounded only)
+              Professional Summary (verified facts only)
             </label>
             <textarea
               id="tailor-summary"
@@ -370,19 +469,17 @@ export default function JobContextScreen({
           <button
             type="button"
             disabled={busy === 'approve'}
-            onClick={handleApproveTailoredAndContinue}
+            onClick={handleApproveAndContinue}
             className="flex h-10 w-full items-center justify-center rounded-[3px] bg-[#114239] px-3 text-[12px] font-semibold text-white hover:bg-[#0d332c] disabled:opacity-60"
           >
-            {busy === 'approve'
-              ? 'Creating tailored copy...'
-              : 'Approve copy & continue to Fill →'}
+            {busy === 'approve' ? 'Preparing PDF...' : 'Use for this job & continue →'}
           </button>
         </section>
       </div>
     );
   }
 
-  // Primary Job Context View (matches 51s recording 00:15–00:20!)
+  // Primary Job Context & Resume Choice View
   return (
     <div className="space-y-3 pt-1">
       <Banner tone="error" message={errorMessage} onDismiss={() => setErrorMessage('')} />
@@ -391,7 +488,6 @@ export default function JobContextScreen({
       )}
 
       <section className="overflow-hidden rounded-[4px] border border-[#dcd5c8] bg-white shadow-[0_1px_4px_rgba(16,55,48,0.06)]">
-        {/* Header: Monogram + Job Title + Company + Fit Ring */}
         <div className="p-4 pb-3">
           <div className="flex items-start justify-between gap-2.5">
             <div className="flex min-w-0 items-start gap-2.5">
@@ -420,7 +516,6 @@ export default function JobContextScreen({
             )}
           </div>
 
-          {/* Status & Metadata row */}
           <div className="mt-3 flex items-center justify-between gap-2 text-[11px]">
             <span className="inline-flex items-center gap-1.5 font-medium text-[#166534]">
               <span aria-hidden="true" className="h-2 w-2 rounded-full bg-[#16a34a]" />
@@ -431,7 +526,6 @@ export default function JobContextScreen({
             </span>
           </div>
 
-          {/* Skill Breakdown */}
           {skillMatch.total > 0 && (
             <div className="mt-3 space-y-2">
               <p className="text-[11px] font-medium text-[#18221f]">
@@ -470,7 +564,6 @@ export default function JobContextScreen({
             </div>
           )}
 
-          {/* Expandable Job Description */}
           <div className="mt-3 border-t border-[#f0ebe0] pt-2.5">
             <button
               type="button"
@@ -526,29 +619,33 @@ export default function JobContextScreen({
         </div>
       </section>
 
-      {/* Primary: Tailor & apply */}
+      {/* Two Clear Choices */}
       <button
         type="button"
         disabled={busy !== null}
-        onClick={handleStartTailor}
-        className="flex h-11 w-full items-center justify-center gap-2 rounded-[3px] bg-[#114239] px-4 text-[13px] font-semibold text-white shadow-[0_1px_2px_rgba(16,55,48,0.08)] transition hover:bg-[#0d332c] disabled:opacity-60"
+        onClick={handleOptimizeForJob}
+        className="flex w-full flex-col items-start rounded-[3px] bg-[#114239] px-3.5 py-2.5 text-left text-white shadow-[0_1px_2px_rgba(16,55,48,0.08)] transition hover:bg-[#0d332c] disabled:opacity-60"
       >
-        <span>{busy === 'tailor' ? 'Analyzing JD & preparing copy...' : 'Tailor & apply'}</span>
-        {busy !== 'tailor' && (
-          <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold">
-            JD fit
-          </span>
-        )}
+        <span className="text-[12.5px] font-semibold">
+          {busy === 'optimize' ? 'Analyzing JD & preparing resume...' : 'Optimize Resume for This Job'}
+        </span>
+        <span className="mt-0.5 text-[10px] leading-snug text-white/80">
+          Updates wording and order using verified facts only. Saved separately for this job.
+        </span>
       </button>
 
-      {/* Secondary: Normal Fill application */}
       <button
         type="button"
         disabled={busy !== null}
-        onClick={handleNormalFillClick}
-        className="flex h-9 w-full items-center justify-center rounded-[3px] border border-[#d8d1c4] bg-white px-4 text-[12px] font-semibold text-[#18221f] transition hover:bg-[#faf8f4] disabled:opacity-60"
+        onClick={handleContinueWithoutOptimization}
+        className="flex w-full flex-col items-start rounded-[3px] border border-[#d8d1c4] bg-white px-3.5 py-2.5 text-left text-[#18221f] transition hover:bg-[#faf8f4] disabled:opacity-60"
       >
-        Fill application
+        <span className="text-[12.5px] font-semibold text-[#18221f]">
+          Continue Without Resume Optimization
+        </span>
+        <span className="mt-0.5 text-[10px] leading-snug text-[#5c6562]">
+          Use your original uploaded resume and saved profile details.
+        </span>
       </button>
     </div>
   );

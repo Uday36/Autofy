@@ -275,7 +275,7 @@ describe('Phase 10 ATS-friendly PDF generator', () => {
     });
 
     assert.equal(pdf.mimeType, 'application/pdf');
-    assert.equal(pdf.fileName, 'Backend_Engineer_-_Acme_Corp.pdf');
+    assert.equal(pdf.fileName, 'Backend_Engineer_Acme_Corp.pdf');
     assert.equal(pdf.buffer.subarray(0, 5).toString('ascii'), '%PDF-');
     assert.ok(pdf.buffer.toString('latin1').includes('%%EOF'));
 
@@ -533,7 +533,8 @@ describe('Phase 10 validation, ownership isolation, and HTTP endpoints', () => {
         { OptimizedModel }
       );
       assert.equal(pdf.mimeType, 'application/pdf');
-      assert.equal(pdf.fileName, 'Jane_Doe_-_Acme_Backend.pdf');
+      assert.equal(pdf.fileName, 'Jane_Doe_Backend_Engineer.pdf');
+      assert.doesNotMatch(pdf.fileName, /autofy|ai|optimized|tailored|customized/i);
 
       const deleted = await deleteOptimizedResumeById(
         { userId: userA, optimizedResumeId: id },

@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
-import { downloadResumeFile } from '../../../services/api.js';
+import {
+  downloadOptimizedResumePdf,
+  downloadResumeFile,
+} from '../../../services/api.js';
 import { computeLocalSkillMatch } from '../../../services/jobContextStore.js';
 import Banner from '../ui/Banner.jsx';
 import { IconDownload, IconFormDoc } from '../ui/Icons.jsx';
@@ -25,8 +28,13 @@ export default function ApplicationFoundScreen({
     [jobDescription, initialJd, profile, resume]
   );
 
-  const hasResume = Boolean(resume);
-  const resumeName = resume?.originalFileName || 'No resume uploaded';
+  // Use the job-specific resume filename ONLY when explicitly bound to this exact job context.
+  // Never display AI, tailored, or optimized labels in employer-facing filenames or rows.
+  const hasJobSpecificResume = Boolean(fillContext?.jobSpecificResumeId);
+  const hasResume = Boolean(resume) || hasJobSpecificResume;
+  const resumeName = hasJobSpecificResume
+    ? fillContext?.jobSpecificResumeFileName || resume?.originalFileName || 'Resume.pdf'
+    : resume?.originalFileName || 'No resume uploaded';
   const jobMetaLine = [
     fillContext?.job?.title || fillContext?.detection?.jobTitle || '',
     fillContext?.job?.company || fillContext?.detection?.companyName || '',
@@ -39,14 +47,25 @@ export default function ApplicationFoundScreen({
     setErrorMessage('');
     setDownloading(true);
     try {
-      const res = await downloadResumeFile();
+      const res = hasJobSpecificResume
+        ? await downloadOptimizedResumePdf(fillContext.jobSpecificResumeId)
+        : await downloadResumeFile();
       if (!res.ok) {
         if (res.status === 401 && onUnauthorized) {
           onUnauthorized(res.error);
           return;
         }
         setErrorMessage(res.error || 'Could not download your saved resume.');
+        return;
       }
+      const url = URL.createObjectURL(res.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = hasJobSpecificResume ? resumeName : res.fileName || resumeName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } finally {
       setDownloading(false);
     }
@@ -96,12 +115,6 @@ export default function ApplicationFoundScreen({
                 </p>
               )}
 
-              {fillContext?.tailoredResumeTitle && (
-                <p className="mt-1 rounded-[3px] border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
-                  Tailored copy ready · Original résumé unchanged
-                </p>
-              )}
-
               {skillMatch.total > 0 && (
                 <div className="mt-2 space-y-1">
                   <p className="text-[10px] font-semibold text-[#18221f]">
@@ -144,7 +157,7 @@ export default function ApplicationFoundScreen({
                 rows={4}
                 value={jobDescription}
                 onChange={(e) => setJobDescription(e.target.value)}
-                placeholder="Paste the job description to tailor your resume and answers..."
+                placeholder="Paste the job description..."
                 className="w-full resize-y rounded-[2px] border border-[#d7d0c3] bg-white px-2.5 py-2 text-[11px] leading-relaxed text-[#18221f] outline-none placeholder:text-[#8c8982] focus:border-[#114239] focus:ring-2 focus:ring-[#114239]/15"
               />
               {onTailorResume && (
@@ -153,7 +166,7 @@ export default function ApplicationFoundScreen({
                   onClick={() => onTailorResume(jobDescription.trim())}
                   className="text-[11px] font-semibold text-[#114239] underline underline-offset-2 hover:text-[#0d332c]"
                 >
-                  Open in Docs to tailor resume →
+                  Open in Docs →
                 </button>
               )}
             </div>

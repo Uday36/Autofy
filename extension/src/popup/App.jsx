@@ -47,11 +47,11 @@ import FillScreen from './components/fill/FillScreen.jsx';
 import JobContextScreen from './components/fill/JobContextScreen.jsx';
 import HomeScreen from './components/home/HomeScreen.jsx';
 import AppHeader from './components/layout/AppHeader.jsx';
+import BottomNav from './components/layout/BottomNav.jsx';
 import ProfileMenu from './components/layout/ProfileMenu.jsx';
 import ProfileHubScreen from './components/profile/ProfileHubScreen.jsx';
 import SettingsScreen from './components/settings/SettingsScreen.jsx';
 import Banner from './components/ui/Banner.jsx';
-import { IconMail, IconSearch } from './components/ui/Icons.jsx';
 import LoadingState from './components/ui/LoadingState.jsx';
 import {
   AI_ANSWERS_AVAILABLE,
@@ -66,11 +66,11 @@ const VIEW_META = {
 };
 
 const HOME_FEATURE_META = {
-  job: { title: APP_NAME, subtitle: 'Job detected on page', showBack: true },
+  job: { title: APP_NAME, subtitle: 'Job analysis & resume choice', showBack: true },
   found: { title: APP_NAME, subtitle: 'Application form found', showBack: true },
   fill: { title: 'Fill Application', subtitle: 'Resume, profile & AI autofill', showBack: true },
   email: { title: 'Auto Email', subtitle: '', showBack: true },
-  apply: { title: 'Auto Apply', subtitle: 'Live resume-matched job discovery', showBack: true },
+  apply: { title: 'Auto Apply', subtitle: 'Job discovery & apply', showBack: true },
 };
 
 export default function App() {
@@ -245,10 +245,12 @@ export default function App() {
       detection,
       job: mergedJob,
       extractedJd: bestJd,
-      ...(retained?.tailoredResumeId
+      ...(retained?.jobContextId ? { jobContextId: retained.jobContextId } : {}),
+      ...(retained?.jobAnalysisId ? { jobAnalysisId: retained.jobAnalysisId } : {}),
+      ...(retained?.jobSpecificResumeId
         ? {
-            tailoredResumeId: retained.tailoredResumeId,
-            tailoredResumeTitle: retained.tailoredResumeTitle || 'Tailored Resume',
+            jobSpecificResumeId: retained.jobSpecificResumeId,
+            jobSpecificResumeFileName: retained.jobSpecificResumeFileName || '',
           }
         : {}),
     };
@@ -855,6 +857,7 @@ export default function App() {
             <LoadingState message="Restoring your session..." />
           ) : isJobView ? (
             <JobContextScreen
+              user={authState.user}
               resume={summaryData.resume}
               profile={summaryData.profile}
               jobContext={activeJobContext}
@@ -867,32 +870,53 @@ export default function App() {
                   url: ctx?.sourceUrl || ctx?.url || '',
                   job: ctx,
                   extractedJd: ctx?.jobDescription || '',
+                  jobContextId: ctx?.jobContextId || null,
+                  jobAnalysisId: ctx?.jobAnalysisId || null,
+                  jobSpecificResumeId: null,
+                  jobSpecificResumeFileName: '',
                 });
                 setSelectedJob(ctx || null);
                 setWaitingForForm(false);
                 setHomeFeature('fill');
               }}
-              onProceedWithTailored={({ tailoredResumeId, tailoredResumeTitle, jobContext: ctx }) => {
+              onProceedWithTailored={({
+                jobContextId,
+                jobAnalysisId,
+                jobSpecificResumeId,
+                jobSpecificResumeFileName,
+                jobContext: ctx,
+              }) => {
                 clearGlobalBanners();
                 setFillSessionContext({
                   tabId: ctx?.tabId || activeTabIdRef.current,
                   url: ctx?.sourceUrl || ctx?.url || '',
                   job: ctx,
                   extractedJd: ctx?.jobDescription || '',
-                  tailoredResumeId,
-                  tailoredResumeTitle,
+                  jobContextId,
+                  jobAnalysisId,
+                  jobSpecificResumeId,
+                  jobSpecificResumeFileName,
                 });
                 setWaitingForForm(false);
                 setHomeFeature('fill');
               }}
-              onEnterWaitingMode={async ({ tailoredResumeId, tailoredResumeTitle } = {}) => {
+              onEnterWaitingMode={async ({
+                jobContextId,
+                jobAnalysisId,
+                jobSpecificResumeId,
+                jobSpecificResumeFileName,
+              } = {}) => {
                 setWaitingForForm(true);
                 const tabId = activeJobContext?.tabId || activeTabIdRef.current;
                 if (tabId && activeJobContext) {
                   const updated = await saveJobContextForTab(tabId, {
                     ...activeJobContext,
                     waitingForForm: true,
-                    ...(tailoredResumeId ? { tailoredResumeId, tailoredResumeTitle } : {}),
+                    ...(jobContextId ? { jobContextId } : {}),
+                    ...(jobAnalysisId ? { jobAnalysisId } : {}),
+                    ...(jobSpecificResumeId
+                      ? { jobSpecificResumeId, jobSpecificResumeFileName }
+                      : {}),
                   });
                   if (updated) setActiveJobContext(updated);
                 }
@@ -946,29 +970,48 @@ export default function App() {
               profile={summaryData.profile}
               preferences={preferences}
               onStartFillOnNewTab={() => setHomeFeature('fill')}
+              onPasteJobDescription={(jdText) => {
+                navigate('docs', { initialJobDescription: jdText || '' });
+              }}
               onUnauthorized={handleUnauthorized}
               onClearGlobalBanners={clearGlobalBanners}
             />
           ) : activeView === 'fill' ? (
             <HomeScreen
-              user={authState.user}
               resume={summaryData.resume}
-              profile={summaryData.profile}
-              onOpenJobInFill={(job) => {
+              onStartTailorToFill={async () => {
+                clearGlobalBanners();
+                const ctx = await getActivePageContext().catch(() => null);
+                if (ctx?.tabId) activeTabIdRef.current = ctx.tabId;
+                const extracted = await extractJobFromActiveTab().catch(() => null);
+                const retained =
+                  ctx?.tabId && ctx?.url
+                    ? await getRetainedJobContext(ctx.tabId, ctx.url).catch(() => null)
+                    : null;
+                const merged = {
+                  ...(retained || {}),
+                  ...(extracted?.ok ? extracted : {}),
+                  tabId: ctx?.tabId || activeTabIdRef.current,
+                  url: ctx?.url || retained?.sourceUrl || '',
+                  sourceUrl: ctx?.url || retained?.sourceUrl || '',
+                };
+                if (ctx?.tabId && (merged.jobTitle || merged.jobDescription)) {
+                  const saved = await saveJobContextForTab(ctx.tabId, merged).catch(() => null);
+                  setActiveJobContext(saved || merged);
+                } else {
+                  setActiveJobContext(merged);
+                }
+                setWaitingForForm(false);
+                setHomeFeature('job');
+              }}
+              onStartFillApplication={async () => {
                 clearGlobalBanners();
                 setFillSessionContext(null);
-                setSelectedJob(job || null);
+                setSelectedJob(null);
                 setHomeFeature('fill');
               }}
-              onPasteJobDescription={(jdText) => {
-                navigate('docs', { initialJobDescription: jdText || '' });
-              }}
-              onOpenAutoApply={() => {
-                clearGlobalBanners();
-                setHomeFeature('apply');
-              }}
+              onChangeResume={() => navigate('profile', { profileTab: 'resume' })}
               onRequestSiteAccess={handleRequestSiteAccessFromHome}
-              onUnauthorized={handleUnauthorized}
               onClearGlobalBanners={clearGlobalBanners}
             />
           ) : activeView === 'docs' ? (
@@ -1004,34 +1047,24 @@ export default function App() {
         </main>
       )}
 
-      {isHomeView && (
-        <footer
-          aria-label="Secondary actions"
-          className="grid shrink-0 grid-cols-2 gap-2 border-t border-[#e5dfd3] bg-[#f6f2e9] px-3.5 py-2.5"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              clearGlobalBanners();
-              setHomeFeature('email');
-            }}
-            className="flex h-9 items-center justify-center gap-1.5 rounded-[4px] border border-[#d8d1c4] bg-white px-3 text-[12px] font-semibold text-[#114239] transition hover:border-[#bfb6a5] hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
-          >
-            <IconMail className="h-3.5 w-3.5" />
-            <span>Auto Email</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              clearGlobalBanners();
-              setHomeFeature('apply');
-            }}
-            className="flex h-9 items-center justify-center gap-1.5 rounded-[4px] border border-[#d8d1c4] bg-white px-3 text-[12px] font-semibold text-[#114239] transition hover:border-[#bfb6a5] hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
-          >
-            <IconSearch className="h-3.5 w-3.5" />
-            <span>Auto Apply</span>
-          </button>
-        </footer>
+      {isSignedIn && (
+        <BottomNav
+          activeTab={
+            activeView === 'fill' && (homeFeature === 'email' || homeFeature === 'apply')
+              ? homeFeature
+              : null
+          }
+          onOpenAutoEmail={() => {
+            clearGlobalBanners();
+            setActiveView('fill');
+            setHomeFeature('email');
+          }}
+          onOpenAutoApply={() => {
+            clearGlobalBanners();
+            setActiveView('fill');
+            setHomeFeature('apply');
+          }}
+        />
       )}
     </div>
   );

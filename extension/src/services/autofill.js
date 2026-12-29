@@ -112,6 +112,45 @@ export async function executeAutofillOnTab(tabId, approvedItems) {
   }
 }
 
+export async function uploadFileOnTab(tabId, { fieldId, fileKind = 'resume', fileName, mimeType = 'application/pdf', base64Data }) {
+  const chromeApi = getChromeApi();
+  if (!chromeApi?.tabs || !tabId || !fieldId) {
+    return { ok: false, manualFallback: true, reason: 'Active browser tab is unavailable for file upload.' };
+  }
+
+  const injected = await ensureContentScript(tabId, { chromeApi });
+  if (!injected.ok) {
+    return { ok: false, manualFallback: true, reason: injected.error || 'Could not access the page to upload the file.' };
+  }
+
+  try {
+    const response = await chromeApi.tabs.sendMessage(tabId, {
+      type: EXTENSION_MESSAGES.AUTOFILL_UPLOAD_FILE,
+      fieldId,
+      fileKind,
+      fileName,
+      mimeType,
+      base64Data,
+    });
+    if (!response?.ok) {
+      return {
+        ok: false,
+        manualFallback: true,
+        fileName: response?.fileName || fileName,
+        reason: response?.reason || 'Automatic file upload was blocked. Please upload manually.',
+      };
+    }
+    return response;
+  } catch {
+    return {
+      ok: false,
+      manualFallback: true,
+      fileName,
+      reason: 'Lost connection to the page while uploading the file. Please upload manually.',
+    };
+  }
+}
+
 export async function executeRepeatableSectionsOnTab(tabId, profile) {
   const chromeApi = getChromeApi();
   if (!chromeApi?.tabs || !tabId || !profile) {

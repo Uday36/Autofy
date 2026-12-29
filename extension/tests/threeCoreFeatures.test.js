@@ -13,34 +13,41 @@ function readExt(relPath) {
 }
 
 describe('Three Core Features Redesign — Home, Auto Email & Auto Apply wiring', () => {
-  it('renders job discovery feed on Home with Top match, For you/Saved tabs, Ctrl+V paste, and bottom Auto Email / Auto Apply actions', () => {
+  it('wires Home = Fill Application (two modes), global BottomNav (Auto Email | Auto Apply), and job discovery in Auto Apply', () => {
     const homeSrc = readExt('src/popup/components/home/HomeScreen.jsx');
+    const bottomNavSrc = readExt('src/popup/components/layout/BottomNav.jsx');
+    const applySrc = readExt('src/popup/components/apply/AutoApplyScreen.jsx');
     const cardSrc = readExt('src/popup/components/home/JobCard.jsx');
     const fillSrc = readExt('src/popup/components/fill/FillScreen.jsx');
     const appSrc = readExt('src/popup/App.jsx');
 
-    assert.match(homeSrc, /No job found on this page/);
-    assert.match(homeSrc, /Ctrl\+V/);
-    assert.match(homeSrc, /For you/);
-    assert.match(homeSrc, /Saved/);
-    assert.match(homeSrc, /discoverJobs/);
+    // Home = Fill Application only (no job listings)
+    assert.match(homeSrc, /Tailor to Fill/);
+    assert.match(homeSrc, /Fill Application/);
+    assert.doesNotMatch(homeSrc, /discoverJobs|Needs Your Input|Profile Readiness/i);
+
+    // Auto Apply owns ALL job discovery
+    assert.match(applySrc, /For you/);
+    assert.match(applySrc, /Saved/);
+    assert.match(applySrc, /discoverJobs/);
     assert.match(cardSrc, /Top match/);
     assert.match(cardSrc, /Open job/);
-    assert.doesNotMatch(homeSrc, /Needs Your Input|Profile Readiness/i);
-    assert.doesNotMatch(homeSrc, /19,146|19146|19,161|19161/);
+    assert.doesNotMatch(applySrc, /19,146|19146|19,161|19161/);
+
+    // Global permanent BottomNav with ONLY Auto Email | Auto Apply
+    assert.match(bottomNavSrc, /Auto Email/);
+    assert.match(bottomNavSrc, /Auto Apply/);
+    assert.match(appSrc, /<BottomNav/);
 
     assert.match(fillSrc, /Application form found/);
     assert.match(fillSrc, /We fill it from your résumé\./);
     assert.match(fillSrc, /Goes in with/);
     assert.match(fillSrc, /Fill application →/);
 
-    assert.match(appSrc, /Auto Email/);
-    assert.match(appSrc, /Auto Apply/);
     assert.match(appSrc, /<HomeScreen/);
     assert.match(appSrc, /<AutoEmailScreen/);
     assert.match(appSrc, /<AutoApplyScreen/);
     assert.match(appSrc, /isFillView/);
-    assert.doesNotMatch(appSrc, /<BottomNav/);
   });
 
   it('wires Auto Email direct gmail.send flow and Auto Apply real discovery handoff', () => {
@@ -67,7 +74,8 @@ describe('Three Core Features Redesign — Home, Auto Email & Auto Apply wiring'
     assert.match(emailSrc, /Sending \{sendProgress\.current\} of \{sendProgress\.total\}\.\.\./);
     assert.doesNotMatch(emailSrc, /Create Gmail Draft|Creating Gmail draft|Open Gmail Drafts/);
     assert.match(applySrc, /discoverJobs/);
-    assert.match(applySrc, /Apply on Official Site/);
+    assert.match(applySrc, /runAutonomousApplication/);
+    assert.match(applySrc, /AgentProgressCard/);
     assert.match(applySrc, /onStartFillOnNewTab/);
     assert.match(apiSrc, /export function generateApplicationEmail/);
     assert.match(apiSrc, /export function sendGmailEmail/);

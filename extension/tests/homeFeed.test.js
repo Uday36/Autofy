@@ -93,9 +93,9 @@ describe('Home job discovery helpers', () => {
     assert.doesNotMatch(homeSrc, /BrowserDiscoveryCard|Source integration status|sourceRegistry|Needs API key|Rate-limited|Partner API|Blocked \(403\)|>Portals<|>Sources<|No verified closing deadlines|All sources|Amazon Careers|Arbeitnow/);
     assert.doesNotMatch(cardSrc, /job\.source|Recheck/);
     assert.doesNotMatch(applySrc, /getPlatformCompatibilityMatrix|Supported \(generic\)|>Platforms<|job\.source/);
-    assert.match(homeSrc, /No jobs found yet\./);
-    assert.match(homeSrc, /No saved jobs yet\./);
-    assert.match(homeSrc, /No matching jobs found\./);
+    assert.match(applySrc, /No jobs found yet\./);
+    assert.match(applySrc, /No saved jobs yet\./);
+    assert.match(applySrc, /No matching jobs found\./);
   });
 });
 

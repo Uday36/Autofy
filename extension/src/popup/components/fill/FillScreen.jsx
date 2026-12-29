@@ -18,10 +18,14 @@ import {
 } from '../../../content/multipage/progressStore.js';
 import { sanitizeStepUrl } from '../../../content/multipage/stepDetector.js';
 import {
+  analyzeJobDescription,
   createAnswerMemory,
+  downloadCoverLetterPdf,
+  downloadOptimizedResumePdf,
   downloadResumeFile,
   fetchAnswerMemories,
   generateApplicationAnswers,
+  generateCoverLetter,
 } from '../../../services/api.js';
 import {
   getLocalSavedAnswers,
@@ -48,6 +52,7 @@ import {
   prepareAutofillPlan,
   prepareFormScanOnTab,
   stopAutofillOnTab,
+  uploadFileOnTab,
 } from '../../../services/autofill.js';
 import {
   getActivePageDetectionResults,
@@ -55,6 +60,10 @@ import {
   stopActivePageDetection,
 } from '../../../services/formDetection.js';
 import { extractJobFromActiveTab } from '../../../services/jobAnalysis.js';
+import {
+  completeJobApplicationContext,
+  createJobContextId,
+} from '../../../services/jobDocumentStore.js';
 import {
   clearMultiPageSession,
   focusNavigationControlOnTab,
@@ -69,6 +78,11 @@ import {
   loadTabState,
   saveTabState,
 } from '../../../services/tabStateStore.js';
+import {
+  findDocumentFields,
+  runContextCoverLetterAutomation,
+  runContextResumeUpload,
+} from '../../utils/documentAutomation.js';
 import {
   buildDirectAutofillPayload,
   canAutoFillAiAnswers,
@@ -571,6 +585,28 @@ export default function FillScreen({
     [detection?.fields]
   );
 
+  const activeJobContextId = useMemo(
+    () =>
+      fillContext?.jobContextId ||
+      createJobContextId({
+        url: pageContext?.url || fillContext?.url || detection?.stepInfo?.sanitizedUrl || '',
+        jobTitle:
+          jobMeta?.jobTitle ||
+          fillContext?.job?.title ||
+          detection?.jobTitle ||
+          selectedJob?.title ||
+          '',
+        companyName:
+          jobMeta?.companyName ||
+          fillContext?.job?.company ||
+          detection?.companyName ||
+          selectedJob?.company ||
+          '',
+        tabId: activeTabId,
+      }),
+    [fillContext, pageContext?.url, detection, jobMeta, selectedJob, activeTabId]
+  );
+
   const recordHistorySnapshot = useCallback(
     async ({ planSnapshot, resultsSnapshot, status }) => {
       if (!userId || !Array.isArray(resultsSnapshot) || resultsSnapshot.length === 0) {
@@ -613,7 +649,12 @@ export default function FillScreen({
       { userConfirmed: true }
     );
     setRecentApps(next);
-    setInfoMessage('Marked as submitted by you.');
+    // Clear temporary job-specific resume/cover letter association on completion
+    // so the user's original resume is automatically restored as default for future jobs.
+    if (activeJobContextId) {
+      await completeJobApplicationContext(userId, activeJobContextId);
+    }
+    setInfoMessage('Marked as submitted by you. Original resume remains the default for new applications.');
   };
 
   const handleGrantSiteAccess = async () => {
@@ -877,6 +918,86 @@ export default function FillScreen({
           : null;
       let effectivePlan = applySessionProgressToPlan(refreshedBasePlan, stepRecordNow);
       let latestAiAnswers = aiAnswers;
+      const docFields = findDocumentFields(currentDetection.fields || []);
+      const docNotices = [];
+
+      // Automatic job-specific cover letter generation (required OR optional fields).
+      let coverLetterOutcome = null;
+      if (docFields.hasCoverLetterField) {
+        setAutomationStage('Preparing job-specific cover letter...');
+        let jdInfo = {
+          jobTitle: jobMeta?.jobTitle || fillContext?.job?.title || currentDetection?.jobTitle || '',
+          companyName: jobMeta?.companyName || fillContext?.job?.company || currentDetection?.companyName || '',
+          location: jobMeta?.location || fillContext?.job?.location || '',
+          url: pageContext?.url || fillContext?.url || '',
+          jobDescription: fillContext?.extractedJd || fillContext?.job?.jobDescription || '',
+          jobAnalysisId: fillContext?.jobAnalysisId || null,
+        };
+        if (!jdInfo.jobDescription || jdInfo.jobDescription.length < 60) {
+          const extracted = await extractJobFromActiveTab().catch(() => null);
+          if (extracted?.ok) {
+            jdInfo = {
+              ...jdInfo,
+              jobTitle: extracted.jobTitle || jdInfo.jobTitle,
+              companyName: extracted.companyName || jdInfo.companyName,
+              location: extracted.location || jdInfo.location,
+              jobDescription: extracted.jobDescription || jdInfo.jobDescription,
+            };
+          }
+        }
+
+        const candidateFullName =
+          profile?.personal?.fullName ||
+          [profile?.personal?.firstName, profile?.personal?.lastName].filter(Boolean).join(' ') ||
+          resume?.parsedData?.personal?.fullName ||
+          '';
+
+        coverLetterOutcome = await runContextCoverLetterAutomation({
+          userId,
+          jobContextId: activeJobContextId,
+          jobInfo: jdInfo,
+          candidateFullName,
+          originalResume: resume,
+          targetTabId,
+          coverLetterTextFields: docFields.coverLetterTextFields,
+          coverLetterFileFields: docFields.coverLetterFileFields,
+          analyzeJob: analyzeJobDescription,
+          generateLetter: generateCoverLetter,
+          downloadLetterPdf: downloadCoverLetterPdf,
+          uploadFile: uploadFileOnTab,
+        });
+
+        if (coverLetterOutcome?.status === 401 && onUnauthorized) {
+          onUnauthorized(coverLetterOutcome.error);
+          return;
+        }
+
+        if (coverLetterOutcome?.ok && coverLetterOutcome.text && docFields.coverLetterTextFields.length > 0) {
+          const textIds = new Set(docFields.coverLetterTextFields.map((f) => f.id));
+          effectivePlan = effectivePlan.map((item) =>
+            textIds.has(item.fieldId) && !String(item.currentValue || '').trim()
+              ? {
+                  ...item,
+                  proposedValue: coverLetterOutcome.text,
+                  status: MATCH_STATUS.READY,
+                  matchSource: 'cover_letter',
+                  confidence: 0.9,
+                  approved: true,
+                  reason: 'Generated cover letter for this role.',
+                }
+              : item
+          );
+        }
+
+        if (coverLetterOutcome?.fileResult?.ok && coverLetterOutcome.fileResult.verified) {
+          docNotices.push(`Cover letter attached (${coverLetterOutcome.fileResult.fileName}).`);
+        } else if (coverLetterOutcome?.fileResult?.manualFallback) {
+          docNotices.push(`Cover letter needs manual upload: ${coverLetterOutcome.fileResult.reason}`);
+        } else if (coverLetterOutcome?.attempted && !coverLetterOutcome.ok && coverLetterOutcome.error) {
+          docNotices.push(coverLetterOutcome.error);
+        }
+      }
+
       if (aiAutoFillEnabled && selectEligibleAiQuestions(effectivePlan).length > 0) {
         setAutomationStage('Reading job description & drafting answers...');
         const aiDrafts = await fetchAiDraftsForCurrentPage(effectivePlan);
@@ -918,6 +1039,39 @@ export default function FillScreen({
       const results = res.results || [];
       let summary = res.summary ? { ...res.summary } : null;
       let repResult = null;
+
+      // Automatic verified resume upload (job-specific resume ONLY when bound to THIS exact
+      // jobContextId; otherwise original uploaded resume).
+      if (!summary?.stoppedEarly && docFields.resumeUploadFields.length > 0) {
+        setAutomationStage('Attaching resume...');
+        const resumeUploadOutcome = await runContextResumeUpload({
+          userId,
+          jobContextId: activeJobContextId,
+          originalResume: resume,
+          targetTabId,
+          resumeUploadFields: docFields.resumeUploadFields,
+          downloadOriginal: downloadResumeFile,
+          downloadJobSpecific: downloadOptimizedResumePdf,
+          uploadFile: uploadFileOnTab,
+        });
+        if (resumeUploadOutcome?.status === 401 && onUnauthorized) {
+          onUnauthorized(resumeUploadOutcome.reason);
+          return;
+        }
+        if (resumeUploadOutcome?.attempted) {
+          if (resumeUploadOutcome.verified) {
+            docNotices.push(`Resume attached (${resumeUploadOutcome.fileName}).`);
+          } else if (resumeUploadOutcome.manualFallback) {
+            docNotices.push(
+              `Resume needs manual upload (${resumeUploadOutcome.fileName}): ${resumeUploadOutcome.results?.[0]?.reason || resumeUploadOutcome.reason || 'Select the file manually.'}`
+            );
+          }
+        }
+      }
+
+      if (docNotices.length > 0) {
+        setInfoMessage(docNotices.join(' '));
+      }
 
       // Dynamically add & fill remaining repeatable section entries (Education, Experience,
       // Projects, Certifications) from the user's real saved profile when not stopped early.

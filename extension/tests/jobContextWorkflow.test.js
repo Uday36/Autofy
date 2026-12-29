@@ -210,17 +210,17 @@ describe('Fill Application — Automatic Job Context, Cross-Page Continuity & Du
     const swSrc = fs.readFileSync(path.resolve(extRoot, 'src/background/serviceWorker.js'), 'utf8');
     const csSrc = fs.readFileSync(path.resolve(extRoot, 'src/content/contentScript.js'), 'utf8');
 
-    assert.match(jobSrc, /Tailor & apply/);
-    assert.match(jobSrc, /Fill application/);
+    assert.match(jobSrc, /Optimize Resume for This Job/);
+    assert.match(jobSrc, /Continue Without Resume Optimization/);
     assert.match(jobSrc, /You have/);
     assert.match(jobSrc, /See the description/);
-    assert.match(jobSrc, /Original résumé stays unchanged/);
+    assert.match(jobSrc, /Original resume stays unchanged/);
     assert.match(jobSrc, /analyzeJobDescription/);
     assert.match(jobSrc, /generateOptimizedResume/);
     assert.match(jobSrc, /downloadOptimizedResumePdf/);
     assert.match(jobSrc, /Waiting for the form/);
     assert.match(jobSrc, /Show me/);
-    assert.doesNotMatch(jobSrc, /Rezifi|Last free application/i);
+    assert.doesNotMatch(jobSrc, /Rezifi|Last free application|Autofy_Tailored/i);
 
     assert.match(appSrc, /<JobContextScreen/);
     assert.match(appSrc, /getRetainedJobContext/);
