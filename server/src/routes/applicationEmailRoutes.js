@@ -1,14 +1,14 @@
 import { Router } from 'express';
 import {
-  handleCreateGmailDraft,
   handleGenerateApplicationEmail,
+  handleSendGmailEmail,
 } from '../controllers/applicationEmailController.js';
 import { requireAuth } from '../middleware/auth.js';
 import { applicationAnswerLimiter } from '../middleware/rateLimiter.js';
 import { validateBody } from '../middleware/validate.js';
 import {
-  createGmailDraftSchema,
   generateApplicationEmailSchema,
+  sendGmailEmailSchema,
 } from '../validators/applicationEmailValidators.js';
 
 const router = Router();
@@ -22,10 +22,10 @@ router.post(
 );
 
 router.post(
-  '/gmail-draft',
+  '/gmail-send',
   applicationAnswerLimiter,
-  validateBody(createGmailDraftSchema),
-  handleCreateGmailDraft
+  validateBody(sendGmailEmailSchema),
+  handleSendGmailEmail
 );
 
 export default router;

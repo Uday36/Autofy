@@ -23,7 +23,7 @@ export const API_PATHS = {
   APPLICATION_ANSWERS_GENERATE: '/api/application-answers/generate',
   ANSWER_MEMORY: '/api/answer-memory',
   APPLICATION_EMAIL_GENERATE: '/api/application-emails/generate',
-  APPLICATION_EMAIL_GMAIL_DRAFT: '/api/application-emails/gmail-draft',
+  APPLICATION_EMAIL_GMAIL_SEND: '/api/application-emails/gmail-send',
   JOB_DISCOVER: '/api/jobs/discover',
   JOB_SOURCES: '/api/jobs/sources',
   JOB_REFRESH: '/api/jobs/refresh',

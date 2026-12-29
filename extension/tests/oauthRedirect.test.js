@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { GOOGLE_OAUTH_REDIRECT_PATH } from '../../shared/constants.js';
-import { requestGmailComposeToken } from '../src/services/gmailAuth.js';
+import { GMAIL_SEND_SCOPE, requestGmailSendToken } from '../src/services/gmailAuth.js';
 import { startGoogleSignIn } from '../src/services/googleAuth.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -37,7 +37,7 @@ afterEach(() => {
   }
 });
 
-describe('Google OAuth & Gmail draft redirect URI consistency', () => {
+describe('Google OAuth & Gmail send redirect URI consistency', () => {
   it('uses the single shared GOOGLE_OAUTH_REDIRECT_PATH ("google") in both auth modules', () => {
     assert.equal(GOOGLE_OAUTH_REDIRECT_PATH, 'google');
     const googleSrc = fs.readFileSync(path.resolve(extensionRoot, 'src/services/googleAuth.js'), 'utf8');
@@ -82,7 +82,7 @@ describe('Google OAuth & Gmail draft redirect URI consistency', () => {
     assert.ok(exchangedPayload.codeVerifier);
   });
 
-  it('sends the registered /google redirect URI with least-privilege gmail.compose scope for Gmail drafts', async () => {
+  it('sends the registered /google redirect URI with least-privilege gmail.send scope for direct Gmail sending', async () => {
     let capturedAuthUrl = null;
     const expectedRedirect = `https://${TEST_EXT_ID}.chromiumapp.org/google`;
 
@@ -90,22 +90,38 @@ describe('Google OAuth & Gmail draft redirect URI consistency', () => {
       assert.equal(interactive, true);
       capturedAuthUrl = new URL(url);
       const state = capturedAuthUrl.searchParams.get('state');
-      return `${expectedRedirect}#access_token=gmail_tok_abc&expires_in=3600&state=${encodeURIComponent(state)}`;
+      return `${expectedRedirect}#access_token=gmail_tok_abc&scope=${encodeURIComponent(GMAIL_SEND_SCOPE)}&expires_in=3600&state=${encodeURIComponent(state)}`;
     });
 
-    const result = await requestGmailComposeToken({ clientId: TEST_CLIENT_ID });
+    const result = await requestGmailSendToken({ clientId: TEST_CLIENT_ID });
 
     assert.equal(result.ok, true);
     assert.equal(result.accessToken, 'gmail_tok_abc');
     assert.equal(result.expiresIn, 3600);
     assert.deepEqual(paths, ['google']);
+    assert.equal(capturedAuthUrl.origin, 'https://accounts.google.com');
     assert.equal(capturedAuthUrl.searchParams.get('client_id'), TEST_CLIENT_ID);
     assert.equal(capturedAuthUrl.searchParams.get('redirect_uri'), expectedRedirect);
     assert.equal(capturedAuthUrl.searchParams.get('response_type'), 'token');
     assert.equal(
       capturedAuthUrl.searchParams.get('scope'),
-      'https://www.googleapis.com/auth/gmail.compose'
+      'https://www.googleapis.com/auth/gmail.send'
     );
+
+    // Rejects token lacking gmail.send scope (forces reauthorization).
+    installChromeIdentityStub(async ({ url }) => {
+      const state = new URL(url).searchParams.get('state');
+      return `${expectedRedirect}#access_token=gmail_tok_old&scope=https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fgmail.compose&state=${encodeURIComponent(state)}`;
+    });
+    const missingScope = await requestGmailSendToken({ clientId: TEST_CLIENT_ID });
+    assert.equal(missingScope.ok, false);
+    assert.equal(missingScope.code, 'MISSING_GMAIL_SEND_SCOPE');
+
+    // Surfaces clear Error 403 / test-user guidance on access_denied.
+    installChromeIdentityStub(async () => `${expectedRedirect}#error=access_denied`);
+    const denied = await requestGmailSendToken({ clientId: TEST_CLIENT_ID });
+    assert.equal(denied.ok, false);
+    assert.match(denied.error, /Test users/i);
   });
 
   it('surfaces the exact non-secret redirect URI when redirect_uri_mismatch occurs', async () => {
@@ -117,7 +133,7 @@ describe('Google OAuth & Gmail draft redirect URI consistency', () => {
     assert.match(loginErr.error, new RegExp(expectedRedirect.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 
     installChromeIdentityStub(async () => `${expectedRedirect}#error=redirect_uri_mismatch`);
-    const gmailErr = await requestGmailComposeToken({ clientId: TEST_CLIENT_ID });
+    const gmailErr = await requestGmailSendToken({ clientId: TEST_CLIENT_ID });
     assert.equal(gmailErr.ok, false);
     assert.match(gmailErr.error, new RegExp(expectedRedirect.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 

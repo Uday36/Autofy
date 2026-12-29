@@ -43,7 +43,7 @@ describe('Three Core Features Redesign — Home, Auto Email & Auto Apply wiring'
     assert.doesNotMatch(appSrc, /<BottomNav/);
   });
 
-  it('wires Auto Email Gmail compose-only draft flow and Auto Apply real discovery handoff', () => {
+  it('wires Auto Email direct gmail.send flow and Auto Apply real discovery handoff', () => {
     const emailSrc = readExt('src/popup/components/email/AutoEmailScreen.jsx');
     const applySrc = readExt('src/popup/components/apply/AutoApplyScreen.jsx');
     const gmailAuthSrc = readExt('src/services/gmailAuth.js');
@@ -51,20 +51,24 @@ describe('Three Core Features Redesign — Home, Auto Email & Auto Apply wiring'
     const apiSrc = readExt('src/services/api.js');
 
     assert.equal(API_PATHS.APPLICATION_EMAIL_GENERATE, '/api/application-emails/generate');
-    assert.equal(API_PATHS.APPLICATION_EMAIL_GMAIL_DRAFT, '/api/application-emails/gmail-draft');
+    assert.equal(API_PATHS.APPLICATION_EMAIL_GMAIL_SEND, '/api/application-emails/gmail-send');
     assert.equal(API_PATHS.JOB_DISCOVER, '/api/jobs/discover');
     assert.equal(EXTENSION_MESSAGES.GMAIL_CONNECT, 'AUTOFY_GMAIL_CONNECT');
 
-    assert.match(gmailAuthSrc, /https:\/\/www\.googleapis\.com\/auth\/gmail\.compose/);
-    assert.doesNotMatch(gmailAuthSrc, /gmail\.modify|gmail\.send|mail\.google\.com/);
+    assert.match(gmailAuthSrc, /https:\/\/www\.googleapis\.com\/auth\/gmail\.send/);
+    assert.doesNotMatch(gmailAuthSrc, /gmail\.compose|gmail\.modify|mail\.google\.com/);
     assert.match(swSrc, /GMAIL_CONNECT/);
-    assert.match(emailSrc, /Create Gmail Draft/);
-    assert.match(emailSrc, /Open Gmail Drafts/);
+    const emailHelpersSrc = readExt('src/popup/utils/emailHelpers.js');
+    assert.match(emailSrc, /formatPrimarySendLabel/);
+    assert.match(emailHelpersSrc, /'Send Email'/);
+    assert.match(emailHelpersSrc, /'Send Emails'/);
+    assert.match(emailSrc, /Sending \{sendProgress\.current\} of \{sendProgress\.total\}/);
+    assert.doesNotMatch(emailSrc, /Create Gmail Draft|Creating Gmail draft|Open Gmail Drafts/);
     assert.match(applySrc, /discoverJobs/);
     assert.match(applySrc, /Apply on Official Site/);
     assert.match(applySrc, /onStartFillOnNewTab/);
     assert.match(apiSrc, /export function generateApplicationEmail/);
-    assert.match(apiSrc, /export function createGmailDraft/);
+    assert.match(apiSrc, /export function sendGmailEmail/);
     assert.match(apiSrc, /export function discoverJobs/);
   });
 

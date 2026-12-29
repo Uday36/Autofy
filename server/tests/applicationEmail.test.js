@@ -6,14 +6,15 @@ import { describe, it } from 'node:test';
 import { RESUME_MIME_TYPES } from '../../shared/constants.js';
 import { createApp } from '../src/app.js';
 import {
+  __resetEmailSendIdempotencyForTests,
   buildMimeMessageWithAttachment,
-  createGmailDraft,
   extractContactEmailsFromText,
   generateApplicationEmail,
+  sendGmailEmail,
 } from '../src/services/applicationEmailService.js';
 import {
-  createGmailDraftSchema,
   generateApplicationEmailSchema,
+  sendGmailEmailSchema,
 } from '../src/validators/applicationEmailValidators.js';
 
 function withConnectedDb(fn) {
@@ -28,7 +29,7 @@ function withConnectedDb(fn) {
   };
 }
 
-describe('Auto Email service, MIME builder, Gmail draft & auth guards', () => {
+describe('Auto Email service, MIME builder, direct Gmail send & auth guards', () => {
   it('validates input schemas and prevents header injection in MIME messages', () => {
     assert.equal(
       generateApplicationEmailSchema.safeParse({
@@ -45,13 +46,23 @@ describe('Auto Email service, MIME builder, Gmail draft & auth guards', () => {
       true
     );
     assert.equal(
-      createGmailDraftSchema.safeParse({
+      sendGmailEmailSchema.safeParse({
         recipientEmail: 'hr@acme.com',
         subject: 'Application',
         body: 'Hello team',
         gmailAccessToken: 'short',
       }).success,
       false
+    );
+    assert.equal(
+      sendGmailEmailSchema.safeParse({
+        recipientEmail: 'hr@acme.com',
+        subject: 'Application',
+        body: 'Hello team',
+        gmailAccessToken: 'ya29.fake_valid_length_access_token_12345',
+        idempotencyKey: 'send_key_123456',
+      }).success,
+      true
     );
 
     const mime = buildMimeMessageWithAttachment({
@@ -72,10 +83,11 @@ describe('Auto Email service, MIME builder, Gmail draft & auth guards', () => {
   });
 
   it(
-    'generates an email from profile/resume and creates a real Gmail draft with attached resume bytes',
+    'generates an email from profile/resume and sends directly via users.messages.send with attached PDF and duplicate prevention',
     withConnectedDb(async () => {
+      __resetEmailSendIdempotencyForTests();
       let genSelectedFields = '';
-      let draftSelectedFields = '';
+      let sendSelectedFields = '';
       const emailRes = await generateApplicationEmail(
         {
           userId: '507f1f77bcf86cd799439011',
@@ -125,10 +137,39 @@ describe('Auto Email service, MIME builder, Gmail draft & auth guards', () => {
       assert.equal(emailRes.resume.available, true);
       assert.equal(emailRes.resume.fileName, 'Jane_Doe_CV.pdf');
 
+      let fetchCalls = 0;
       let capturedAuth = '';
       let capturedUrl = '';
       let capturedRaw = '';
-      const draftRes = await createGmailDraft(
+      const deps = {
+        ResumeModel: {
+          findOne: () => ({
+            select(fields) {
+              sendSelectedFields = fields;
+              return this;
+            },
+            lean: async () => ({
+              storedFileKey: 'gridfs:507f1f77bcf86cd799439011/abc.pdf',
+              originalFileName: 'Jane_Doe_CV.pdf',
+              mimeType: RESUME_MIME_TYPES.PDF,
+            }),
+          }),
+        },
+        openStream: async () => Readable.from([Buffer.from('%PDF-1.4 sample-bytes')]),
+        fetchImpl: async (url, init) => {
+          fetchCalls += 1;
+          capturedUrl = url;
+          capturedAuth = init.headers.Authorization;
+          capturedRaw = JSON.parse(init.body).raw;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ id: 'msg_sent_789', threadId: 'thr_123' }),
+          };
+        },
+      };
+
+      const sendRes = await sendGmailEmail(
         {
           userId: '507f1f77bcf86cd799439011',
           recipientEmail: 'hr@acme.com',
@@ -136,44 +177,82 @@ describe('Auto Email service, MIME builder, Gmail draft & auth guards', () => {
           body: emailRes.body,
           gmailAccessToken: 'ya29.fake_valid_length_access_token_12345',
           attachResume: true,
+          idempotencyKey: 'idem_test_001',
         },
-        {
-          ResumeModel: {
-            findOne: () => ({
-              select(fields) {
-                draftSelectedFields = fields;
-                return this;
-              },
-              lean: async () => ({
-                storedFileKey: 'gridfs:507f1f77bcf86cd799439011/abc.pdf',
-                originalFileName: 'Jane_Doe_CV.pdf',
-                mimeType: RESUME_MIME_TYPES.PDF,
-              }),
-            }),
-          },
-          openStream: async () => Readable.from([Buffer.from('%PDF-1.4 sample-bytes')]),
-          fetchImpl: async (url, init) => {
-            capturedUrl = url;
-            capturedAuth = init.headers.Authorization;
-            capturedRaw = JSON.parse(init.body).message.raw;
-            return {
-              ok: true,
-              status: 200,
-              json: async () => ({ id: 'draft_123', message: { id: 'msg_456' } }),
-            };
-          },
-        }
+        deps
       );
 
-      assert.equal(draftSelectedFields, '+storedFileKey');
-
-      assert.equal(capturedUrl, 'https://gmail.googleapis.com/gmail/v1/users/me/drafts');
+      assert.equal(sendSelectedFields, '+storedFileKey');
+      assert.equal(capturedUrl, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
+      assert.doesNotMatch(capturedUrl, /drafts/);
       assert.match(capturedAuth, /^Bearer ya29\./);
       const decoded = Buffer.from(capturedRaw, 'base64url').toString('utf8');
+      assert.match(decoded, /Content-Type: multipart\/mixed;/);
       assert.match(decoded, /Jane_Doe_CV\.pdf/);
-      assert.equal(draftRes.draftId, 'draft_123');
-      assert.equal(draftRes.attachedResume, true);
-      assert.equal(draftRes.gmailDraftUrl, 'https://mail.google.com/mail/#drafts');
+      assert.match(decoded, /To: hr@acme\.com/);
+      assert.equal(sendRes.sent, true);
+      assert.equal(sendRes.messageId, 'msg_sent_789');
+      assert.equal(sendRes.attachedResume, true);
+      assert.equal(fetchCalls, 1);
+
+      // Duplicate click with the same idempotencyKey must NOT call Gmail API a second time!
+      const dupRes = await sendGmailEmail(
+        {
+          userId: '507f1f77bcf86cd799439011',
+          recipientEmail: 'hr@acme.com',
+          subject: emailRes.subject,
+          body: emailRes.body,
+          gmailAccessToken: 'ya29.fake_valid_length_access_token_12345',
+          attachResume: true,
+          idempotencyKey: 'idem_test_001',
+        },
+        deps
+      );
+      assert.equal(dupRes.duplicatePrevented, true);
+      assert.equal(dupRes.messageId, 'msg_sent_789');
+      assert.equal(fetchCalls, 1);
+
+      // Must fail honestly if Gmail does not return a message id confirmation.
+      await assert.rejects(
+        () =>
+          sendGmailEmail(
+            {
+              userId: '507f1f77bcf86cd799439011',
+              recipientEmail: 'hr@acme.com',
+              subject: 'Test',
+              body: 'Hello',
+              gmailAccessToken: 'ya29.fake_valid_length_access_token_12345',
+              attachResume: false,
+            },
+            {
+              fetchImpl: async () => ({
+                ok: true,
+                status: 200,
+                json: async () => ({}),
+              }),
+            }
+          ),
+        (err) => err.code === 'GMAIL_UNCONFIRMED_SEND'
+      );
+
+      // 403 maps cleanly to GMAIL_AUTH_FAILED.
+      await assert.rejects(
+        () =>
+          sendGmailEmail(
+            {
+              userId: '507f1f77bcf86cd799439011',
+              recipientEmail: 'hr@acme.com',
+              subject: 'Test',
+              body: 'Hello',
+              gmailAccessToken: 'ya29.fake_valid_length_access_token_12345',
+              attachResume: false,
+            },
+            {
+              fetchImpl: async () => ({ ok: false, status: 403 }),
+            }
+          ),
+        (err) => err.code === 'GMAIL_AUTH_FAILED'
+      );
     })
   );
 
@@ -237,12 +316,12 @@ describe('Auto Email service, MIME builder, Gmail draft & auth guards', () => {
       });
       assert.equal(genRes.status, 401);
 
-      const draftRes = await fetch(`${base}/api/application-emails/gmail-draft`, {
+      const sendRes = await fetch(`${base}/api/application-emails/gmail-send`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
       });
-      assert.equal(draftRes.status, 401);
+      assert.equal(sendRes.status, 401);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

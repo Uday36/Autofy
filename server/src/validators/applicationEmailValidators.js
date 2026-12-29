@@ -26,12 +26,13 @@ export const generateApplicationEmailSchema = z
   })
   .strict();
 
-export const createGmailDraftSchema = z
+export const sendGmailEmailSchema = z
   .object({
     recipientEmail: z.string().trim().email('Enter a valid recipient email address.').max(254),
     subject: z.string().trim().min(1, 'Subject is required.').max(200),
     body: z.string().trim().min(1, 'Email body is required.').max(12000),
     gmailAccessToken: z.string().trim().min(20, 'Gmail authorization token is required.').max(4096),
     attachResume: z.boolean().optional().default(true),
+    idempotencyKey: z.string().trim().min(8).max(160).optional(),
   })
   .strict();

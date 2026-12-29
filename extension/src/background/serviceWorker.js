@@ -2,7 +2,7 @@ import { APP_NAME, EXTENSION_MESSAGES } from '../../../shared/constants.js';
 import { logoutCurrentSession } from '../services/api.js';
 import { configureTrustedStorageAccess } from '../services/authStorage.js';
 import { startGoogleSignIn } from '../services/googleAuth.js';
-import { requestGmailComposeToken } from '../services/gmailAuth.js';
+import { requestGmailSendToken } from '../services/gmailAuth.js';
 import { classifyTabAccessError } from '../services/permissions.js';
 import {
   configureSidePanelBehavior,
@@ -191,7 +191,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
 
-    requestGmailComposeToken()
+    requestGmailSendToken()
       .then((result) => sendResponse(result))
       .catch(() =>
         sendResponse({

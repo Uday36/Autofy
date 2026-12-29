@@ -7,7 +7,21 @@ import { runGeminiApplicationEmail } from './aiProviderService.js';
 import { buildVerifiedCandidateSnapshot } from './applicationAnswerGuardService.js';
 import { openResumeReadStream } from './storageService.js';
 
-const GMAIL_DRAFTS_ENDPOINT = 'https://gmail.googleapis.com/gmail/v1/users/me/drafts';
+const GMAIL_SEND_ENDPOINT = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
+const SEND_IDEMPOTENCY_TTL_MS = 5 * 60 * 1000;
+const recentSendMap = new Map(); // `${userId}:${idempotencyKey}` -> { status: 'in_flight'|'sent', expiresAt, result? }
+
+function pruneRecentSends(nowMs = Date.now()) {
+  for (const [k, entry] of recentSendMap.entries()) {
+    if (!entry || entry.expiresAt <= nowMs) {
+      recentSendMap.delete(k);
+    }
+  }
+}
+
+export function __resetEmailSendIdempotencyForTests() {
+  recentSendMap.clear();
+}
 
 function assertDatabaseConnected() {
   if (mongoose.connection.readyState !== 1) {
@@ -242,13 +256,22 @@ export async function generateApplicationEmail(
 }
 
 /**
- * Creates a real Gmail draft via the Gmail REST API using the user's OAuth
- * `gmail.compose` token. Reads the authenticated user's private saved resume
- * directly from storage and attaches it when `attachResume` is true.
- * Never sends emails automatically and never persists the Gmail token.
+ * Sends a reviewed email directly via the Gmail REST API (`users.messages.send`)
+ * using the authenticated user's short-lived OAuth `gmail.send` token.
+ * Reads the user's private saved resume directly from storage when `attachResume` is true.
+ * Never creates a Gmail draft, never persists the Gmail token, and prevents duplicate
+ * sends via `idempotencyKey`.
  */
-export async function createGmailDraft(
-  { userId, recipientEmail, subject, body, gmailAccessToken, attachResume = true },
+export async function sendGmailEmail(
+  {
+    userId,
+    recipientEmail,
+    subject,
+    body,
+    gmailAccessToken,
+    attachResume = true,
+    idempotencyKey = '',
+  },
   {
     ResumeModel = Resume,
     openStream = openResumeReadStream,
@@ -257,87 +280,131 @@ export async function createGmailDraft(
 ) {
   assertDatabaseConnected();
 
-  let attachment = null;
-  let resumeMeta = { attached: false, fileName: null };
+  const cleanKey = String(idempotencyKey || '').trim();
+  const cacheKey = cleanKey ? `${String(userId)}:${cleanKey}` : '';
+  const nowMs = Date.now();
+  pruneRecentSends(nowMs);
 
-  if (attachResume) {
-    const resumeDoc = await ResumeModel.findOne({ userId }).select('+storedFileKey').lean();
-    if (resumeDoc?.storedFileKey) {
-      const stream = await openStream(resumeDoc.storedFileKey);
-      const buffer = await readStreamToBuffer(stream);
-      attachment = {
-        fileName: resumeDoc.originalFileName || 'resume.pdf',
-        mimeType: resumeDoc.mimeType || RESUME_MIME_TYPES.PDF,
-        buffer,
-      };
-      resumeMeta = {
-        attached: true,
-        fileName: sanitizeAttachmentFileName(attachment.fileName),
-      };
+  if (cacheKey && recentSendMap.has(cacheKey)) {
+    const existing = recentSendMap.get(cacheKey);
+    if (existing.status === 'sent' && existing.result) {
+      return { ...existing.result, duplicatePrevented: true };
     }
+    throw new AppError(409, 'This email is already being sent. Please wait a moment.', {
+      code: 'DUPLICATE_SEND_IN_PROGRESS',
+    });
   }
 
-  const mimeMessage = buildMimeMessageWithAttachment({
-    to: recipientEmail,
-    subject,
-    body,
-    attachment,
-  });
+  if (cacheKey) {
+    recentSendMap.set(cacheKey, {
+      status: 'in_flight',
+      expiresAt: nowMs + SEND_IDEMPOTENCY_TTL_MS,
+    });
+  }
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 20000);
-  let response;
   try {
-    response = await fetchImpl(GMAIL_DRAFTS_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${gmailAccessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        message: {
-          raw: encodeBase64Url(Buffer.from(mimeMessage, 'utf8')),
+    let attachment = null;
+    let resumeMeta = { attached: false, fileName: null };
+
+    if (attachResume) {
+      const resumeDoc = await ResumeModel.findOne({ userId }).select('+storedFileKey').lean();
+      if (resumeDoc?.storedFileKey) {
+        const stream = await openStream(resumeDoc.storedFileKey);
+        const buffer = await readStreamToBuffer(stream);
+        attachment = {
+          fileName: resumeDoc.originalFileName || 'resume.pdf',
+          mimeType: resumeDoc.mimeType || RESUME_MIME_TYPES.PDF,
+          buffer,
+        };
+        resumeMeta = {
+          attached: true,
+          fileName: sanitizeAttachmentFileName(attachment.fileName),
+        };
+      }
+    }
+
+    const mimeMessage = buildMimeMessageWithAttachment({
+      to: recipientEmail,
+      subject,
+      body,
+      attachment,
+    });
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
+    let response;
+    try {
+      response = await fetchImpl(GMAIL_SEND_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${gmailAccessToken}`,
+          'Content-Type': 'application/json',
         },
-      }),
-      signal: controller.signal,
-    });
+        body: JSON.stringify({
+          raw: encodeBase64Url(Buffer.from(mimeMessage, 'utf8')),
+        }),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error?.name === 'AbortError') {
+        throw new AppError(504, 'Gmail send request timed out. Check your Sent folder before retrying.', {
+          code: 'GMAIL_TIMEOUT',
+        });
+      }
+      throw new AppError(502, 'Unable to reach Gmail API right now.', {
+        code: 'GMAIL_UNREACHABLE',
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403) {
+        throw new AppError(
+          403,
+          'Gmail send permission was denied or expired. Reauthorize with gmail.send and ensure Gmail API is enabled and your account is listed as an OAuth test user if unverified.',
+          { code: 'GMAIL_AUTH_FAILED' }
+        );
+      }
+      if (response.status === 429) {
+        throw new AppError(429, 'Gmail API rate limit reached. Please try again shortly.', {
+          code: 'GMAIL_RATE_LIMITED',
+        });
+      }
+      throw new AppError(502, 'Gmail API could not send the email. Please try again.', {
+        code: 'GMAIL_PROVIDER_ERROR',
+      });
+    }
+
+    const payload = await response.json();
+    if (!payload?.id) {
+      throw new AppError(502, 'Gmail did not confirm delivery of this message. Check your Sent folder before retrying.', {
+        code: 'GMAIL_UNCONFIRMED_SEND',
+      });
+    }
+
+    const result = {
+      sent: true,
+      messageId: payload.id,
+      threadId: payload.threadId || null,
+      attachedResume: resumeMeta.attached,
+      fileName: resumeMeta.fileName,
+      sentAt: new Date().toISOString(),
+    };
+
+    if (cacheKey) {
+      recentSendMap.set(cacheKey, {
+        status: 'sent',
+        expiresAt: Date.now() + SEND_IDEMPOTENCY_TTL_MS,
+        result,
+      });
+    }
+
+    return result;
   } catch (error) {
-    if (error?.name === 'AbortError') {
-      throw new AppError(504, 'Gmail draft request timed out. Please try again.', {
-        code: 'GMAIL_TIMEOUT',
-      });
+    if (cacheKey && recentSendMap.get(cacheKey)?.status === 'in_flight') {
+      recentSendMap.delete(cacheKey);
     }
-    throw new AppError(502, 'Unable to reach Gmail API right now.', {
-      code: 'GMAIL_UNREACHABLE',
-    });
-  } finally {
-    clearTimeout(timeoutId);
+    throw error;
   }
-
-  if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
-      throw new AppError(
-        403,
-        'Gmail draft permission was denied or expired. Reconnect Gmail access and verify Gmail API is enabled in Google Cloud.',
-        { code: 'GMAIL_AUTH_FAILED' }
-      );
-    }
-    if (response.status === 429) {
-      throw new AppError(429, 'Gmail API rate limit reached. Please try again shortly.', {
-        code: 'GMAIL_RATE_LIMITED',
-      });
-    }
-    throw new AppError(502, 'Gmail API could not create the draft. Please try again.', {
-      code: 'GMAIL_PROVIDER_ERROR',
-    });
-  }
-
-  const payload = await response.json();
-  return {
-    draftId: payload?.id || null,
-    messageId: payload?.message?.id || null,
-    attachedResume: resumeMeta.attached,
-    fileName: resumeMeta.fileName,
-    gmailDraftUrl: 'https://mail.google.com/mail/#drafts',
-  };
 }

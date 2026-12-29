@@ -1,6 +1,6 @@
 import {
-  createGmailDraft,
   generateApplicationEmail,
+  sendGmailEmail,
 } from '../services/applicationEmailService.js';
 
 export async function handleGenerateApplicationEmail(req, res, next) {
@@ -20,17 +20,18 @@ export async function handleGenerateApplicationEmail(req, res, next) {
   }
 }
 
-export async function handleCreateGmailDraft(req, res, next) {
+export async function handleSendGmailEmail(req, res, next) {
   try {
-    const result = await createGmailDraft({
+    const result = await sendGmailEmail({
       userId: req.auth.userId,
       recipientEmail: req.body.recipientEmail,
       subject: req.body.subject,
       body: req.body.body,
       gmailAccessToken: req.body.gmailAccessToken,
       attachResume: req.body.attachResume,
+      idempotencyKey: req.body.idempotencyKey,
     });
-    res.status(201).json({ ok: true, ...result });
+    res.status(200).json({ ok: true, ...result });
   } catch (error) {
     next(error);
   }

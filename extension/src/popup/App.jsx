@@ -69,7 +69,7 @@ const HOME_FEATURE_META = {
   job: { title: APP_NAME, subtitle: 'Job detected on page', showBack: true },
   found: { title: APP_NAME, subtitle: 'Application form found', showBack: true },
   fill: { title: 'Fill Application', subtitle: 'Resume, profile & AI autofill', showBack: true },
-  email: { title: 'Auto Email', subtitle: 'AI email & Gmail draft with resume', showBack: true },
+  email: { title: 'Auto Email', subtitle: '', showBack: true },
   apply: { title: 'Auto Apply', subtitle: 'Live resume-matched job discovery', showBack: true },
 };
 
@@ -934,6 +934,7 @@ export default function App() {
             />
           ) : activeView === 'fill' && homeFeature === 'email' ? (
             <AutoEmailScreen
+              user={authState.user}
               resume={summaryData.resume}
               onUnauthorized={handleUnauthorized}
               onClearGlobalBanners={clearGlobalBanners}

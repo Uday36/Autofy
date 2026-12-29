@@ -657,8 +657,8 @@ export function generateApplicationEmail(payload) {
   });
 }
 
-export function createGmailDraft(payload) {
-  return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GMAIL_DRAFT, {
+export function sendGmailEmail(payload) {
+  return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GMAIL_SEND, {
     method: 'POST',
     body: payload,
     timeoutMs: 35000,
