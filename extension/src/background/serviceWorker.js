@@ -1,11 +1,17 @@
 import { APP_NAME, EXTENSION_MESSAGES } from '../../../shared/constants.js';
-import { logoutCurrentSession, sendGmailEmail } from '../services/api.js';
+import {
+  disconnectGmailServerAccount,
+  fetchGmailServerStatus,
+  logoutCurrentSession,
+  sendGmailEmail,
+} from '../services/api.js';
 import {
   configureTrustedStorageAccess,
   getStoredSession,
 } from '../services/authStorage.js';
 import { startGoogleSignIn } from '../services/googleAuth.js';
 import {
+  connectGmailWithPkce,
   disconnectGmailSendToken,
   getGmailTokenStatus,
   invalidateGmailToken,
@@ -195,9 +201,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === EXTENSION_MESSAGES.GMAIL_STATUS) {
     getStoredSession()
-      .then((session) => {
+      .then(async (session) => {
         const userId = session?.user?.id || session?.user?._id || '';
-        sendResponse({ ok: true, ...getGmailTokenStatus(userId) });
+        const serverStatus = await fetchGmailServerStatus();
+        if (serverStatus?.ok) {
+          sendResponse({
+            ok: true,
+            connected: Boolean(serverStatus.data?.connected),
+            scope: serverStatus.data?.scope || null,
+            connectedAt: serverStatus.data?.connectedAt || null,
+            needsReconnect: Boolean(serverStatus.data?.needsReconnect),
+            mode: 'server',
+          });
+          return;
+        }
+        // Fallback strictly when backend endpoint is not yet deployed (404).
+        if (serverStatus?.status === 404) {
+          sendResponse({ ok: true, ...getGmailTokenStatus(userId), mode: 'local' });
+          return;
+        }
+        sendResponse({ ok: true, ...getGmailTokenStatus(userId), mode: 'local' });
       })
       .catch(() => sendResponse({ ok: true, connected: false, expiresAt: null, scope: null }));
     return true;
@@ -212,6 +235,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     getStoredSession()
       .then(async (session) => {
         const userId = session?.user?.id || session?.user?._id || '';
+        // Prefer persistent one-time server-side connection (Authorization Code + PKCE).
+        const serverStatus = await fetchGmailServerStatus();
+        if (serverStatus?.ok) {
+          if (serverStatus.data?.connected && !message?.forceConsent) {
+            sendResponse({
+              ok: true,
+              connected: true,
+              scope: serverStatus.data.scope,
+              connectedAt: serverStatus.data.connectedAt,
+              reused: true,
+              mode: 'server',
+            });
+            return;
+          }
+          const pkceRes = await connectGmailWithPkce();
+          if (pkceRes.ok) {
+            sendResponse(pkceRes);
+            return;
+          }
+          // Fall back to local cache ONLY if server connect route is missing (404)
+          if (pkceRes.status !== 404) {
+            sendResponse({
+              ok: false,
+              code: pkceRes.code,
+              error: pkceRes.error,
+            });
+            return;
+          }
+        }
+
         const result = await requestGmailSendToken({
           userId,
           forceConsent: Boolean(message?.forceConsent),
@@ -234,6 +287,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           expiresAt: result.expiresAt,
           reused: Boolean(result.reused),
           source: result.source,
+          mode: 'local',
         });
       })
       .catch(() =>
@@ -247,8 +301,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === EXTENSION_MESSAGES.GMAIL_DISCONNECT) {
     getStoredSession()
-      .then((session) => {
+      .then(async (session) => {
         const userId = session?.user?.id || session?.user?._id || '';
+        await disconnectGmailServerAccount().catch(() => {});
         return disconnectGmailSendToken(userId);
       })
       .then((res) => sendResponse(res))
@@ -269,6 +324,37 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     getStoredSession()
       .then(async (session) => {
         const userId = session?.user?.id || session?.user?._id || '';
+
+        // 1. Check persistent server-side Gmail connection first (zero OAuth popups!).
+        const serverStatus = await fetchGmailServerStatus();
+        if (serverStatus?.ok) {
+          if (!serverStatus.data?.connected) {
+            sendResponse({
+              ok: false,
+              status: 403,
+              code: serverStatus.data?.needsReconnect
+                ? 'GMAIL_RECONNECT_REQUIRED'
+                : 'GMAIL_NOT_CONNECTED',
+              needsReauth: true,
+              error: serverStatus.data?.needsReconnect
+                ? 'Gmail authorization expired or was revoked. Click Connect Gmail to reconnect.'
+                : 'Gmail is not connected yet. Click Connect Gmail once before sending.',
+            });
+            return;
+          }
+
+          const serverSendRes = await sendGmailEmail({
+            recipientEmail: payload.recipientEmail,
+            subject: payload.subject,
+            body: payload.body,
+            attachResume: Boolean(payload.attachResume),
+            idempotencyKey: payload.idempotencyKey,
+          });
+          sendResponse(serverSendRes);
+          return;
+        }
+
+        // 2. Fallback when server Gmail connection routes are not yet deployed (404).
         const tokenRes = await requestGmailSendToken({
           userId,
           allowInteractive: message?.allowInteractive !== false,
@@ -317,7 +403,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               status: 403,
               code: 'GMAIL_AUTH_FAILED',
               needsReauth: true,
-              error: 'Gmail authorization expired. Click Send or Retry to reconnect Gmail.',
+              error: 'Gmail authorization expired. Click Connect Gmail to reconnect.',
             });
             return;
           }

@@ -5,6 +5,7 @@ import { Resume } from '../models/Resume.js';
 import { AppError } from '../utils/appError.js';
 import { runGeminiApplicationEmail } from './aiProviderService.js';
 import { buildVerifiedCandidateSnapshot } from './applicationAnswerGuardService.js';
+import { getValidServerGmailAccessToken } from './gmailConnectionService.js';
 import { openResumeReadStream } from './storageService.js';
 
 const GMAIL_SEND_ENDPOINT = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
@@ -268,7 +269,7 @@ export async function sendGmailEmail(
     recipientEmail,
     subject,
     body,
-    gmailAccessToken,
+    gmailAccessToken = '',
     attachResume = true,
     idempotencyKey = '',
   },
@@ -276,6 +277,7 @@ export async function sendGmailEmail(
     ResumeModel = Resume,
     openStream = openResumeReadStream,
     fetchImpl = globalThis.fetch,
+    resolveServerToken = getValidServerGmailAccessToken,
   } = {}
 ) {
   assertDatabaseConnected();
@@ -330,32 +332,47 @@ export async function sendGmailEmail(
       attachment,
     });
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 20000);
-    let response;
-    try {
-      response = await fetchImpl(GMAIL_SEND_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${gmailAccessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          raw: encodeBase64Url(Buffer.from(mimeMessage, 'utf8')),
-        }),
-        signal: controller.signal,
-      });
-    } catch (error) {
-      if (error?.name === 'AbortError') {
-        throw new AppError(504, 'Gmail send request timed out. Check your Sent folder before retrying.', {
-          code: 'GMAIL_TIMEOUT',
+    const usingServerConnection = !String(gmailAccessToken || '').trim();
+    let activeAccessToken = usingServerConnection
+      ? await resolveServerToken({ userId, forceRefresh: false })
+      : String(gmailAccessToken).trim();
+
+    const postToGmail = async (token) => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 20000);
+      try {
+        return await fetchImpl(GMAIL_SEND_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            raw: encodeBase64Url(Buffer.from(mimeMessage, 'utf8')),
+          }),
+          signal: controller.signal,
         });
+      } catch (error) {
+        if (error?.name === 'AbortError') {
+          throw new AppError(504, 'Gmail send request timed out. Check your Sent folder before retrying.', {
+            code: 'GMAIL_TIMEOUT',
+          });
+        }
+        throw new AppError(502, 'Unable to reach Gmail API right now.', {
+          code: 'GMAIL_UNREACHABLE',
+        });
+      } finally {
+        clearTimeout(timeoutId);
       }
-      throw new AppError(502, 'Unable to reach Gmail API right now.', {
-        code: 'GMAIL_UNREACHABLE',
-      });
-    } finally {
-      clearTimeout(timeoutId);
+    };
+
+    let response = await postToGmail(activeAccessToken);
+
+    // If Gmail returned 401 (expired token rejected before delivery) on a server-managed
+    // connection, force-refresh once and retry this single send automatically.
+    if (response.status === 401 && usingServerConnection) {
+      activeAccessToken = await resolveServerToken({ userId, forceRefresh: true });
+      response = await postToGmail(activeAccessToken);
     }
 
     if (!response.ok) {

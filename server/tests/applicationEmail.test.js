@@ -13,6 +13,14 @@ import {
   sendGmailEmail,
 } from '../src/services/applicationEmailService.js';
 import {
+  connectGmailAccount,
+  decryptGmailSecret,
+  encryptGmailSecret,
+  getValidServerGmailAccessToken,
+  GMAIL_SEND_SCOPE,
+} from '../src/services/gmailConnectionService.js';
+import {
+  connectGmailSchema,
   generateApplicationEmailSchema,
   sendGmailEmailSchema,
 } from '../src/validators/applicationEmailValidators.js';
@@ -359,8 +367,165 @@ describe('Auto Email service, MIME builder, direct Gmail send & auth guards', ()
         body: JSON.stringify({}),
       });
       assert.equal(sendRes.status, 401);
+
+      const statusRes = await fetch(`${base}/api/application-emails/gmail-status`);
+      assert.equal(statusRes.status, 401);
+
+      const connectRes = await fetch(`${base}/api/application-emails/gmail-connect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(connectRes.status, 401);
+
+      const disconnectRes = await fetch(`${base}/api/application-emails/gmail-disconnect`, {
+        method: 'DELETE',
+      });
+      assert.equal(disconnectRes.status, 401);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  it(
+    'encrypts one-time Gmail refresh tokens with AES-256-GCM, auto-refreshes expired tokens, and retries once on Gmail 401',
+    withConnectedDb(async () => {
+      const testConfig = {
+        googleClientId: 'cid.apps.googleusercontent.com',
+        googleClientSecret: 'super_secret_client_value',
+        googleAllowedRedirectUris: ['https://dffcbapgnplmdaalbgegmljbjhcdehnf.chromiumapp.org/google'],
+        accessTokenSecret: 'test_access_token_secret_at_least_32_characters_long',
+      };
+
+      const encrypted = encryptGmailSecret('1//0g_real_refresh_token', testConfig);
+      assert.doesNotMatch(encrypted, /real_refresh_token/);
+      assert.equal(decryptGmailSecret(encrypted, testConfig), '1//0g_real_refresh_token');
+      assert.equal(decryptGmailSecret(`${encrypted}tampered`, testConfig), '');
+
+      assert.equal(
+        connectGmailSchema.safeParse({
+          code: '4/0Acv_code_123456',
+          codeVerifier: 'v'.repeat(43),
+          redirectUri: testConfig.googleAllowedRedirectUris[0],
+        }).success,
+        true
+      );
+
+      let storedDoc = null;
+      const ConnectionModel = {
+        findOne: () => ({
+          select() { return this; },
+          lean: async () => storedDoc,
+        }),
+        findOneAndUpdate: (_q, update) => ({
+          lean: async () => {
+            storedDoc = { ...storedDoc, ...update.$set };
+            return storedDoc;
+          },
+        }),
+        updateOne: async (_q, update) => {
+          storedDoc = { ...storedDoc, ...update.$set };
+        },
+      };
+
+      const status = await connectGmailAccount(
+        {
+          userId: '507f1f77bcf86cd799439011',
+          code: '4/0Acv_code_123456',
+          codeVerifier: 'v'.repeat(43),
+          redirectUri: testConfig.googleAllowedRedirectUris[0],
+        },
+        {
+          config: testConfig,
+          ConnectionModel,
+          oauthClient: {
+            getToken: async () => ({
+              tokens: {
+                scope: GMAIL_SEND_SCOPE,
+                refresh_token: '1//0g_refresh_abc',
+                access_token: 'ya29.access_1',
+                expiry_date: Date.now() + 3600_000,
+              },
+            }),
+          },
+        }
+      );
+
+      assert.equal(status.connected, true);
+      assert.equal('encryptedRefreshToken' in status, false);
+      assert.equal('refreshToken' in status, false);
+
+      // Valid cached token returned without calling refreshAccessToken.
+      let refreshCount = 0;
+      const cached = await getValidServerGmailAccessToken(
+        { userId: '507f1f77bcf86cd799439011' },
+        {
+          config: testConfig,
+          ConnectionModel,
+          oauthClient: {
+            setCredentials() {},
+            refreshAccessToken: async () => {
+              refreshCount += 1;
+              return { credentials: { access_token: 'ya29.access_2', expiry_date: Date.now() + 3600_000 } };
+            },
+          },
+        }
+      );
+      assert.equal(cached, 'ya29.access_1');
+      assert.equal(refreshCount, 0);
+
+      // Server-managed send retries once after forceRefresh when Gmail responds 401.
+      let gmailCalls = 0;
+      const sent = await sendGmailEmail(
+        {
+          userId: '507f1f77bcf86cd799439011',
+          recipientEmail: 'recipient@example.com',
+          subject: 'Hello',
+          body: 'Test body',
+          attachResume: false,
+          idempotencyKey: 'idem_server_conn_1',
+        },
+        {
+          resolveServerToken: async ({ forceRefresh }) => {
+            if (forceRefresh) return 'ya29.refreshed_token_val';
+            return 'ya29.expired_token_val';
+          },
+          fetchImpl: async (_url, init) => {
+            gmailCalls += 1;
+            if (gmailCalls === 1) {
+              assert.equal(init.headers.Authorization, 'Bearer ya29.expired_token_val');
+              return { ok: false, status: 401 };
+            }
+            assert.equal(init.headers.Authorization, 'Bearer ya29.refreshed_token_val');
+            return { ok: true, status: 200, json: async () => ({ id: 'msg_srv_1', threadId: 'thr_srv_1' }) };
+          },
+        }
+      );
+      assert.equal(gmailCalls, 2);
+      assert.equal(sent.sent, true);
+      assert.equal(sent.messageId, 'msg_srv_1');
+
+      // Revoked refresh token marks revokedAt and throws GMAIL_RECONNECT_REQUIRED.
+      await assert.rejects(
+        () =>
+          getValidServerGmailAccessToken(
+            { userId: '507f1f77bcf86cd799439011', forceRefresh: true },
+            {
+              config: testConfig,
+              ConnectionModel,
+              oauthClient: {
+                setCredentials() {},
+                refreshAccessToken: async () => {
+                  const e = new Error('invalid_grant');
+                  e.response = { data: { error: 'invalid_grant' } };
+                  throw e;
+                },
+              },
+            }
+          ),
+        (err) => err.statusCode === 403 && err.code === 'GMAIL_RECONNECT_REQUIRED'
+      );
+      assert.ok(storedDoc.revokedAt instanceof Date);
+    })
+  );
 });

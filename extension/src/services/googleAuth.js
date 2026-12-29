@@ -1,6 +1,7 @@
 import { GOOGLE_OAUTH_REDIRECT_PATH } from '../../../shared/constants.js';
 import { extensionConfig } from '../config/env.js';
 import { exchangeGoogleAuthCode } from './api.js';
+import { runManagedWebAuthFlow } from './oauthFlowManager.js';
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_SCOPES = 'openid email profile';
@@ -89,23 +90,28 @@ export async function startGoogleSignIn({
 
   let callbackUrlString;
   try {
-    callbackUrlString = await chrome.identity.launchWebAuthFlow({
+    callbackUrlString = await runManagedWebAuthFlow({
       url: authUrl.toString(),
       interactive: true,
+      flowKey: 'google_sign_in',
     });
   } catch (error) {
     const safeMessage = sanitizeDiagnosticMessage(error?.message);
     const cancelled = safeMessage.toLowerCase().includes('did not approve');
     const isRedirectMismatch = safeMessage.toLowerCase().includes('redirect_uri_mismatch');
+    const isBusy = error?.code === 'OAUTH_FLOW_IN_PROGRESS';
     return {
       ok: false,
-      error: cancelled
-        ? 'Google sign-in was cancelled.'
-        : isRedirectMismatch
-          ? `Google OAuth redirect URI mismatch. Register ${redirectUri} in Google Cloud Console.`
-          : safeMessage
-            ? `Google sign-in could not be completed: ${safeMessage}`
-            : 'Google sign-in could not be completed.',
+      code: error?.code,
+      error: isBusy
+        ? safeMessage
+        : cancelled
+          ? 'Google sign-in was cancelled.'
+          : isRedirectMismatch
+            ? `Google OAuth redirect URI mismatch. Register ${redirectUri} in Google Cloud Console.`
+            : safeMessage
+              ? `Google sign-in could not be completed: ${safeMessage}`
+              : 'Google sign-in could not be completed.',
     };
   }
 

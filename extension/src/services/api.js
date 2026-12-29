@@ -657,6 +657,25 @@ export function generateApplicationEmail(payload) {
   });
 }
 
+export function fetchGmailServerStatus() {
+  return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GMAIL_STATUS, {
+    method: 'GET',
+  });
+}
+
+export function connectGmailServerAccount({ code, codeVerifier, redirectUri }) {
+  return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GMAIL_CONNECT, {
+    method: 'POST',
+    body: { code, codeVerifier, redirectUri },
+  });
+}
+
+export function disconnectGmailServerAccount() {
+  return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GMAIL_DISCONNECT, {
+    method: 'DELETE',
+  });
+}
+
 export function sendGmailEmail(payload) {
   return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GMAIL_SEND, {
     method: 'POST',

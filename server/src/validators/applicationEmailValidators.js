@@ -26,12 +26,20 @@ export const generateApplicationEmailSchema = z
   })
   .strict();
 
+export const connectGmailSchema = z
+  .object({
+    code: z.string().trim().min(6, 'Authorization code is required.').max(2048),
+    codeVerifier: z.string().trim().min(32, 'Invalid PKCE verifier.').max(256),
+    redirectUri: z.string().trim().url('Invalid redirect URI.').max(512),
+  })
+  .strict();
+
 export const sendGmailEmailSchema = z
   .object({
     recipientEmail: z.string().trim().email('Enter a valid recipient email address.').max(254),
     subject: z.string().trim().min(1, 'Subject is required.').max(200),
     body: z.string().trim().min(1, 'Email body is required.').max(12000),
-    gmailAccessToken: z.string().trim().min(20, 'Gmail authorization token is required.').max(4096),
+    gmailAccessToken: z.string().trim().min(20, 'Gmail authorization token is required.').max(4096).optional(),
     attachResume: z.boolean().optional().default(true),
     idempotencyKey: z.string().trim().min(8).max(160).optional(),
   })

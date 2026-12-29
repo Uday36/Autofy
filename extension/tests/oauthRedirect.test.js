@@ -7,10 +7,15 @@ import { GOOGLE_OAUTH_REDIRECT_PATH } from '../../shared/constants.js';
 import {
   GMAIL_SEND_SCOPE,
   __resetGmailTokenCacheForTests,
+  connectGmailWithPkce,
   getGmailTokenStatus,
   invalidateGmailToken,
   requestGmailSendToken,
 } from '../src/services/gmailAuth.js';
+import {
+  __resetOAuthFlowManagerForTests,
+  runManagedWebAuthFlow,
+} from '../src/services/oauthFlowManager.js';
 import { startGoogleSignIn } from '../src/services/googleAuth.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -224,5 +229,124 @@ describe('Google OAuth & Gmail send redirect URI consistency and token reuse', (
     const gmailErr = await requestGmailSendToken({ userId: 'u_redir', clientId: TEST_CLIENT_ID });
     assert.equal(gmailErr.ok, false);
     assert.match(gmailErr.error, new RegExp(expectedRedirect.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  });
+
+  it('prevents "Only one web auth flow is allowed at a time." via global mutex, stale-lease recovery, and settle retry', async () => {
+    __resetOAuthFlowManagerForTests();
+    const store = new Map();
+    const sessionArea = {
+      async get(key) {
+        return store.has(key) ? { [key]: store.get(key) } : {};
+      },
+      async set(obj) {
+        for (const [k, v] of Object.entries(obj)) store.set(k, v);
+      },
+      async remove(key) {
+        store.delete(key);
+      },
+    };
+
+    // 1. Concurrent same-flow calls share one flow; different flow fails cleanly instead of colliding.
+    let launches = 0;
+    const identityApi = {
+      launchWebAuthFlow: async () => {
+        launches += 1;
+        await new Promise((r) => setTimeout(r, 25));
+        return 'https://example.chromiumapp.org/google?ok=1';
+      },
+    };
+    const p1 = runManagedWebAuthFlow({
+      url: 'https://accounts.google.com/o/oauth2/v2/auth',
+      flowKey: 'gmail_connect_pkce',
+      identityApi,
+      storageArea: sessionArea,
+    });
+    const p2 = runManagedWebAuthFlow({
+      url: 'https://accounts.google.com/o/oauth2/v2/auth',
+      flowKey: 'gmail_connect_pkce',
+      identityApi,
+      storageArea: sessionArea,
+    });
+    await assert.rejects(
+      () =>
+        runManagedWebAuthFlow({
+          url: 'https://accounts.google.com/o/oauth2/v2/auth',
+          flowKey: 'google_sign_in',
+          identityApi,
+          storageArea: sessionArea,
+        }),
+      (err) => err.code === 'OAUTH_FLOW_IN_PROGRESS'
+    );
+    const [r1, r2] = await Promise.all([p1, p2]);
+    assert.equal(launches, 1);
+    assert.equal(r1, r2);
+    assert.equal(store.size, 0); // Lock released cleanly.
+
+    // 2. Stale lease from a crashed/restarted service worker auto-expires cleanly.
+    store.set('autofy_oauth_flow_lock_v1', {
+      flowKey: 'old',
+      ownerId: 'dead_owner',
+      startedAt: 1000,
+      expiresAt: 2000,
+    });
+    const afterStale = await runManagedWebAuthFlow({
+      url: 'https://accounts.google.com/o/oauth2/v2/auth',
+      flowKey: 'gmail_connect_pkce',
+      identityApi: { launchWebAuthFlow: async () => 'https://example.chromiumapp.org/google?ok=2' },
+      storageArea: sessionArea,
+      now: () => 5000,
+    });
+    assert.match(afterStale, /ok=2/);
+
+    // 3. Single settle retry recovers when Chrome briefly reports "Only one web auth flow is allowed at a time."
+    let attempts = 0;
+    const recovered = await runManagedWebAuthFlow({
+      url: 'https://accounts.google.com/o/oauth2/v2/auth',
+      flowKey: 'gmail_interactive_u1',
+      identityApi: {
+        launchWebAuthFlow: async () => {
+          attempts += 1;
+          if (attempts === 1) throw new Error('Only one web auth flow is allowed at a time.');
+          return 'https://example.chromiumapp.org/google?ok=3';
+        },
+      },
+      storageArea: sessionArea,
+      sleep: async () => {},
+    });
+    assert.equal(attempts, 2);
+    assert.match(recovered, /ok=3/);
+
+    // 4. Persistent one-time PKCE Gmail connection requests offline code & returns zero raw tokens.
+    let pkceUrl = null;
+    const pkceRes = await connectGmailWithPkce({
+      clientId: TEST_CLIENT_ID,
+      identityApi: {
+        getRedirectURL: () => `https://${TEST_EXT_ID}.chromiumapp.org/google`,
+        launchWebAuthFlow: async ({ url }) => {
+          pkceUrl = new URL(url);
+          const state = pkceUrl.searchParams.get('state');
+          return `https://${TEST_EXT_ID}.chromiumapp.org/google?code=pkce_code_123456&state=${encodeURIComponent(state)}`;
+        },
+      },
+      exchangeCode: async ({ code, codeVerifier, redirectUri }) => {
+        assert.equal(code, 'pkce_code_123456');
+        assert.ok(codeVerifier.length >= 32);
+        assert.equal(redirectUri, `https://${TEST_EXT_ID}.chromiumapp.org/google`);
+        return {
+          ok: true,
+          data: { connected: true, scope: GMAIL_SEND_SCOPE, connectedAt: '2026-12-29T00:00:00.000Z' },
+        };
+      },
+      storageArea: sessionArea,
+    });
+    assert.equal(pkceRes.ok, true);
+    assert.equal(pkceRes.connected, true);
+    assert.equal(pkceRes.mode, 'server');
+    assert.equal('accessToken' in pkceRes, false);
+    assert.equal('refreshToken' in pkceRes, false);
+    assert.equal(pkceUrl.searchParams.get('response_type'), 'code');
+    assert.equal(pkceUrl.searchParams.get('access_type'), 'offline');
+    assert.equal(pkceUrl.searchParams.get('prompt'), 'consent');
+    assert.equal(pkceUrl.searchParams.get('scope'), GMAIL_SEND_SCOPE);
   });
 });

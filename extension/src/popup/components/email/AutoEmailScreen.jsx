@@ -78,6 +78,7 @@ export default function AutoEmailScreen({
   const [sendProgress, setSendProgress] = useState(null); // { current, total, email, id } | null
   const [invalidQueueIds, setInvalidQueueIds] = useState([]);
   const [gmailConnected, setGmailConnected] = useState(false);
+  const [gmailBusy, setGmailBusy] = useState(false);
 
   const [hydrated, setHydrated] = useState(false);
   const [busy, setBusy] = useState(null); // 'generate' | 'send' | null
@@ -320,6 +321,30 @@ export default function AutoEmailScreen({
     setInvalidQueueIds((prev) => prev.filter((entry) => entry !== id));
   };
 
+  const handleConnectGmail = async () => {
+    if (gmailBusy || busy === 'send') return;
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+      setErrorMessage('Gmail connection requires running Autofy as a Chrome extension.');
+      return;
+    }
+    setErrorMessage('');
+    setGmailBusy(true);
+    try {
+      const authRes = await chrome.runtime.sendMessage({
+        type: EXTENSION_MESSAGES.GMAIL_CONNECT,
+      });
+      if (!authRes?.ok) {
+        setErrorMessage(authRes?.error || 'Could not connect Gmail.');
+        return;
+      }
+      setGmailConnected(true);
+    } catch {
+      setErrorMessage('Unable to start Gmail authorization. Please try again.');
+    } finally {
+      setGmailBusy(false);
+    }
+  };
+
   const handleDisconnectGmail = async () => {
     if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
     try {
@@ -464,6 +489,18 @@ export default function AutoEmailScreen({
     setSendProgress({ current: 1, total: targetIds.length, email: '', id: '' });
 
     try {
+      // Ensure Gmail is connected ONCE before starting the batch (never once per recipient).
+      if (!gmailConnected) {
+        const authRes = await chrome.runtime.sendMessage({
+          type: EXTENSION_MESSAGES.GMAIL_CONNECT,
+        });
+        if (!authRes?.ok) {
+          setErrorMessage(authRes?.error || 'Connect Gmail once before sending emails.');
+          return;
+        }
+        setGmailConnected(true);
+      }
+
       const result = await executeQueueSendBatch({
         queue: queueRef.current,
         targetIds,
@@ -472,7 +509,7 @@ export default function AutoEmailScreen({
         sendOne: (item) =>
           chrome.runtime.sendMessage({
             type: EXTENSION_MESSAGES.GMAIL_SEND_EMAIL,
-            allowInteractive: true,
+            allowInteractive: false,
             payload: {
               recipientEmail: item.recipientEmail,
               subject: item.subject,
@@ -606,13 +643,22 @@ export default function AutoEmailScreen({
             <IconMail className="h-3.5 w-3.5 text-[#114239]" />
             <h2 className="text-[12px] font-bold text-[#114239]">Auto Email</h2>
           </div>
-          {gmailConnected && (
+          {gmailConnected ? (
             <button
               type="button"
               onClick={handleDisconnectGmail}
-              className="text-[10px] font-medium text-[#5c6562] underline-offset-2 hover:text-[#114239] hover:underline"
+              className="text-[10px] font-medium text-[#166534] underline-offset-2 hover:text-[#114239] hover:underline"
             >
-              Disconnect Gmail
+              Connected · Disconnect
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={gmailBusy || busy === 'send'}
+              onClick={handleConnectGmail}
+              className="rounded-[4px] border border-[#114239]/35 bg-[#faf8f4] px-2 py-0.5 text-[10px] font-semibold text-[#114239] transition hover:bg-[#f1ece2] disabled:opacity-50"
+            >
+              {gmailBusy ? 'Connecting...' : 'Connect Gmail'}
             </button>
           )}
         </div>

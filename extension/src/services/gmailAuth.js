@@ -1,15 +1,22 @@
 import { GOOGLE_OAUTH_REDIRECT_PATH } from '../../../shared/constants.js';
 import { extensionConfig } from '../config/env.js';
+import { connectGmailServerAccount } from './api.js';
+import {
+  clearOAuthFlowLock,
+  runManagedWebAuthFlow,
+} from './oauthFlowManager.js';
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke';
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 const TOKEN_EXPIRY_SKEW_MS = 60 * 1000;
 const DEFAULT_USER_BUCKET = '__default__';
+const FLOW_SETTLE_DELAY_MS = 200;
 
 /**
- * Service-worker memory-only Gmail OAuth token cache, scoped by Autofy userId.
- * Tokens are NEVER written to chrome.storage, localStorage, MongoDB, logs, or React state.
+ * Service-worker memory-only fallback token cache, scoped by Autofy userId.
+ * Used only when the persistent server-side Gmail connection endpoint is unavailable.
+ * Tokens are NEVER written to chrome.storage, localStorage, MongoDB plaintext, logs, or React state.
  */
 const tokenCache = new Map(); // userKey -> { accessToken, expiresAt, scope, grantedAt }
 const inFlightRequests = new Map(); // userKey -> Promise<result>
@@ -19,9 +26,7 @@ function userBucket(userId) {
   return clean || DEFAULT_USER_BUCKET;
 }
 
-function generateState() {
-  const bytes = new Uint8Array(24);
-  crypto.getRandomValues(bytes);
+function bytesToBase64Url(bytes) {
   let binary = '';
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i]);
@@ -29,15 +34,40 @@ function generateState() {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function generateState() {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
+}
+
+function generateRandomBase64Url(byteLength = 32) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return bytesToBase64Url(bytes);
+}
+
+async function generatePkceChallenge(codeVerifier) {
+  const encoded = new TextEncoder().encode(codeVerifier);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  return bytesToBase64Url(new Uint8Array(digest));
+}
+
 function sanitizeMessage(raw) {
   return String(raw || '')
     .replace(/access_token=[^&\s]+/gi, 'access_token=[REDACTED]')
+    .replace(/code=[^&\s]+/gi, 'code=[REDACTED]')
     .replace(/https?:\/\/\S+/gi, '[URL]')
     .trim();
 }
 
 function formatGoogleAuthError(errorCode, redirectUri) {
   const code = String(errorCode || '').toLowerCase();
+  if (code.includes('only one web auth flow is allowed at a time') || code.includes('already open')) {
+    return 'A Google sign-in window is already open. Complete or close it, then try again.';
+  }
+  if (code.includes('timed out')) {
+    return 'Gmail authorization timed out. Please try connecting again.';
+  }
   if (code === 'access_denied' || code.includes('did not approve')) {
     return (
       'Gmail authorization was cancelled or blocked. ' +
@@ -68,7 +98,7 @@ function hasValidCachedEntry(entry, nowMs = Date.now()) {
 }
 
 /**
- * Returns non-secret connection status for a given Autofy user.
+ * Returns non-secret in-memory connection status for a given Autofy user.
  * Never exposes any access token.
  */
 export function getGmailTokenStatus(userId = '', nowMs = Date.now()) {
@@ -97,6 +127,7 @@ export function invalidateGmailToken(userId = '') {
 export function __resetGmailTokenCacheForTests() {
   tokenCache.clear();
   inFlightRequests.clear();
+  clearOAuthFlowLock();
 }
 
 /**
@@ -136,8 +167,127 @@ function isSilentInteractionError(rawError = '') {
   );
 }
 
-async function runWebAuthFlow({ clientId, interactive, promptMode }) {
-  const redirectUri = chrome.identity.getRedirectURL(GOOGLE_OAUTH_REDIRECT_PATH);
+/**
+ * One-time persistent Gmail connection using Authorization Code + PKCE (`gmail.send` only).
+ * Exchanges the code strictly on the backend so NO raw access or refresh token is ever
+ * stored in the Chrome extension or exposed to the frontend UI.
+ */
+export async function connectGmailWithPkce({
+  clientId = extensionConfig.googleClientId,
+  exchangeCode = connectGmailServerAccount,
+  identityApi = typeof chrome !== 'undefined' ? chrome.identity : null,
+  storageArea = null,
+} = {}) {
+  if (!identityApi || typeof identityApi.launchWebAuthFlow !== 'function') {
+    return {
+      ok: false,
+      error: 'Gmail connection requires running Autofy as an unpacked Chrome extension.',
+    };
+  }
+  if (!clientId) {
+    return {
+      ok: false,
+      error: 'Google OAuth Client ID is not configured in extension/.env.',
+    };
+  }
+
+  const redirectUri = identityApi.getRedirectURL(GOOGLE_OAUTH_REDIRECT_PATH);
+  const state = generateState();
+  const codeVerifier = generateRandomBase64Url(32);
+  const codeChallenge = await generatePkceChallenge(codeVerifier);
+
+  const authUrl = new URL(GOOGLE_AUTH_ENDPOINT);
+  authUrl.searchParams.set('client_id', clientId);
+  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('scope', GMAIL_SEND_SCOPE);
+  authUrl.searchParams.set('access_type', 'offline');
+  authUrl.searchParams.set('prompt', 'consent');
+  authUrl.searchParams.set('include_granted_scopes', 'false');
+  authUrl.searchParams.set('state', state);
+  authUrl.searchParams.set('code_challenge', codeChallenge);
+  authUrl.searchParams.set('code_challenge_method', 'S256');
+
+  let callbackUrlString;
+  try {
+    callbackUrlString = await runManagedWebAuthFlow({
+      url: authUrl.toString(),
+      interactive: true,
+      flowKey: 'gmail_connect_pkce',
+      identityApi,
+      storageArea,
+    });
+  } catch (error) {
+    const safe = sanitizeMessage(error?.message);
+    return {
+      ok: false,
+      code: error?.code || 'GMAIL_AUTH_FAILED',
+      error: formatGoogleAuthError(safe, redirectUri),
+    };
+  }
+
+  if (!callbackUrlString) {
+    return { ok: false, error: 'No authorization response received from Google.' };
+  }
+
+  let callbackUrl;
+  try {
+    callbackUrl = new URL(callbackUrlString);
+  } catch {
+    return { ok: false, error: 'Invalid authorization response from Google.' };
+  }
+
+  const oauthError = callbackUrl.searchParams.get('error');
+  if (oauthError) {
+    return {
+      ok: false,
+      code: oauthError === 'access_denied' ? 'GMAIL_AUTH_CANCELLED' : 'GMAIL_AUTH_FAILED',
+      error: formatGoogleAuthError(oauthError, redirectUri),
+    };
+  }
+
+  if (callbackUrl.searchParams.get('state') !== state) {
+    return { ok: false, error: 'Invalid OAuth state received. Authorization aborted.' };
+  }
+
+  const code = callbackUrl.searchParams.get('code');
+  if (!code) {
+    return { ok: false, error: 'Google did not return an authorization code.' };
+  }
+
+  const exchangeRes = await exchangeCode({
+    code,
+    codeVerifier,
+    redirectUri,
+  });
+
+  if (!exchangeRes?.ok) {
+    return {
+      ok: false,
+      status: exchangeRes?.status,
+      code: exchangeRes?.code || 'GMAIL_CONNECT_FAILED',
+      error: exchangeRes?.error || 'Could not save Gmail connection.',
+    };
+  }
+
+  return {
+    ok: true,
+    connected: Boolean(exchangeRes.data?.connected ?? true),
+    scope: exchangeRes.data?.scope || GMAIL_SEND_SCOPE,
+    connectedAt: exchangeRes.data?.connectedAt || new Date().toISOString(),
+    mode: 'server',
+  };
+}
+
+async function runWebAuthFlow({
+  clientId,
+  interactive,
+  promptMode,
+  flowKey,
+  identityApi = typeof chrome !== 'undefined' ? chrome.identity : null,
+  storageArea = null,
+}) {
+  const redirectUri = identityApi.getRedirectURL(GOOGLE_OAUTH_REDIRECT_PATH);
   const state = generateState();
 
   const authUrl = new URL(GOOGLE_AUTH_ENDPOINT);
@@ -152,14 +302,18 @@ async function runWebAuthFlow({ clientId, interactive, promptMode }) {
 
   let callbackUrlString;
   try {
-    callbackUrlString = await chrome.identity.launchWebAuthFlow({
+    callbackUrlString = await runManagedWebAuthFlow({
       url: authUrl.toString(),
       interactive,
+      flowKey,
+      identityApi,
+      storageArea,
     });
   } catch (error) {
     const safe = sanitizeMessage(error?.message);
     return {
       ok: false,
+      code: error?.code || '',
       rawError: safe,
       error: formatGoogleAuthError(safe, redirectUri),
     };
@@ -218,15 +372,14 @@ async function runWebAuthFlow({ clientId, interactive, promptMode }) {
 }
 
 /**
- * Obtains a least-privilege Gmail OAuth token (`gmail.send` only) while preventing
- * repeated interactive sign-in prompts:
- * 1. Reuses a valid in-memory service-worker token (no popup, no network call).
- * 2. Deduplicates concurrent authorization requests via a single-flight lock.
- * 3. Tries silent non-interactive renewal (`interactive: false`, `prompt=none`) first.
- * 4. Launches interactive authorization ONLY when genuinely needed (never connected,
- *    revoked, missing scope, or expired Google session).
- *
- * Raw tokens remain strictly in service-worker memory and are never persisted to storage.
+ * Fallback least-privilege Gmail OAuth token getter (`gmail.send` only),
+ * protected by the centralized `oauthFlowManager` mutex so simultaneous flows
+ * cannot collide:
+ * 1. Reuses valid in-memory service-worker token (zero popup, zero network call).
+ * 2. Coalesces concurrent authorization calls via a single-flight lock.
+ * 3. Tries silent non-interactive renewal (`prompt=none`, `interactive: false`) first.
+ * 4. Waits briefly for Chrome to finish closing the silent flow before opening
+ *    interactive auth ONLY when genuinely needed.
  */
 export async function requestGmailSendToken({
   userId = '',
@@ -235,6 +388,8 @@ export async function requestGmailSendToken({
   allowInteractive = true,
   skipCache = false,
   now = () => Date.now(),
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  storageArea = null,
 } = {}) {
   if (
     typeof chrome === 'undefined' ||
@@ -272,7 +427,6 @@ export async function requestGmailSendToken({
     }
   }
 
-  // Prevent multiple simultaneous OAuth windows for the same user.
   if (inFlightRequests.has(key)) {
     return inFlightRequests.get(key);
   }
@@ -280,16 +434,25 @@ export async function requestGmailSendToken({
   const flowPromise = (async () => {
     let result = null;
     let needsConsentPrompt = forceConsent;
+    let ranSilent = false;
 
-    // Try silent non-interactive renewal first unless explicit re-consent was requested.
     if (!forceConsent) {
+      ranSilent = true;
       const silentRes = await runWebAuthFlow({
         clientId,
         interactive: false,
         promptMode: 'none',
+        flowKey: `gmail_silent_${key}`,
+        storageArea,
       });
       if (silentRes.ok) {
         result = { ...silentRes, reused: true, source: 'silent' };
+      } else if (silentRes.code === 'OAUTH_FLOW_IN_PROGRESS') {
+        return {
+          ok: false,
+          code: 'OAUTH_FLOW_IN_PROGRESS',
+          error: silentRes.error,
+        };
       } else if (silentRes.code === 'MISSING_GMAIL_SEND_SCOPE') {
         if (!allowInteractive) {
           return {
@@ -309,8 +472,6 @@ export async function requestGmailSendToken({
           error: silentRes.error,
         };
       } else if (!isSilentInteractionError(silentRes.rawError)) {
-        // Non-interaction configuration errors (e.g. redirect_uri_mismatch, invalid_scope)
-        // should fail fast without opening a redundant interactive window.
         return {
           ok: false,
           code: silentRes.code || 'GMAIL_AUTH_FAILED',
@@ -329,10 +490,18 @@ export async function requestGmailSendToken({
         };
       }
 
+      // Let Chrome's internal identity window fully close after a silent probe
+      // before opening the interactive flow (prevents "Only one web auth flow").
+      if (ranSilent && FLOW_SETTLE_DELAY_MS > 0) {
+        await sleep(FLOW_SETTLE_DELAY_MS);
+      }
+
       const interactiveRes = await runWebAuthFlow({
         clientId,
         interactive: true,
         promptMode: needsConsentPrompt ? 'consent' : null,
+        flowKey: `gmail_interactive_${key}`,
+        storageArea,
       });
 
       if (!interactiveRes.ok) {
