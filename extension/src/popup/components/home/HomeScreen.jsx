@@ -40,8 +40,6 @@ import { CompactJobCard, TopMatchCard } from './JobCard.jsx';
 
 const FEED_TABS = [
   { id: 'for_you', label: 'For you' },
-  { id: 'latest', label: 'Latest' },
-  { id: 'top_matches', label: 'Top' },
   { id: 'closing_soon', label: 'Closing' },
   { id: 'saved', label: 'Saved' },
 ];
@@ -552,29 +550,27 @@ export default function HomeScreen({
         )}
       </section>
 
-      {/* Search Bar + Paste + Filters */}
+      {/* Search Bar + Paste */}
       <form
         onSubmit={handleSearchSubmit}
-        className="flex items-center gap-1 rounded-[4px] border border-[#dfd8ca] bg-white p-1"
+        className="flex items-center gap-1.5 rounded-[4px] border border-[#dfd8ca] bg-white px-2.5 py-1"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5">
-          <IconSearch className="h-3.5 w-3.5 shrink-0 text-[#727b77]" />
-          <input
-            type="text"
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            placeholder='Try "Node.js"'
-            aria-label="Search live jobs"
-            className="h-8 w-full bg-transparent text-[12px] text-[#18221f] outline-none placeholder:text-[#8c8982]"
-          />
-        </div>
+        <IconSearch className="h-3.5 w-3.5 shrink-0 text-[#727b77]" />
+        <input
+          type="text"
+          value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
+          placeholder='Try "Node.js"'
+          aria-label="Search jobs"
+          className="h-8 min-w-0 flex-1 bg-transparent text-[12px] text-[#18221f] outline-none placeholder:text-[#8c8982]"
+        />
         <button
           type="button"
           onClick={() => setShowFilters((prev) => !prev)}
-          className={`h-8 shrink-0 rounded-[4px] border px-2 text-[11px] font-semibold transition ${
+          className={`h-8 shrink-0 rounded-[4px] px-2 text-[11px] font-semibold transition ${
             activeFilterCount > 0 || showFilters
-              ? 'border-[#114239] bg-[#edf7f0] text-[#114239]'
-              : 'border-[#d8d1c4] bg-white text-[#4c5652] hover:bg-[#faf8f4]'
+              ? 'bg-[#edf7f0] text-[#114239]'
+              : 'text-[#5c6562] hover:bg-[#f6f2e9] hover:text-[#114239]'
           }`}
         >
           Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
@@ -582,7 +578,7 @@ export default function HomeScreen({
         <button
           type="button"
           onClick={handlePasteButton}
-          className="flex h-8 shrink-0 items-center gap-1 rounded-[4px] border border-[#d8d1c4] bg-white px-2 text-[11px] font-semibold text-[#1b2b27] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+          className="flex h-8 shrink-0 items-center gap-1 rounded-[4px] border border-[#d8d1c4] bg-white px-2.5 text-[11px] font-semibold text-[#1b2b27] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
         >
           <IconClipboard className="h-3.5 w-3.5 text-[#4c5652]" />
           Paste
@@ -658,11 +654,11 @@ export default function HomeScreen({
         </div>
       )}
 
-      {/* Feed Tabs: For you / Latest / Top / Closing / Saved */}
+      {/* Clean 3-tab bar matching reference hierarchy: For you / Closing / Saved */}
       <div
         role="tablist"
         aria-label="Job feed tabs"
-        className="flex w-full items-center gap-0.5 overflow-x-auto rounded-full bg-[#ece7dc] p-0.5"
+        className="flex items-center gap-1"
       >
         {FEED_TABS.map((tab) => {
           const count =
@@ -679,14 +675,14 @@ export default function HomeScreen({
               role="tab"
               aria-selected={selected}
               onClick={() => handleSelectTab(tab.id)}
-              className={`inline-flex flex-1 shrink-0 items-center justify-center gap-1 rounded-full px-2 py-1 text-[11px] font-semibold transition ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition ${
                 selected
-                  ? 'bg-white text-[#18221f] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
-                  : 'text-[#525b58] hover:text-[#18221f]'
+                  ? 'border border-[#e0d9cc] bg-white text-[#18221f] shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
+                  : 'border border-transparent text-[#525b58] hover:text-[#18221f]'
               }`}
             >
               <span>{tab.label}</span>
-              {typeof count === 'number' && count > 0 && (
+              {typeof count === 'number' && (count > 0 || tab.id === 'saved') && (
                 <span className="rounded-full bg-[#e5dfd2] px-1.5 py-0.5 text-[10px] leading-none text-[#3d4744]">
                   {count}
                 </span>
@@ -761,91 +757,97 @@ export default function HomeScreen({
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
-          {topMatch && (
-            <TopMatchCard
-              job={topMatch}
-              saved={isJobSaved(savedJobs, topMatch)}
-              onOpenJob={handleOpenJob}
-              onToggleSave={handleToggleSave}
-              onHideJob={handleHide}
-              onCopyLink={handleCopyLink}
-            />
-          )}
-
-          {closingEntries.length > 0 && (
-            <section className="overflow-hidden rounded-[6px] border border-[#e0d9cc] bg-white">
-              <div className="flex items-center justify-between border-b border-[#ece6da] px-3 py-2">
-                <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#18221f]">
-                  <IconClock className="h-3.5 w-3.5 text-[#b45309]" />
-                  <span>Closing soon</span>
-                </div>
-                <span className="text-[11px] font-medium text-[#636c69]">
-                  {closingEntries.length}
-                </span>
-              </div>
-              <ul>
-                {displayedClosing.map(({ job, closing }) => {
-                  const av = getCompanyAvatarTheme(job.company);
-                  const subtitle = formatCompanySubtitle(job.company, job.location);
-                  return (
-                    <li
-                      key={`closing-${job.id}`}
-                      className="border-b border-[#f0ebe0] last:border-b-0"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleOpenJob(job)}
-                        className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition hover:bg-[#fcfbf8]"
-                      >
-                        <div
-                          aria-hidden="true"
-                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] text-xs font-bold ${av.bg} ${av.text}`}
-                        >
-                          {av.letter}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-[12px] font-semibold text-[#18221f]">
-                            {job.title}
-                          </p>
-                          {subtitle && (
-                            <p className="truncate text-[11px] text-[#636c69]">{subtitle}</p>
-                          )}
-                        </div>
-                        <span className="shrink-0 text-[11px] font-semibold text-[#b45309]">
-                          {closing.short}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-              {closingEntries.length > 3 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllClosing((prev) => !prev)}
-                  className="w-full border-t border-[#ece6da] px-3 py-1.5 text-left text-[11px] font-medium text-[#114239] hover:bg-[#faf8f4]"
-                >
-                  {showAllClosing ? 'Show fewer' : `${closingEntries.length - 3} more ▾`}
-                </button>
-              )}
-            </section>
-          )}
-
-          {remainingJobs.length > 0 && (
-            <ul className="overflow-hidden rounded-[6px] border border-[#e0d9cc] bg-white">
-              {remainingJobs.map((job) => (
-                <CompactJobCard
-                  key={job.id || job.url}
-                  job={job}
-                  saved={isJobSaved(savedJobs, job)}
-                  opened={openedUrls.has(String(job.url || '').toLowerCase())}
+        <div className="space-y-2.5">
+          {/* Unified crisp white feed container (matches Screenshots 1 & 2) */}
+          <div className="overflow-hidden rounded-[6px] border border-[#e0d9cc] bg-white shadow-[0_1px_2px_rgba(17,66,57,0.03)]">
+            {topMatch && (
+              <div className={closingEntries.length > 0 || remainingJobs.length > 0 ? 'border-b border-[#ece6da]' : ''}>
+                <TopMatchCard
+                  job={topMatch}
+                  embedded
+                  saved={isJobSaved(savedJobs, topMatch)}
                   onOpenJob={handleOpenJob}
                   onToggleSave={handleToggleSave}
+                  onHideJob={handleHide}
+                  onCopyLink={handleCopyLink}
                 />
-              ))}
-            </ul>
-          )}
+              </div>
+            )}
+
+            {closingEntries.length > 0 && (
+              <section className={remainingJobs.length > 0 ? 'border-b border-[#ece6da]' : ''}>
+                <div className="flex items-center justify-between border-b border-[#f0ebe0] px-3.5 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-[#18221f]">
+                    <IconClock className="h-3.5 w-3.5 text-[#5c6562]" />
+                    <span>Closing soon</span>
+                  </div>
+                  <span className="text-[11px] font-medium text-[#636c69]">
+                    {closingEntries.length}
+                  </span>
+                </div>
+                <ul>
+                  {displayedClosing.map(({ job, closing }) => {
+                    const av = getCompanyAvatarTheme(job.company);
+                    const subtitle = formatCompanySubtitle(job.company, job.location);
+                    return (
+                      <li
+                        key={`closing-${job.id}`}
+                        className="border-b border-[#f0ebe0] last:border-b-0"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleOpenJob(job)}
+                          className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition hover:bg-[#fcfbf8]"
+                        >
+                          <div
+                            aria-hidden="true"
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] text-[13px] font-bold ${av.bg} ${av.text}`}
+                          >
+                            {av.letter}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-[13px] font-bold text-[#18221f]">
+                              {job.title}
+                            </p>
+                            {subtitle && (
+                              <p className="truncate text-[11.5px] text-[#636c69]">{subtitle}</p>
+                            )}
+                          </div>
+                          <span className={`shrink-0 text-[11.5px] font-semibold ${closing.urgent ? 'text-[#b45309]' : 'text-[#4c5652]'}`}>
+                            {closing.short}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {closingEntries.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllClosing((prev) => !prev)}
+                    className="w-full border-t border-[#f0ebe0] px-3.5 py-2 text-left text-[11.5px] font-medium text-[#114239] hover:bg-[#faf8f4]"
+                  >
+                    {showAllClosing ? 'Show fewer' : `${closingEntries.length - 3} more ▾`}
+                  </button>
+                )}
+              </section>
+            )}
+
+            {remainingJobs.length > 0 && (
+              <ul>
+                {remainingJobs.map((job) => (
+                  <CompactJobCard
+                    key={job.id || job.url}
+                    job={job}
+                    saved={isJobSaved(savedJobs, job)}
+                    opened={openedUrls.has(String(job.url || '').toLowerCase())}
+                    onOpenJob={handleOpenJob}
+                    onToggleSave={handleToggleSave}
+                  />
+                ))}
+              </ul>
+            )}
+          </div>
 
           {hasMore && (
             <button

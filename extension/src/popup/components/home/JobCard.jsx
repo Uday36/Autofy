@@ -4,30 +4,30 @@ import {
   formatCompanySubtitle,
   formatExperienceLabel,
   formatPostingAge,
-  formatWorkModeLabel,
   getCompanyAvatarTheme,
   getFitMeta,
   getSkillFitSentence,
 } from '../../utils/homeFeedHelpers.js';
 import { IconBookmark, IconCrown } from '../ui/Icons.jsx';
 
-function CompanyAvatar({ company, logoUrl }) {
+function CompanyAvatar({ company, logoUrl, size = 'md' }) {
   const [imgError, setImgError] = useState(false);
   const avatar = getCompanyAvatarTheme(company);
+  const sizeClass = size === 'lg' ? 'h-10 w-10 text-[15px]' : 'h-9 w-9 text-[13px]';
   if (logoUrl && !imgError && /^https?:\/\//i.test(logoUrl)) {
     return (
       <img
         src={logoUrl}
         alt=""
         onError={() => setImgError(true)}
-        className="h-9 w-9 shrink-0 rounded-[4px] border border-[#ece6da] bg-white object-contain p-0.5"
+        className={`${sizeClass} shrink-0 rounded-[4px] border border-[#ece6da] bg-white object-contain p-0.5`}
       />
     );
   }
   return (
     <div
       aria-hidden="true"
-      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[4px] text-sm font-bold ${avatar.bg} ${avatar.text}`}
+      className={`flex ${sizeClass} shrink-0 items-center justify-center rounded-[4px] font-bold ${avatar.bg} ${avatar.text}`}
     >
       {avatar.letter}
     </div>
@@ -37,6 +37,7 @@ function CompanyAvatar({ company, logoUrl }) {
 export function TopMatchCard({
   job,
   saved,
+  embedded = false,
   onOpenJob,
   onToggleSave,
   onHideJob,
@@ -49,14 +50,20 @@ export function TopMatchCard({
   const postedLabel = formatPostingAge(job.postedAt);
   const closing = formatClosingLabel(job.closesAt);
   const subtitle = formatCompanySubtitle(job.company, job.location);
-  const workModeLabel = formatWorkModeLabel(job.workMode);
   const expLabel = formatExperienceLabel(job.experienceLevel);
   const skillSentence = job.matchReason || getSkillFitSentence(job);
-  const hasMeta = Boolean(job.salary || workModeLabel || expLabel || postedLabel);
+
+  const metaParts = [];
+  if (expLabel) metaParts.push({ key: 'exp', text: expLabel, bold: false });
+  if (postedLabel) metaParts.push({ key: 'posted', text: postedLabel, bold: false });
+
+  const containerClass = embedded
+    ? 'relative bg-white px-3.5 pt-3.5 pb-4'
+    : 'relative rounded-[6px] border border-[#e0d9cc] bg-white px-3.5 pt-3.5 pb-4 shadow-[0_1px_2px_rgba(17,66,57,0.04)]';
 
   return (
-    <article className="relative rounded-[6px] border border-[#e0d9cc] bg-white p-3.5 shadow-[0_1px_2px_rgba(17,66,57,0.04)]">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
+    <article className={containerClass}>
+      <div className="mb-3 flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1 rounded-full bg-[#efeafd] px-2.5 py-0.5 text-[11px] font-semibold text-[#5b3cc4]">
           <IconCrown className="h-3 w-3" />
           Top match
@@ -75,37 +82,27 @@ export function TopMatchCard({
         </button>
       </div>
 
-      <div className="flex items-start gap-2.5">
-        <CompanyAvatar company={job.company} logoUrl={job.companyLogo} />
+      <div className="flex items-start gap-3">
+        <CompanyAvatar company={job.company} logoUrl={job.companyLogo} size="lg" />
         <div className="min-w-0 flex-1">
-          <h3 className="text-[14px] font-bold leading-snug text-[#18221f]">
+          <h3 className="line-clamp-2 text-[15px] font-bold leading-[1.3] tracking-[-0.01em] text-[#18221f]">
             {job.title}
           </h3>
           {subtitle && (
             <p className="mt-0.5 truncate text-[12px] text-[#5c6562]">{subtitle}</p>
           )}
-          {hasMeta && (
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+          {(job.salary || metaParts.length > 0) && (
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] leading-snug text-[#6a726f]">
               {job.salary && (
                 <span className="font-semibold text-[#1f2926]">{job.salary}</span>
               )}
-              {workModeLabel && (
-                <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 text-[10px] font-medium text-[#3b4441]">
-                  {workModeLabel}
-                </span>
-              )}
-              {expLabel && (
-                <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 text-[10px] font-medium text-[#3b4441]">
-                  {expLabel}
-                </span>
-              )}
-              {postedLabel && (
-                <span className="text-[#727b77]">{postedLabel}</span>
-              )}
-            </div>
+              {metaParts.map((part) => (
+                <span key={part.key}>{part.text}</span>
+              ))}
+            </p>
           )}
           {closing && (
-            <p className="mt-0.5 text-[11px] font-medium text-[#b45309]">
+            <p className="mt-0.5 text-[11.5px] font-medium text-[#b45309]">
               {closing.full}
             </p>
           )}
@@ -125,7 +122,7 @@ export function TopMatchCard({
               </span>
             </>
           )}
-          {hasScore && skillSentence && <span className="text-[#7d8582]">·</span>}
+          {hasScore && skillSentence && <span className="text-[#8a928e]">·</span>}
           {skillSentence && (
             <span className="truncate text-[#4f5956]">{skillSentence}</span>
           )}
@@ -149,7 +146,7 @@ export function TopMatchCard({
         <button
           type="button"
           onClick={() => onOpenJob(job)}
-          className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[4px] bg-[#114239] px-3 text-[12px] font-semibold text-white transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239] focus-visible:ring-offset-1"
+          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-[4px] bg-[#114239] px-3 text-[12.5px] font-semibold text-white transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239] focus-visible:ring-offset-1"
         >
           <span>Open job</span>
           <span aria-hidden="true" className="tracking-tight text-white/80">&rsaquo;&rsaquo;&rsaquo;</span>
@@ -161,14 +158,14 @@ export function TopMatchCard({
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-label="More job options"
             aria-expanded={menuOpen}
-            className="flex h-9 w-9 items-center justify-center rounded-[4px] border border-[#d8d1c4] bg-white text-sm font-bold text-[#4c5652] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+            className="flex h-10 w-10 items-center justify-center rounded-[4px] border border-[#d8d1c4] bg-white text-sm font-bold text-[#4c5652] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
           >
             ···
           </button>
           {menuOpen && (
             <div
               role="menu"
-              className="absolute right-0 bottom-10 z-30 w-36 rounded-[6px] border border-[#ddd6c8] bg-white py-1 shadow-md"
+              className="absolute right-0 bottom-11 z-30 w-36 rounded-[6px] border border-[#ddd6c8] bg-white py-1 shadow-md"
             >
               <button
                 type="button"
@@ -215,7 +212,7 @@ export function CompactJobCard({
   job,
   saved,
   opened,
-  availabilityStatus = null, // 'active' | 'closed' | 'needs_recheck' | null
+  availabilityStatus = null,
   onOpenJob,
   onToggleSave,
 }) {
@@ -225,91 +222,73 @@ export function CompactJobCard({
   const postedLabel = formatPostingAge(job.postedAt);
   const closing = formatClosingLabel(job.closesAt);
   const subtitle = formatCompanySubtitle(job.company, job.location);
-  const workModeLabel = formatWorkModeLabel(job.workMode);
   const expLabel = formatExperienceLabel(job.experienceLevel);
-  const hasMeta = Boolean(
-    job.salary ||
-      workModeLabel ||
-      expLabel ||
-      postedLabel ||
-      closing ||
-      availabilityStatus === 'closed' ||
-      (opened && availabilityStatus !== 'closed')
-  );
+
+  const secondaryParts = [];
+  if (expLabel) secondaryParts.push(expLabel);
+  if (postedLabel) secondaryParts.push(postedLabel);
 
   return (
-    <li className="group flex items-start gap-2.5 border-b border-[#ece6da] bg-white px-3 py-2.5 transition hover:bg-[#fcfbf8] last:border-b-0">
+    <li className="group flex items-start gap-2.5 border-b border-[#ece6da] bg-white px-3.5 py-3 transition hover:bg-[#fcfbf8] last:border-b-0">
       <button
         type="button"
         onClick={() => onOpenJob(job)}
-        className="flex min-w-0 flex-1 items-start gap-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+        className="flex min-w-0 flex-1 items-start gap-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
         aria-label={`Open job ${job.title}${job.company ? ` at ${job.company}` : ''}`}
       >
         <CompanyAvatar company={job.company} logoUrl={job.companyLogo} />
 
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13px] font-bold leading-snug text-[#18221f] group-hover:text-[#114239]">
+          <p className="line-clamp-2 text-[13.5px] font-bold leading-[1.3] tracking-[-0.01em] text-[#18221f] group-hover:text-[#114239]">
             {job.title}
           </p>
           {subtitle && (
-            <p className="truncate text-[11px] text-[#5c6562]">{subtitle}</p>
+            <p className="mt-0.5 truncate text-[12px] text-[#5c6562]">{subtitle}</p>
           )}
-          {hasMeta && (
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px]">
+          {(job.salary || secondaryParts.length > 0 || closing || availabilityStatus === 'closed' || (opened && availabilityStatus !== 'closed')) && (
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-snug text-[#6a726f]">
               {job.salary && (
-                <span className="font-semibold text-[#232d2a]">{job.salary}</span>
+                <span className="font-semibold text-[#1f2926]">{job.salary}</span>
               )}
-              {workModeLabel && (
-                <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 font-medium text-[#3b4441]">
-                  {workModeLabel}
-                </span>
-              )}
-              {expLabel && (
-                <span className="rounded bg-[#f1ede2] px-1.5 py-0.5 font-medium text-[#3b4441]">
-                  {expLabel}
-                </span>
-              )}
-              {postedLabel && (
-                <span className="text-[#727b77]">{postedLabel}</span>
-              )}
+              {secondaryParts.map((text, idx) => (
+                <span key={idx}>{text}</span>
+              ))}
               {closing && (
                 <span className="font-medium text-[#b45309]">{closing.short}</span>
               )}
               {availabilityStatus === 'closed' && (
-                <span className="rounded bg-rose-50 px-1.5 py-0.5 font-semibold text-rose-700">
-                  Closed
-                </span>
+                <span className="font-semibold text-rose-700">Closed</span>
               )}
               {opened && availabilityStatus !== 'closed' && (
-                <span className="rounded bg-[#edf7f0] px-1.5 py-0.5 font-medium text-[#14532d]">
-                  Opened
-                </span>
+                <span className="font-medium text-[#14532d]">Opened</span>
               )}
-            </div>
+            </p>
           )}
         </div>
       </button>
 
-      <div className="flex shrink-0 flex-col items-end justify-between gap-1.5 pt-0.5">
+      <div className="flex shrink-0 flex-col items-end justify-between self-stretch py-0.5">
         <button
           type="button"
           onClick={() => onToggleSave(job)}
           aria-label={saved ? `Remove ${job.title} from saved jobs` : `Save ${job.title}`}
           aria-pressed={saved}
           className={`flex h-6 w-6 items-center justify-center rounded-[4px] transition hover:bg-[#f2ede2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30 ${
-            saved ? 'text-[#114239]' : 'text-[#87908c]'
+            saved
+              ? 'text-[#114239]'
+              : 'text-[#87908c] opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
           }`}
         >
           <IconBookmark className="h-3.5 w-3.5" filled={saved} />
         </button>
 
         {hasScore && fit && (
-          <div className="flex items-center gap-1 whitespace-nowrap">
+          <div className="mt-auto flex items-center gap-1 whitespace-nowrap">
             <span
               aria-hidden="true"
-              className={`inline-block h-3 w-3 rounded-full border-2 ${fit.ringClass}`}
+              className={`inline-block h-3.5 w-3.5 rounded-full border-2 ${fit.ringClass}`}
             />
-            <span className={`text-[11px] font-semibold ${fit.textClass}`}>
+            <span className={`text-[12px] font-semibold ${fit.textClass}`}>
               {Math.round(numericScore)}%
             </span>
           </div>
