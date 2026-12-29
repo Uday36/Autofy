@@ -479,7 +479,7 @@ export default function HomeScreen({
     : null;
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div className="mx-auto flex w-full max-w-[440px] flex-col gap-3">
       <Banner tone="error" message={errorMessage} onDismiss={() => setErrorMessage('')} />
       {!errorMessage && (
         <Banner tone="success" message={infoMessage} onDismiss={() => setInfoMessage('')} />
@@ -488,24 +488,24 @@ export default function HomeScreen({
       {/* Top Page Status + Recently Viewed */}
       <section
         aria-label="Current page status"
-        className="rounded-[4px] border border-dashed border-[#d5cdbe] bg-[#faf7f0] px-3 py-2.5"
+        className="rounded-[4px] border border-dashed border-[#d7d0c1] bg-[#faf7f0] px-3 py-2.5"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0 flex-1">
             {pageStatus.hasJob ? (
-              <p className="truncate text-[12px] font-semibold text-[#114239]">
+              <p className="truncate text-[12px] font-semibold text-[#15453b]">
                 {pageStatus.title || 'Application form detected'}
                 {pageStatus.company ? (
                   <span className="font-normal text-[#5c6662]"> · {pageStatus.company}</span>
                 ) : null}
               </p>
             ) : (
-              <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[12px]">
+              <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[12.5px]">
                 <span className="font-semibold text-[#18221f]">
                   {pageStatus.checking ? 'Checking this page...' : 'No job found on this page'}
                 </span>
-                <span className="text-[11px] font-medium text-[#5c6562]">
-                  Ctrl+V <span className="font-normal">pastes one</span>
+                <span className="text-[12px] font-semibold text-[#3f4845]">
+                  Ctrl+V <span className="font-normal text-[#6a726f]">pastes one</span>
                 </span>
               </p>
             )}
@@ -553,24 +553,24 @@ export default function HomeScreen({
       {/* Search Bar + Paste */}
       <form
         onSubmit={handleSearchSubmit}
-        className="flex items-center gap-1.5 rounded-[4px] border border-[#dfd8ca] bg-white px-2.5 py-1"
+        className="flex h-[44px] items-center gap-1.5 rounded-[4px] border border-[#dfd8ca] bg-white pl-3 pr-1.5"
       >
-        <IconSearch className="h-3.5 w-3.5 shrink-0 text-[#727b77]" />
+        <IconSearch className="h-4 w-4 shrink-0 text-[#5c6562]" />
         <input
           type="text"
           value={searchText}
           onChange={(e) => setSearchText(e.target.value)}
           placeholder='Try "Node.js"'
           aria-label="Search jobs"
-          className="h-8 min-w-0 flex-1 bg-transparent text-[12px] text-[#18221f] outline-none placeholder:text-[#8c8982]"
+          className="h-8 min-w-0 flex-1 bg-transparent text-[13px] text-[#18221f] outline-none placeholder:text-[#8c8982]"
         />
         <button
           type="button"
           onClick={() => setShowFilters((prev) => !prev)}
-          className={`h-8 shrink-0 rounded-[4px] px-2 text-[11px] font-semibold transition ${
+          className={`h-8 shrink-0 rounded-[4px] px-2 text-[11.5px] font-semibold transition ${
             activeFilterCount > 0 || showFilters
-              ? 'bg-[#edf7f0] text-[#114239]'
-              : 'text-[#5c6562] hover:bg-[#f6f2e9] hover:text-[#114239]'
+              ? 'bg-[#edf6ef] text-[#15453b]'
+              : 'text-[#5c6562] hover:bg-[#f6f2e9] hover:text-[#15453b]'
           }`}
         >
           Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
@@ -578,7 +578,7 @@ export default function HomeScreen({
         <button
           type="button"
           onClick={handlePasteButton}
-          className="flex h-8 shrink-0 items-center gap-1 rounded-[4px] border border-[#d8d1c4] bg-white px-2.5 text-[11px] font-semibold text-[#1b2b27] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
+          className="flex h-8 shrink-0 items-center gap-1.5 rounded-[4px] border border-[#d6cfc1] bg-white px-2.5 text-[12px] font-semibold text-[#18221f] transition hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15453b]/30"
         >
           <IconClipboard className="h-3.5 w-3.5 text-[#4c5652]" />
           Paste
@@ -654,42 +654,44 @@ export default function HomeScreen({
         </div>
       )}
 
-      {/* Clean 3-tab bar matching reference hierarchy: For you / Closing / Saved */}
-      <div
-        role="tablist"
-        aria-label="Job feed tabs"
-        className="flex items-center gap-1"
-      >
-        {FEED_TABS.map((tab) => {
-          const count =
-            tab.id === 'saved'
-              ? savedJobs.length
-              : tab.id === 'closing_soon'
-                ? categoryCounts?.closingSoon
-                : null;
-          const selected = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              onClick={() => handleSelectTab(tab.id)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold transition ${
-                selected
-                  ? 'border border-[#e0d9cc] bg-white text-[#18221f] shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
-                  : 'border border-transparent text-[#525b58] hover:text-[#18221f]'
-              }`}
-            >
-              <span>{tab.label}</span>
-              {typeof count === 'number' && (count > 0 || tab.id === 'saved') && (
-                <span className="rounded-full bg-[#e5dfd2] px-1.5 py-0.5 text-[10px] leading-none text-[#3d4744]">
-                  {count}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {/* Left-aligned warm capsule tab track matching reference screenshots */}
+      <div className="flex items-center">
+        <div
+          role="tablist"
+          aria-label="Job feed tabs"
+          className="inline-flex items-center rounded-full bg-[#efebe2] p-[3px]"
+        >
+          {FEED_TABS.map((tab) => {
+            const count =
+              tab.id === 'saved'
+                ? savedJobs.length
+                : tab.id === 'closing_soon'
+                  ? categoryCounts?.closingSoon
+                  : null;
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => handleSelectTab(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold leading-none transition ${
+                  selected
+                    ? 'bg-white text-[#18221f] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                    : 'text-[#525b58] hover:text-[#18221f]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {typeof count === 'number' && (count > 0 || tab.id === 'saved') && (
+                  <span className="rounded-full bg-[#e5dfd2] px-1.5 py-[2px] text-[10.5px] leading-none text-[#3d4744]">
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Single actionable prompt only when background discovery genuinely needs user input */}
@@ -776,12 +778,12 @@ export default function HomeScreen({
 
             {closingEntries.length > 0 && (
               <section className={remainingJobs.length > 0 ? 'border-b border-[#ece6da]' : ''}>
-                <div className="flex items-center justify-between border-b border-[#f0ebe0] px-3.5 py-2.5">
-                  <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-[#18221f]">
-                    <IconClock className="h-3.5 w-3.5 text-[#5c6562]" />
+                <div className="flex items-center justify-between border-b border-[#f2ede3] px-3.5 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[13.5px] font-bold text-[#18221f]">
+                    <IconClock className="h-4 w-4 text-[#5c6562]" />
                     <span>Closing soon</span>
                   </div>
-                  <span className="text-[11px] font-medium text-[#636c69]">
+                  <span className="text-[12px] text-[#6a726f]">
                     {closingEntries.length}
                   </span>
                 </div>
@@ -792,7 +794,7 @@ export default function HomeScreen({
                     return (
                       <li
                         key={`closing-${job.id}`}
-                        className="border-b border-[#f0ebe0] last:border-b-0"
+                        className="border-t border-[#f2ede3] first:border-t-0"
                       >
                         <button
                           type="button"
@@ -806,14 +808,14 @@ export default function HomeScreen({
                             {av.letter}
                           </div>
                           <div className="min-w-0 flex-1">
-                            <p className="truncate text-[13px] font-bold text-[#18221f]">
+                            <p className="truncate text-[13.5px] font-bold leading-snug text-[#18221f]">
                               {job.title}
                             </p>
                             {subtitle && (
-                              <p className="truncate text-[11.5px] text-[#636c69]">{subtitle}</p>
+                              <p className="truncate text-[12px] text-[#636c69]">{subtitle}</p>
                             )}
                           </div>
-                          <span className={`shrink-0 text-[11.5px] font-semibold ${closing.urgent ? 'text-[#b45309]' : 'text-[#4c5652]'}`}>
+                          <span className={`shrink-0 text-[12px] font-semibold ${closing.urgent ? 'text-[#b45309]' : 'text-[#3b4441]'}`}>
                             {closing.short}
                           </span>
                         </button>
@@ -825,7 +827,7 @@ export default function HomeScreen({
                   <button
                     type="button"
                     onClick={() => setShowAllClosing((prev) => !prev)}
-                    className="w-full border-t border-[#f0ebe0] px-3.5 py-2 text-left text-[11.5px] font-medium text-[#114239] hover:bg-[#faf8f4]"
+                    className="w-full border-t border-[#f2ede3] px-3.5 py-2.5 text-left text-[12px] font-medium text-[#4c5652] hover:bg-[#faf8f4]"
                   >
                     {showAllClosing ? 'Show fewer' : `${closingEntries.length - 3} more ▾`}
                   </button>
