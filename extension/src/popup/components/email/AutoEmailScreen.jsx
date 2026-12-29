@@ -1,25 +1,53 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EXTENSION_MESSAGES } from '../../../../../shared/constants.js';
-import {
-  generateApplicationEmail,
-  sendGmailEmail,
-} from '../../../services/api.js';
+import { generateApplicationEmail } from '../../../services/api.js';
 import {
   AUTO_EMAIL_SEND_DELAY_MS,
+  EMAIL_QUEUE_STATUS,
+  MAX_AUTO_EMAIL_QUEUE_SIZE,
   MAX_AUTO_EMAIL_RECIPIENTS,
-  executeBulkEmailSend,
+  appendEmailsToQueue,
+  buildQueueItemsFromGeneration,
+  executeQueueSendBatch,
   extractContactEmails,
   findInvalidEmailInputs,
   formatBatchSummary,
-  formatPrimarySendLabel,
+  formatQueueSendButtonLabel,
   isValidEmailAddress,
   loadAutoEmailState,
-  partitionSendStatuses,
+  partitionEmailQueue,
+  removeQueuedEmail,
   resolveRecipientList,
   saveAutoEmailState,
+  updateQueuedEmail,
+  validateQueueBeforeSend,
 } from '../../utils/emailHelpers.js';
 import Banner from '../ui/Banner.jsx';
-import { IconMail } from '../ui/Icons.jsx';
+import { IconChevronRight, IconMail } from '../ui/Icons.jsx';
+import AutoEmailSuccessCard from './AutoEmailSuccessCard.jsx';
+
+const STATUS_BADGE_META = {
+  [EMAIL_QUEUE_STATUS.PENDING]: {
+    label: 'Pending',
+    className: 'bg-[#f4f1ea] text-[#3b4441]',
+  },
+  [EMAIL_QUEUE_STATUS.SENDING]: {
+    label: 'Sending',
+    className: 'bg-[#e6f0ee] text-[#114239]',
+  },
+  [EMAIL_QUEUE_STATUS.SENT]: {
+    label: 'Sent',
+    className: 'bg-[#edf7f0] text-[#14532d]',
+  },
+  [EMAIL_QUEUE_STATUS.FAILED]: {
+    label: 'Failed',
+    className: 'bg-rose-50 text-rose-700',
+  },
+  [EMAIL_QUEUE_STATUS.UNCERTAIN]: {
+    label: 'Unconfirmed',
+    className: 'bg-amber-50 text-amber-800',
+  },
+};
 
 export default function AutoEmailScreen({
   user = null,
@@ -35,30 +63,57 @@ export default function AutoEmailScreen({
   const [selectedDetectedEmails, setSelectedDetectedEmails] = useState([]);
   const [serverDetectedEmails, setServerDetectedEmails] = useState([]);
 
-  const [subject, setSubject] = useState('');
-  const [body, setBody] = useState('');
-  const [extractedMeta, setExtractedMeta] = useState({ jobTitle: '', companyName: '' });
-  const [attachResume, setAttachResume] = useState(Boolean(resume));
   const [resumeInfo, setResumeInfo] = useState(
     resume
       ? { available: true, fileName: resume.originalFileName || 'resume.pdf' }
       : { available: false, fileName: null }
   );
-  const [warnings, setWarnings] = useState([]);
-  const [sendStatusByEmail, setSendStatusByEmail] = useState({});
-  const [sendProgress, setSendProgress] = useState(null); // { current, total, email } | null
-  const [hydrated, setHydrated] = useState(false);
+  const [defaultAttachResume, setDefaultAttachResume] = useState(Boolean(resume));
 
+  const [queue, setQueue] = useState([]);
+  const [expandedIds, setExpandedIds] = useState([]);
+  const [batchSentCount, setBatchSentCount] = useState(0);
+  const [sentKeyHistory, setSentKeyHistory] = useState([]);
+  const [lastBatchSuccess, setLastBatchSuccess] = useState(null); // { count, sentAt } | null
+  const [sendProgress, setSendProgress] = useState(null); // { current, total, email, id } | null
+  const [invalidQueueIds, setInvalidQueueIds] = useState([]);
+  const [gmailConnected, setGmailConnected] = useState(false);
+
+  const [hydrated, setHydrated] = useState(false);
   const [busy, setBusy] = useState(null); // 'generate' | 'send' | null
   const [errorMessage, setErrorMessage] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
 
-  // Synchronous duplicate-click guard + persisted per-recipient idempotency keys.
+  // Synchronous duplicate-click guard.
   const sendingRef = useRef(false);
-  const sendKeysRef = useRef({});
   const hydratedUserRef = useRef(null);
+  const resumeSetRef = useRef(Boolean(resume));
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const sentKeyHistoryRef = useRef(sentKeyHistory);
+  sentKeyHistoryRef.current = sentKeyHistory;
+  const batchSentCountRef = useRef(batchSentCount);
+  batchSentCountRef.current = batchSentCount;
 
-  // Restore non-secret Auto Email state & recipient send statuses across refreshes/navigation.
+  // Query non-secret Gmail connection status from the background service worker.
+  useEffect(() => {
+    let active = true;
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+      return undefined;
+    }
+    chrome.runtime
+      .sendMessage({ type: EXTENSION_MESSAGES.GMAIL_STATUS })
+      .then((res) => {
+        if (active && res?.ok) {
+          setGmailConnected(Boolean(res.connected));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [userId]);
+
+  // Restore non-secret queue state across side panel close/reopen, refresh & navigation.
   useEffect(() => {
     let active = true;
     hydratedUserRef.current = userId;
@@ -71,23 +126,39 @@ export default function AutoEmailScreen({
         setExtraNotes(saved.extraNotes);
         setSelectedDetectedEmails(saved.selectedDetectedEmails);
         setServerDetectedEmails(saved.serverDetectedEmails);
-        setSubject(saved.subject);
-        setBody(saved.body);
-        setExtractedMeta(saved.extractedMeta);
-        if (resume) {
-          setAttachResume(saved.attachResume);
+        if (saved.defaultAttachResume !== undefined) {
+          setDefaultAttachResume(saved.defaultAttachResume);
+          resumeSetRef.current = true;
         }
-        setSendStatusByEmail(saved.sendStatusByEmail);
-        sendKeysRef.current = saved.sendKeysByEmail || {};
+        setQueue(saved.queue);
+        setBatchSentCount(saved.batchSentCount);
+        setSentKeyHistory(saved.sentKeyHistory);
+        setLastBatchSuccess(saved.queue.length === 0 ? saved.lastBatchSuccess : null);
+        if (saved.queue.length === 1) {
+          setExpandedIds([saved.queue[0].id]);
+        } else {
+          setExpandedIds([]);
+        }
+      } else {
+        setEmailInputs(['']);
+        setJobData('');
+        setExtraNotes('');
+        setSelectedDetectedEmails([]);
+        setServerDetectedEmails([]);
+        setQueue([]);
+        setBatchSentCount(0);
+        setSentKeyHistory([]);
+        setLastBatchSuccess(null);
+        setExpandedIds([]);
       }
       setHydrated(true);
     });
     return () => {
       active = false;
     };
-  }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [userId]);
 
-  // Persist non-secret form and recipient-level sending status on change (never tokens).
+  // Persist non-secret draft inputs, queue & delivery metadata on change (never tokens).
   useEffect(() => {
     if (!hydrated) return;
     saveAutoEmailState(userId, {
@@ -96,12 +167,11 @@ export default function AutoEmailScreen({
       extraNotes,
       selectedDetectedEmails,
       serverDetectedEmails,
-      subject,
-      body,
-      extractedMeta,
-      attachResume,
-      sendStatusByEmail,
-      sendKeysByEmail: sendKeysRef.current,
+      defaultAttachResume,
+      queue,
+      batchSentCount,
+      sentKeyHistory,
+      lastBatchSuccess,
     });
   }, [
     hydrated,
@@ -111,14 +181,12 @@ export default function AutoEmailScreen({
     extraNotes,
     selectedDetectedEmails,
     serverDetectedEmails,
-    subject,
-    body,
-    extractedMeta,
-    attachResume,
-    sendStatusByEmail,
+    defaultAttachResume,
+    queue,
+    batchSentCount,
+    sentKeyHistory,
+    lastBatchSuccess,
   ]);
-
-  const resumeSetRef = useRef(Boolean(resume));
 
   useEffect(() => {
     if (resume) {
@@ -128,7 +196,7 @@ export default function AutoEmailScreen({
       });
       if (!resumeSetRef.current) {
         resumeSetRef.current = true;
-        setAttachResume(true);
+        setDefaultAttachResume(true);
       }
     }
   }, [resume]);
@@ -148,7 +216,6 @@ export default function AutoEmailScreen({
     [localDetectedEmails, serverDetectedEmails]
   );
 
-  // Auto-select detected email(s) when none have been picked manually yet.
   useEffect(() => {
     if (detectedEmails.length === 0) {
       setSelectedDetectedEmails([]);
@@ -192,19 +259,23 @@ export default function AutoEmailScreen({
     [manualValidEmails, selectedDetectedEmails]
   );
 
-  const { sent: sentRecipients, failed: failedRecipients, pending: pendingRecipients } = useMemo(
-    () => partitionSendStatuses(resolvedRecipients, sendStatusByEmail),
-    [resolvedRecipients, sendStatusByEmail]
-  );
+  const {
+    pending: pendingItems,
+    failed: failedItems,
+    uncertain: uncertainItems,
+  } = useMemo(() => partitionEmailQueue(queue), [queue]);
 
-  const summaryText = useMemo(
+  const batchSummaryText = useMemo(
     () =>
       formatBatchSummary({
-        sentCount: sentRecipients.length,
-        failedCount: failedRecipients.length,
+        sentCount: batchSentCount,
+        failedCount: failedItems.length,
+        uncertainCount: uncertainItems.length,
       }),
-    [sentRecipients.length, failedRecipients.length]
+    [batchSentCount, failedItems.length, uncertainItems.length]
   );
+
+  const invalidQueueSet = useMemo(() => new Set(invalidQueueIds), [invalidQueueIds]);
 
   const updateEmailInput = (index, value) => {
     setEmailInputs((prev) => prev.map((entry, idx) => (idx === index ? value : entry)));
@@ -226,24 +297,37 @@ export default function AutoEmailScreen({
     );
   };
 
-  const validateBeforeBatch = () => {
-    if (invalidManualEmails.length > 0) {
-      const label =
-        invalidManualEmails.length === 1
-          ? `Invalid email address: ${invalidManualEmails[0]}`
-          : `Invalid email addresses: ${invalidManualEmails.join(', ')}`;
-      setErrorMessage(label);
-      return false;
+  const toggleExpanded = (id) => {
+    setExpandedIds((prev) =>
+      prev.includes(id) ? prev.filter((entry) => entry !== id) : [...prev, id]
+    );
+  };
+
+  const handleEditQueuedItem = (id, patch) => {
+    setQueue((prev) => updateQueuedEmail(prev, id, patch));
+    setInvalidQueueIds((prev) => prev.filter((entry) => entry !== id));
+  };
+
+  const handleRemoveQueuedItem = (id) => {
+    setQueue((prev) => {
+      const next = removeQueuedEmail(prev, id);
+      if (next.length === 0) {
+        setBatchSentCount(0);
+      }
+      return next;
+    });
+    setExpandedIds((prev) => prev.filter((entry) => entry !== id));
+    setInvalidQueueIds((prev) => prev.filter((entry) => entry !== id));
+  };
+
+  const handleDisconnectGmail = async () => {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+    try {
+      await chrome.runtime.sendMessage({ type: EXTENSION_MESSAGES.GMAIL_DISCONNECT });
+    } catch {
+      // Non-fatal
     }
-    if (resolvedRecipients.length === 0) {
-      setErrorMessage('Enter at least one valid recipient email address.');
-      return false;
-    }
-    if (!subject.trim() || !body.trim()) {
-      setErrorMessage('Generate or enter both a subject and email body.');
-      return false;
-    }
-    return true;
+    setGmailConnected(false);
   };
 
   const handleGenerate = async (event) => {
@@ -251,7 +335,6 @@ export default function AutoEmailScreen({
     if (busy !== null) return;
     if (onClearGlobalBanners) onClearGlobalBanners();
     setErrorMessage('');
-    setSuccessMessage('');
 
     const trimmedData = jobData.trim();
     if (trimmedData.length < 10) {
@@ -265,6 +348,14 @@ export default function AutoEmailScreen({
           ? `Invalid email address: ${invalidManualEmails[0]}`
           : `Invalid email addresses: ${invalidManualEmails.join(', ')}`;
       setErrorMessage(label);
+      return;
+    }
+
+    const projectedAddCount = Math.max(1, resolvedRecipients.length);
+    if (queue.length + projectedAddCount > MAX_AUTO_EMAIL_QUEUE_SIZE) {
+      setErrorMessage(
+        `Queue limit reached (${MAX_AUTO_EMAIL_QUEUE_SIZE} emails). Send or remove queued emails before adding more.`
+      );
       return;
     }
 
@@ -282,62 +373,83 @@ export default function AutoEmailScreen({
           onUnauthorized(res.error);
           return;
         }
+        // Failed generation must NEVER clear existing queued emails.
         setErrorMessage(res.error || 'Could not generate application email.');
         return;
       }
 
-      // Reset batch tracking only once a new email has actually been generated.
-      setSendStatusByEmail({});
-      setSendProgress(null);
-      sendKeysRef.current = {};
-
-      setSubject(res.data?.subject || '');
-      setBody(res.data?.body || '');
-      setWarnings(Array.isArray(res.data?.warnings) ? res.data.warnings : []);
-      if (res.data?.extracted) {
-        setExtractedMeta({
-          jobTitle: res.data.extracted.jobTitle || '',
-          companyName: res.data.extracted.companyName || '',
-        });
-        if (Array.isArray(res.data.extracted.recipientEmails)) {
-          setServerDetectedEmails(res.data.extracted.recipientEmails);
-        }
+      const apiResume = res.data?.resume;
+      if (apiResume) {
+        setResumeInfo(apiResume);
       }
-      if (res.data?.resume) {
-        setResumeInfo(res.data.resume);
-        setAttachResume(Boolean(res.data.resume.available));
+      const hasAvailableResume = Boolean(apiResume?.available ?? resumeInfo.available);
+      const itemAttachResume = hasAvailableResume ? Boolean(defaultAttachResume) : false;
+
+      const finalRecipients =
+        resolvedRecipients.length > 0
+          ? resolvedRecipients
+          : Array.isArray(res.data?.extracted?.recipientEmails)
+            ? res.data.extracted.recipientEmails
+            : [];
+
+      const newItems = buildQueueItemsFromGeneration({
+        recipients: finalRecipients,
+        subject: res.data?.subject || '',
+        body: res.data?.body || '',
+        extractedMeta: {
+          jobTitle: res.data?.extracted?.jobTitle || '',
+          companyName: res.data?.extracted?.companyName || '',
+        },
+        attachResume: itemAttachResume,
+        warnings: Array.isArray(res.data?.warnings) ? res.data.warnings : [],
+      });
+
+      const appended = appendEmailsToQueue(queueRef.current, newItems, MAX_AUTO_EMAIL_QUEUE_SIZE);
+      if (!appended.ok) {
+        setErrorMessage(appended.error);
+        return;
       }
 
-      const recipientCount =
-        resolvedRecipients.length || (res.data?.extracted?.recipientEmails?.length || 0);
-      setSuccessMessage(
-        recipientCount === 0
-          ? 'Email generated. Add a recipient email before sending.'
-          : 'Email generated.'
+      setQueue(appended.queue);
+      // Generating a new email resets the previous completed-batch success presentation.
+      setLastBatchSuccess(null);
+      if (queueRef.current.length === 0) {
+        setBatchSentCount(0);
+      }
+
+      // Keep newly created item(s) accessible cleanly (auto-expand first newly created when queue is short
+      // or when a recipient email still needs to be filled in).
+      const autoExpandIds = newItems
+        .filter((item, idx) => !item.recipientEmail || (appended.queue.length <= 2 && idx === 0))
+        .map((item) => item.id);
+      setExpandedIds((prev) =>
+        autoExpandIds.length > 0 ? Array.from(new Set([...prev, ...autoExpandIds])) : prev
       );
+
+      // Reset job-specific inputs so the user can immediately enter another company's info.
+      setEmailInputs(['']);
+      setJobData('');
+      setExtraNotes('');
+      setSelectedDetectedEmails([]);
+      setServerDetectedEmails([]);
     } finally {
       setBusy(null);
     }
   };
 
-  const runSendBatch = async (targetRecipients) => {
+  const runSendIds = async (targetIds) => {
     if (sendingRef.current || busy !== null) return;
     if (onClearGlobalBanners) onClearGlobalBanners();
     setErrorMessage('');
-    setSuccessMessage('');
+    setInvalidQueueIds([]);
 
-    if (!validateBeforeBatch()) return;
-
-    const recipientsToSend = Array.from(
-      new Set(
-        (Array.isArray(targetRecipients) ? targetRecipients : [])
-          .map((e) => String(e || '').trim().toLowerCase())
-          .filter((e) => isValidEmailAddress(e) && !sendStatusByEmail[e]?.ok)
-      )
-    );
-
-    if (recipientsToSend.length === 0) {
-      setSuccessMessage('All listed recipients have already been sent.');
+    const validation = validateQueueBeforeSend(queueRef.current, targetIds);
+    if (!validation.ok) {
+      setErrorMessage(validation.error);
+      setInvalidQueueIds(validation.invalidIds);
+      if (validation.invalidIds.length > 0) {
+        setExpandedIds((prev) => Array.from(new Set([...prev, ...validation.invalidIds])));
+      }
       return;
     }
 
@@ -348,85 +460,119 @@ export default function AutoEmailScreen({
 
     sendingRef.current = true;
     setBusy('send');
-    setSendProgress({ current: 1, total: recipientsToSend.length, email: recipientsToSend[0] });
+    setLastBatchSuccess(null);
+    setSendProgress({ current: 1, total: targetIds.length, email: '', id: '' });
 
     try {
-      const authRes = await chrome.runtime.sendMessage({
-        type: EXTENSION_MESSAGES.GMAIL_CONNECT,
-      });
-      if (!authRes?.ok || !authRes.accessToken) {
-        setErrorMessage(authRes?.error || 'Gmail authorization was not completed.');
-        return;
-      }
-
-      const trimmedSubject = subject.trim();
-      const trimmedBody = body.trim();
-      const shouldAttach = Boolean(attachResume && resumeInfo.available);
-
-      const batchResult = await executeBulkEmailSend({
-        recipients: recipientsToSend,
-        statusByEmail: sendStatusByEmail,
-        sendKeysByEmail: sendKeysRef.current,
+      const result = await executeQueueSendBatch({
+        queue: queueRef.current,
+        targetIds,
+        sentKeyHistory: sentKeyHistoryRef.current,
         delayMs: AUTO_EMAIL_SEND_DELAY_MS,
-        sendOne: ({ email, idempotencyKey }) =>
-          sendGmailEmail({
-            recipientEmail: email,
-            subject: trimmedSubject,
-            body: trimmedBody,
-            gmailAccessToken: authRes.accessToken,
-            attachResume: shouldAttach,
-            idempotencyKey,
+        sendOne: (item) =>
+          chrome.runtime.sendMessage({
+            type: EXTENSION_MESSAGES.GMAIL_SEND_EMAIL,
+            allowInteractive: true,
+            payload: {
+              recipientEmail: item.recipientEmail,
+              subject: item.subject,
+              body: item.body,
+              attachResume: Boolean(item.attachResume && resumeInfo.available),
+              idempotencyKey: item.idempotencyKey,
+            },
           }),
         onProgress: (progress) => setSendProgress(progress),
-        onItemStatus: (_email, _record, nextStatuses, nextKeys) => {
-          sendKeysRef.current = nextKeys;
-          const updated = { ...nextStatuses };
-          setSendStatusByEmail(updated);
-          saveAutoEmailState(userId, {
-            emailInputs,
-            jobData,
-            extraNotes,
-            selectedDetectedEmails,
-            serverDetectedEmails,
-            subject: trimmedSubject,
-            body: trimmedBody,
-            extractedMeta,
-            attachResume: shouldAttach,
-            sendStatusByEmail: updated,
-            sendKeysByEmail: nextKeys,
-          });
+        onItemUpdate: (nextQueue) => {
+          setQueue(nextQueue);
         },
       });
 
-      if (batchResult.unauthorizedHit) {
-        if (onUnauthorized) onUnauthorized(batchResult.unauthorizedError);
+      if (result.unauthorizedHit) {
+        setQueue(result.queue);
+        if (onUnauthorized) onUnauthorized(result.unauthorizedError);
         return;
       }
 
-      const finalPartition = partitionSendStatuses(resolvedRecipients, batchResult.statuses);
-      const finalSummary = formatBatchSummary({
-        sentCount: finalPartition.sent.length,
-        failedCount: finalPartition.failed.length,
-      });
+      if (result.gmailAuthFailed) {
+        setGmailConnected(false);
+      } else if (result.newlySentIds.length > 0) {
+        setGmailConnected(true);
+      }
 
-      if (batchResult.gmailAuthFailed) {
-        setErrorMessage(
-          `Gmail authorization stopped the batch (${finalSummary || '0 sent'}). Reauthorize and retry failed recipients.`
-        );
-      } else if (batchResult.rateLimited) {
-        setErrorMessage(
-          `Gmail rate limit reached (${finalSummary || '0 sent'}). Retry remaining recipients shortly.`
-        );
-      } else if (finalPartition.failed.length > 0 && finalPartition.sent.length > 0) {
-        setSuccessMessage(finalSummary);
-      } else if (finalPartition.failed.length > 0) {
-        setErrorMessage(finalPartition.failed[0]?.error || 'Could not send email.');
-      } else if (finalPartition.sent.length > 0) {
-        setSuccessMessage(
-          finalPartition.sent.length === 1
-            ? 'Email sent.'
-            : `${finalPartition.sent.length} emails sent.`
-        );
+      const newlySentSet = new Set(result.newlySentIds);
+      const remainingQueue = result.queue.filter((item) => !newlySentSet.has(item.id));
+      const updatedSentCount = batchSentCountRef.current + result.newlySentIds.length;
+      const updatedKeyHistory = Array.from(
+        new Set([...sentKeyHistoryRef.current, ...result.newlySentKeys])
+      ).slice(-100);
+
+      setSentKeyHistory(updatedKeyHistory);
+      sentKeyHistoryRef.current = updatedKeyHistory;
+
+      if (remainingQueue.length === 0 && updatedSentCount > 0) {
+        // Every queued email is confirmed sent — remove the completed queue and
+        // show exactly ONE reusable success indicator at the bottom.
+        setQueue([]);
+        setExpandedIds([]);
+        setBatchSentCount(0);
+        batchSentCountRef.current = 0;
+        const successPayload = { count: updatedSentCount, sentAt: Date.now() };
+        setLastBatchSuccess(successPayload);
+        saveAutoEmailState(userId, {
+          emailInputs,
+          jobData,
+          extraNotes,
+          selectedDetectedEmails,
+          serverDetectedEmails,
+          defaultAttachResume,
+          queue: [],
+          batchSentCount: 0,
+          sentKeyHistory: updatedKeyHistory,
+          lastBatchSuccess: successPayload,
+        });
+      } else {
+        // Partial failure or unconfirmed items remain in the queue for safe review/retry.
+        setQueue(remainingQueue);
+        setBatchSentCount(updatedSentCount);
+        batchSentCountRef.current = updatedSentCount;
+        setLastBatchSuccess(null);
+
+        const remainingPart = partitionEmailQueue(remainingQueue);
+        const partialSummary = formatBatchSummary({
+          sentCount: updatedSentCount,
+          failedCount: remainingPart.failed.length,
+          uncertainCount: remainingPart.uncertain.length,
+        });
+
+        if (result.gmailAuthFailed) {
+          setErrorMessage(
+            result.gmailAuthError ||
+              `Gmail authorization stopped the batch (${partialSummary || '0 sent'}).`
+          );
+        } else if (result.rateLimited) {
+          setErrorMessage(
+            `Gmail rate limit reached (${partialSummary || '0 sent'}). Retry remaining emails shortly.`
+          );
+        } else if (remainingPart.uncertain.length > 0 && remainingPart.failed.length === 0) {
+          setErrorMessage(
+            `Some deliveries could not be confirmed (${partialSummary}). Check your Sent folder before retrying.`
+          );
+        } else if (remainingPart.failed.length > 0 && updatedSentCount === 0) {
+          setErrorMessage(remainingPart.failed[0]?.error || 'Could not send email.');
+        }
+
+        saveAutoEmailState(userId, {
+          emailInputs,
+          jobData,
+          extraNotes,
+          selectedDetectedEmails,
+          serverDetectedEmails,
+          defaultAttachResume,
+          queue: remainingQueue,
+          batchSentCount: updatedSentCount,
+          sentKeyHistory: updatedKeyHistory,
+          lastBatchSuccess: null,
+        });
       }
     } catch {
       setErrorMessage('Unable to reach Gmail right now. Check your Sent folder before retrying.');
@@ -437,40 +583,38 @@ export default function AutoEmailScreen({
     }
   };
 
-  const handleSendPending = () => runSendBatch(pendingRecipients);
-  const handleRetryFailed = () => runSendBatch(failedRecipients.map((item) => item.email));
+  const handleSendPending = () => runSendIds(pendingItems.map((item) => item.id));
+  const handleRetryFailed = () => runSendIds(failedItems.map((item) => item.id));
+  const handleRetrySingleItem = (id) => runSendIds([id]);
 
-  const extractedLine = [extractedMeta.jobTitle, extractedMeta.companyName]
-    .filter(Boolean)
-    .join(' · ');
-
-  const allSentSuccessfully =
-    resolvedRecipients.length > 0 &&
-    pendingRecipients.length === 0 &&
-    failedRecipients.length === 0 &&
-    sentRecipients.length >= resolvedRecipients.length;
-
-  const showPrimarySendButton = pendingRecipients.length > 0 || failedRecipients.length === 0 || busy === 'send';
-  const primarySendLabel = formatPrimarySendLabel({
-    totalRecipients: resolvedRecipients.length,
-    pendingCount: pendingRecipients.length,
+  const showPrimarySendButton = pendingItems.length > 0 || busy === 'send';
+  const primarySendLabel = formatQueueSendButtonLabel({
+    pendingCount: pendingItems.length,
     busyProgress: busy === 'send' ? sendProgress : null,
   });
 
   return (
     <div className="space-y-3">
       <Banner tone="error" message={errorMessage} onDismiss={() => setErrorMessage('')} />
-      {!errorMessage && (
-        <Banner tone="success" message={successMessage} onDismiss={() => setSuccessMessage('')} />
-      )}
 
       <form
         onSubmit={handleGenerate}
         className="space-y-3 rounded-[4px] border border-[#dcd5c8] bg-white p-3.5 shadow-[0_1px_3px_rgba(16,55,48,0.04)]"
       >
-        <div className="flex items-center gap-1.5">
-          <IconMail className="h-3.5 w-3.5 text-[#114239]" />
-          <h2 className="text-[12px] font-bold text-[#114239]">Auto Email</h2>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <IconMail className="h-3.5 w-3.5 text-[#114239]" />
+            <h2 className="text-[12px] font-bold text-[#114239]">Auto Email</h2>
+          </div>
+          {gmailConnected && (
+            <button
+              type="button"
+              onClick={handleDisconnectGmail}
+              className="text-[10px] font-medium text-[#5c6562] underline-offset-2 hover:text-[#114239] hover:underline"
+            >
+              Disconnect Gmail
+            </button>
+          )}
         </div>
 
         {/* Recipient Emails: heading on left, + Add email fixed on the same row at right */}
@@ -536,7 +680,7 @@ export default function AutoEmailScreen({
             Data <span className="text-rose-600">*</span>
           </span>
           <textarea
-            rows={5}
+            rows={4}
             required
             value={jobData}
             onChange={(e) => setJobData(e.target.value)}
@@ -585,6 +729,18 @@ export default function AutoEmailScreen({
           />
         </label>
 
+        {resumeInfo.available && (
+          <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#3b4441]">
+            <input
+              type="checkbox"
+              checked={defaultAttachResume}
+              onChange={(e) => setDefaultAttachResume(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-[#114239]"
+            />
+            <span className="truncate">Attach resume ({resumeInfo.fileName})</span>
+          </label>
+        )}
+
         <button
           type="submit"
           disabled={busy !== null}
@@ -594,94 +750,194 @@ export default function AutoEmailScreen({
         </button>
       </form>
 
-      {(subject || body) && (
+      {queue.length > 0 && (
         <section className="space-y-2.5 rounded-[4px] border border-[#dcd5c8] bg-white p-3.5 shadow-[0_1px_3px_rgba(16,55,48,0.04)]">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-[12px] font-bold text-[#114239]">Review &amp; Send</h3>
-            {extractedLine && (
-              <span className="truncate text-[10px] font-medium text-[#5c6562]">
-                {extractedLine}
+            <h3 className="text-[12px] font-bold text-[#114239]">
+              Review Emails ({queue.length})
+            </h3>
+            {batchSummaryText && (
+              <span className="text-[10px] font-semibold text-[#5c6562]">
+                {batchSummaryText}
               </span>
             )}
           </div>
 
-          {warnings.length > 0 && (
-            <p className="rounded-[4px] border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[10px] text-amber-800">
-              {warnings[0]}
-            </p>
-          )}
+          <div className="space-y-2">
+            {queue.map((item) => {
+              const isExpanded = expandedIds.includes(item.id);
+              const badge =
+                STATUS_BADGE_META[item.status] || STATUS_BADGE_META[EMAIL_QUEUE_STATUS.PENDING];
+              const metaLine = [item.jobTitle, item.companyName].filter(Boolean).join(' · ');
+              const isLocked =
+                item.status === EMAIL_QUEUE_STATUS.SENT ||
+                item.status === EMAIL_QUEUE_STATUS.SENDING ||
+                busy === 'send';
+              const hasValidationIssue = invalidQueueSet.has(item.id);
 
-          {resolvedRecipients.length > 0 && (
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-[10px] text-[#5c6562]">
-                <span className="font-semibold">
-                  {resolvedRecipients.length}{' '}
-                  {resolvedRecipients.length === 1 ? 'recipient' : 'recipients'}
-                </span>
-                {summaryText && (
-                  <span className="font-semibold text-[#114239]">{summaryText}</span>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-1 text-[10px]">
-                {resolvedRecipients.map((addr) => {
-                  const status = sendStatusByEmail[addr];
-                  const pillTone = status?.ok
-                    ? 'bg-[#edf7f0] text-[#14532d]'
-                    : status && !status.ok
-                      ? 'bg-rose-50 text-rose-700'
-                      : 'bg-[#f4f1ea] text-[#3b4441]';
-                  return (
-                    <span
-                      key={addr}
-                      className={`rounded-full px-2 py-0.5 font-medium ${pillTone}`}
+              return (
+                <article
+                  key={item.id}
+                  data-email-id={item.id}
+                  className={`rounded-[4px] border bg-[#faf8f4] ${
+                    hasValidationIssue || item.status === EMAIL_QUEUE_STATUS.FAILED
+                      ? 'border-rose-300'
+                      : item.status === EMAIL_QUEUE_STATUS.UNCERTAIN
+                        ? 'border-amber-300'
+                        : 'border-[#e3dcd0]'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 px-2.5 py-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleExpanded(item.id)}
+                      aria-expanded={isExpanded}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                     >
-                      {addr}
+                      <IconChevronRight
+                        className={`h-3.5 w-3.5 shrink-0 text-[#5c6562] transition-transform ${
+                          isExpanded ? 'rotate-90' : ''
+                        }`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[11px] font-semibold text-[#18221f]">
+                          {item.recipientEmail || 'Add recipient email'}
+                        </p>
+                        {metaLine && (
+                          <p className="truncate text-[10px] text-[#5c6562]">{metaLine}</p>
+                        )}
+                      </div>
+                    </button>
+
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge.className}`}
+                    >
+                      {badge.label}
                     </span>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
-          <label className="block space-y-1">
-            <span className="text-[11px] font-semibold text-[#18221f]">Subject</span>
-            <input
-              type="text"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              className="h-9 w-full rounded-[4px] border border-[#d7d0c3] bg-white px-2.5 text-[12px] text-[#18221f] outline-none focus:border-[#114239] focus:ring-2 focus:ring-[#114239]/15"
-            />
-          </label>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveQueuedItem(item.id)}
+                      disabled={busy === 'send'}
+                      aria-label={`Remove queued email ${item.recipientEmail || item.companyName || ''}`.trim()}
+                      title="Remove email"
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[4px] text-sm text-[#5c6562] transition hover:bg-rose-50 hover:text-rose-700 disabled:opacity-40"
+                    >
+                      ×
+                    </button>
+                  </div>
 
-          <label className="block space-y-1">
-            <span className="text-[11px] font-semibold text-[#18221f]">Body</span>
-            <textarea
-              rows={6}
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              className="w-full resize-y rounded-[4px] border border-[#d7d0c3] bg-white px-2.5 py-2 text-[12px] leading-relaxed text-[#18221f] outline-none focus:border-[#114239] focus:ring-2 focus:ring-[#114239]/15"
-            />
-          </label>
+                  {!isExpanded && item.error && (
+                    <p
+                      className={`border-t border-[#e7e0d4] px-2.5 py-1.5 text-[10px] ${
+                        item.status === EMAIL_QUEUE_STATUS.UNCERTAIN
+                          ? 'text-amber-800'
+                          : 'text-rose-700'
+                      }`}
+                    >
+                      {item.error}
+                    </p>
+                  )}
 
-          {resumeInfo.available && (
-            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-[#3b4441]">
-              <input
-                type="checkbox"
-                checked={attachResume}
-                onChange={(e) => setAttachResume(e.target.checked)}
-                className="h-3.5 w-3.5 rounded accent-[#114239]"
-              />
-              <span className="truncate">Attach resume ({resumeInfo.fileName})</span>
-            </label>
-          )}
+                  {isExpanded && (
+                    <div className="space-y-2 border-t border-[#e7e0d4] bg-white px-2.5 py-2.5">
+                      {item.warnings?.length > 0 && (
+                        <p className="rounded-[4px] border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] text-amber-800">
+                          {item.warnings[0]}
+                        </p>
+                      )}
+
+                      {item.error && (
+                        <p
+                          className={`rounded-[4px] border px-2 py-1 text-[10px] ${
+                            item.status === EMAIL_QUEUE_STATUS.UNCERTAIN
+                              ? 'border-amber-200 bg-amber-50 text-amber-800'
+                              : 'border-rose-200 bg-rose-50 text-rose-700'
+                          }`}
+                        >
+                          {item.error}
+                        </p>
+                      )}
+
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-semibold text-[#18221f]">Recipient</span>
+                        <input
+                          type="email"
+                          value={item.recipientEmail}
+                          disabled={isLocked}
+                          onChange={(e) =>
+                            handleEditQueuedItem(item.id, { recipientEmail: e.target.value })
+                          }
+                          className="h-8 w-full rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] text-[#18221f] outline-none focus:border-[#114239] focus:ring-2 focus:ring-[#114239]/15 disabled:bg-[#f7f5f0]"
+                        />
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-semibold text-[#18221f]">Subject</span>
+                        <input
+                          type="text"
+                          value={item.subject}
+                          disabled={isLocked}
+                          onChange={(e) =>
+                            handleEditQueuedItem(item.id, { subject: e.target.value })
+                          }
+                          className="h-8 w-full rounded-[4px] border border-[#d7d0c3] bg-white px-2 text-[11px] text-[#18221f] outline-none focus:border-[#114239] focus:ring-2 focus:ring-[#114239]/15 disabled:bg-[#f7f5f0]"
+                        />
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-semibold text-[#18221f]">Body</span>
+                        <textarea
+                          rows={5}
+                          value={item.body}
+                          disabled={isLocked}
+                          onChange={(e) =>
+                            handleEditQueuedItem(item.id, { body: e.target.value })
+                          }
+                          className="w-full resize-y rounded-[4px] border border-[#d7d0c3] bg-white px-2 py-1.5 text-[11px] leading-relaxed text-[#18221f] outline-none focus:border-[#114239] focus:ring-2 focus:ring-[#114239]/15 disabled:bg-[#f7f5f0]"
+                        />
+                      </label>
+
+                      {resumeInfo.available && (
+                        <label className="flex cursor-pointer items-center gap-2 text-[10px] text-[#3b4441]">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(item.attachResume)}
+                            disabled={isLocked}
+                            onChange={(e) =>
+                              handleEditQueuedItem(item.id, { attachResume: e.target.checked })
+                            }
+                            className="h-3.5 w-3.5 rounded accent-[#114239]"
+                          />
+                          <span className="truncate">Attach resume ({resumeInfo.fileName})</span>
+                        </label>
+                      )}
+
+                      {item.status === EMAIL_QUEUE_STATUS.UNCERTAIN && busy !== 'send' && (
+                        <button
+                          type="button"
+                          onClick={() => handleRetrySingleItem(item.id)}
+                          className="h-8 w-full rounded-[4px] border border-amber-300 bg-amber-50 px-2 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100"
+                        >
+                          Retry this email
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })}
+          </div>
 
           {busy === 'send' && sendProgress && (
             <div className="space-y-1 rounded-[4px] border border-[#e3dcd0] bg-[#faf8f3] px-2.5 py-2">
               <div className="flex items-center justify-between gap-2 text-[10px] font-semibold text-[#114239]">
                 <span>
-                  Sending {sendProgress.current} of {sendProgress.total}
+                  Sending {sendProgress.current} of {sendProgress.total}...
                 </span>
-                <span className="truncate font-normal text-[#5c6562]">{sendProgress.email}</span>
+                {sendProgress.email && (
+                  <span className="truncate font-normal text-[#5c6562]">{sendProgress.email}</span>
+                )}
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#e6dfd2]">
                 <div
@@ -698,7 +954,7 @@ export default function AutoEmailScreen({
             {showPrimarySendButton && (
               <button
                 type="button"
-                disabled={busy !== null || allSentSuccessfully}
+                disabled={busy !== null}
                 onClick={handleSendPending}
                 className="h-10 w-full rounded-[4px] bg-[#114239] px-3 text-[12px] font-semibold text-white transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60"
               >
@@ -706,53 +962,22 @@ export default function AutoEmailScreen({
               </button>
             )}
 
-            {failedRecipients.length > 0 && busy !== 'send' && (
+            {failedItems.length > 0 && busy !== 'send' && (
               <button
                 type="button"
                 disabled={busy !== null}
                 onClick={handleRetryFailed}
                 className="h-9 w-full rounded-[4px] border border-rose-300 bg-rose-50 px-3 text-[12px] font-semibold text-rose-800 transition hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 disabled:opacity-60"
               >
-                Retry Failed ({failedRecipients.length})
+                Retry Failed ({failedItems.length})
               </button>
             )}
           </div>
-
-          {(sentRecipients.length > 0 || failedRecipients.length > 0) && (
-            <div className="space-y-2 rounded-[4px] border border-[#ece6da] bg-[#faf8f4] p-2.5 text-[10px]">
-              {summaryText && (
-                <p className="font-bold text-[#114239]">{summaryText}</p>
-              )}
-
-              {sentRecipients.length > 0 && (
-                <div className="space-y-1">
-                  <p className="font-semibold text-[#14532d]">Sent ({sentRecipients.length})</p>
-                  <ul className="space-y-0.5 text-[#14532d]">
-                    {sentRecipients.map((item) => (
-                      <li key={item.email} className="truncate">
-                        ✓ {item.email}
-                        {item.attachedResume && item.fileName ? ` (${item.fileName})` : ''}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {failedRecipients.length > 0 && (
-                <div className="space-y-1">
-                  <p className="font-semibold text-rose-700">Failed ({failedRecipients.length})</p>
-                  <ul className="space-y-0.5 text-rose-700">
-                    {failedRecipients.map((item) => (
-                      <li key={item.email}>
-                        × {item.email}: {item.error}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
-          )}
         </section>
+      )}
+
+      {queue.length === 0 && lastBatchSuccess && lastBatchSuccess.count > 0 && (
+        <AutoEmailSuccessCard count={lastBatchSuccess.count} />
       )}
     </div>
   );

@@ -359,10 +359,19 @@ export async function sendGmailEmail(
     }
 
     if (!response.ok) {
-      if (response.status === 401 || response.status === 403) {
+      if (response.status === 401) {
+        // Return HTTP 403 (never 401) so the extension does not confuse an expired
+        // Gmail OAuth token with an expired Autofy application session.
         throw new AppError(
           403,
-          'Gmail send permission was denied or expired. Reauthorize with gmail.send and ensure Gmail API is enabled and your account is listed as an OAuth test user if unverified.',
+          'Gmail authorization expired. Reconnect Gmail send permission to continue.',
+          { code: 'GMAIL_TOKEN_EXPIRED' }
+        );
+      }
+      if (response.status === 403) {
+        throw new AppError(
+          403,
+          'Gmail send permission was denied or revoked. Reauthorize with gmail.send and ensure Gmail API is enabled and your account is listed as an OAuth test user if unverified.',
           { code: 'GMAIL_AUTH_FAILED' }
         );
       }

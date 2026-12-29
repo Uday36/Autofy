@@ -4,8 +4,18 @@ const IGNORED_EMAIL_RE = /^(noreply|no-reply|donotreply|do-not-reply|privacy|leg
 const VALID_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const MAX_AUTO_EMAIL_RECIPIENTS = 10;
+export const MAX_AUTO_EMAIL_QUEUE_SIZE = 25;
 export const AUTO_EMAIL_SEND_DELAY_MS = 250;
-const AUTO_EMAIL_STORAGE_PREFIX = 'autofy_auto_email_state_v1';
+const AUTO_EMAIL_STORAGE_PREFIX = 'autofy_auto_email_state_v2';
+const MAX_SENT_KEY_HISTORY = 100;
+
+export const EMAIL_QUEUE_STATUS = Object.freeze({
+  PENDING: 'pending',
+  SENDING: 'sending',
+  SENT: 'sent',
+  FAILED: 'failed',
+  UNCERTAIN: 'uncertain',
+});
 
 export function isValidEmailAddress(value = '') {
   return VALID_EMAIL_RE.test(String(value || '').trim());
@@ -82,96 +92,319 @@ export function resolveRecipientList({ manualEmails = [], selectedDetectedEmails
   ).slice(0, MAX_AUTO_EMAIL_RECIPIENTS);
 }
 
+export function createEmailQueueId() {
+  return `qmail_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function makeSendIdempotencyKey(toEmail = '') {
+  const suffix = String(toEmail || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12);
+  return `send_${Date.now()}_${Math.random().toString(36).slice(2, 10)}_${suffix || 'mail'}`;
+}
+
 /**
- * Partitions resolved recipients and recorded per-recipient statuses into separate
- * sent, failed, and pending lists while preserving order.
+ * Builds one or more independent queued email items from a single AI generation response.
+ * When multiple recipients were supplied for the same JD, each recipient gets its own
+ * independent item (unique id, recipientEmail, editable subject/body, attachResume, idempotencyKey).
  */
-export function partitionSendStatuses(recipients = [], statusByEmail = {}) {
-  const safeMap = statusByEmail && typeof statusByEmail === 'object' ? statusByEmail : {};
-  const sent = [];
-  const failed = [];
-  const pending = [];
-  const seen = new Set();
+export function buildQueueItemsFromGeneration({
+  recipients = [],
+  subject = '',
+  body = '',
+  extractedMeta = {},
+  attachResume = false,
+  warnings = [],
+  makeId = createEmailQueueId,
+  makeKey = makeSendIdempotencyKey,
+} = {}) {
+  const cleanRecipients = Array.from(
+    new Set(
+      (Array.isArray(recipients) ? recipients : [])
+        .map((e) => String(e || '').trim().toLowerCase())
+        .filter(isValidEmailAddress)
+    )
+  ).slice(0, MAX_AUTO_EMAIL_RECIPIENTS);
 
-  const ordered = [
-    ...(Array.isArray(recipients) ? recipients : []),
-    ...Object.keys(safeMap),
-  ];
+  const targetList = cleanRecipients.length > 0 ? cleanRecipients : [''];
+  const cleanMeta = {
+    companyName: String(extractedMeta?.companyName || '').trim(),
+    jobTitle: String(extractedMeta?.jobTitle || '').trim(),
+  };
+  const cleanWarnings = Array.isArray(warnings) ? warnings.map((w) => String(w || '')).filter(Boolean) : [];
 
-  for (const raw of ordered) {
-    const email = String(raw || '').trim().toLowerCase();
-    if (!email || seen.has(email)) continue;
-    seen.add(email);
-    const status = safeMap[email];
-    if (status?.ok === true) {
-      sent.push({ email, ...status });
-    } else if (status && status.ok === false) {
-      failed.push({ email, ...status });
-    } else if (Array.isArray(recipients) && recipients.includes(email)) {
-      pending.push(email);
+  return targetList.map((recipientEmail) => ({
+    id: makeId(),
+    recipientEmail,
+    companyName: cleanMeta.companyName,
+    jobTitle: cleanMeta.jobTitle,
+    subject: String(subject || ''),
+    body: String(body || ''),
+    attachResume: Boolean(attachResume),
+    status: EMAIL_QUEUE_STATUS.PENDING,
+    idempotencyKey: makeKey(recipientEmail),
+    error: '',
+    errorCode: '',
+    messageId: null,
+    attachedResume: false,
+    fileName: null,
+    sentAt: null,
+    warnings: cleanWarnings.slice(0, 2),
+  }));
+}
+
+/**
+ * Appends new generated email items without ever overwriting or discarding existing queued items.
+ */
+export function appendEmailsToQueue(
+  existingQueue = [],
+  newItems = [],
+  maxQueueSize = MAX_AUTO_EMAIL_QUEUE_SIZE
+) {
+  const current = Array.isArray(existingQueue) ? existingQueue : [];
+  const additions = Array.isArray(newItems) ? newItems : [];
+  if (current.length + additions.length > maxQueueSize) {
+    return {
+      ok: false,
+      queue: current,
+      error: `Queue limit reached (${maxQueueSize} emails). Send or remove queued emails before adding more.`,
+    };
+  }
+  return {
+    ok: true,
+    queue: [...current, ...additions],
+  };
+}
+
+/**
+ * Immutably updates a single queued email by id.
+ * - Never edits an email that Gmail already confirmed as sent.
+ * - Regenerates `idempotencyKey` whenever content (recipient, subject, body, attachment) changes.
+ */
+export function updateQueuedEmail(
+  queue = [],
+  id = '',
+  patch = {},
+  { makeKey = makeSendIdempotencyKey } = {}
+) {
+  const list = Array.isArray(queue) ? queue : [];
+  return list.map((item) => {
+    if (!item || item.id !== id) return item;
+    if (item.status === EMAIL_QUEUE_STATUS.SENT) return item;
+
+    const nextRecipient =
+      patch.recipientEmail !== undefined ? String(patch.recipientEmail) : item.recipientEmail;
+    const nextSubject = patch.subject !== undefined ? String(patch.subject) : item.subject;
+    const nextBody = patch.body !== undefined ? String(patch.body) : item.body;
+    const nextAttach =
+      patch.attachResume !== undefined ? Boolean(patch.attachResume) : item.attachResume;
+
+    const contentChanged =
+      nextRecipient.trim().toLowerCase() !== String(item.recipientEmail || '').trim().toLowerCase() ||
+      nextSubject !== item.subject ||
+      nextBody !== item.body ||
+      nextAttach !== Boolean(item.attachResume);
+
+    return {
+      ...item,
+      recipientEmail: nextRecipient,
+      subject: nextSubject,
+      body: nextBody,
+      attachResume: nextAttach,
+      idempotencyKey: contentChanged ? makeKey(nextRecipient) : item.idempotencyKey,
+      status:
+        contentChanged &&
+        (item.status === EMAIL_QUEUE_STATUS.FAILED || item.status === EMAIL_QUEUE_STATUS.UNCERTAIN)
+          ? EMAIL_QUEUE_STATUS.PENDING
+          : item.status,
+      error: contentChanged ? '' : item.error,
+      errorCode: contentChanged ? '' : item.errorCode,
+    };
+  });
+}
+
+export function removeQueuedEmail(queue = [], id = '') {
+  return (Array.isArray(queue) ? queue : []).filter((item) => item && item.id !== id);
+}
+
+/**
+ * Validates every targeted queue item before starting a send batch.
+ * Never silently skips invalid or incomplete items.
+ */
+export function validateQueueBeforeSend(queue = [], targetIds = null) {
+  const allowedIds = Array.isArray(targetIds) ? new Set(targetIds) : null;
+  const targets = (Array.isArray(queue) ? queue : []).filter((item) => {
+    if (!item || item.status === EMAIL_QUEUE_STATUS.SENT) return false;
+    return allowedIds ? allowedIds.has(item.id) : true;
+  });
+
+  if (targets.length === 0) {
+    return { ok: false, error: 'No pending emails to send.', invalidIds: [] };
+  }
+
+  const invalidIds = [];
+  const errors = [];
+
+  for (let i = 0; i < targets.length; i += 1) {
+    const item = targets[i];
+    const label = item.companyName || item.recipientEmail || `Email ${i + 1}`;
+    if (!isValidEmailAddress(item.recipientEmail)) {
+      invalidIds.push(item.id);
+      errors.push(`Enter a valid recipient email for ${label}.`);
+    } else if (!String(item.subject || '').trim()) {
+      invalidIds.push(item.id);
+      errors.push(`Subject is required for ${item.recipientEmail}.`);
+    } else if (!String(item.body || '').trim()) {
+      invalidIds.push(item.id);
+      errors.push(`Body is required for ${item.recipientEmail}.`);
     }
   }
 
-  return { sent, failed, pending };
+  if (errors.length > 0) {
+    return { ok: false, error: errors[0], errors, invalidIds };
+  }
+  return { ok: true, error: '', errors: [], invalidIds: [] };
 }
 
-export function formatBatchSummary({ sentCount = 0, failedCount = 0 } = {}) {
+export function partitionEmailQueue(queue = []) {
+  const pending = [];
+  const sending = [];
+  const sent = [];
+  const failed = [];
+  const uncertain = [];
+
+  for (const item of Array.isArray(queue) ? queue : []) {
+    if (!item) continue;
+    switch (item.status) {
+      case EMAIL_QUEUE_STATUS.SENDING:
+        sending.push(item);
+        break;
+      case EMAIL_QUEUE_STATUS.SENT:
+        sent.push(item);
+        break;
+      case EMAIL_QUEUE_STATUS.FAILED:
+        failed.push(item);
+        break;
+      case EMAIL_QUEUE_STATUS.UNCERTAIN:
+        uncertain.push(item);
+        break;
+      default:
+        pending.push(item);
+        break;
+    }
+  }
+
+  return { pending, sending, sent, failed, uncertain };
+}
+
+export function formatBatchSummary({ sentCount = 0, failedCount = 0, uncertainCount = 0 } = {}) {
   const parts = [];
   if (sentCount > 0) parts.push(`${sentCount} sent`);
   if (failedCount > 0) parts.push(`${failedCount} failed`);
+  if (uncertainCount > 0) parts.push(`${uncertainCount} unconfirmed`);
   return parts.join(' · ');
 }
 
-export function formatPrimarySendLabel({
-  totalRecipients = 0,
+export function formatQueueSendButtonLabel({
   pendingCount = 0,
   busyProgress = null,
 } = {}) {
   if (busyProgress && busyProgress.total > 0) {
-    return `Sending ${busyProgress.current} of ${busyProgress.total}`;
+    return `Sending ${busyProgress.current} of ${busyProgress.total}...`;
   }
-  if (totalRecipients > 0 && pendingCount === 0) {
-    return totalRecipients === 1 ? 'Email Sent' : 'Emails Sent';
+  if (pendingCount > 1) {
+    return `Send All Emails (${pendingCount})`;
   }
-  const targetCount = pendingCount > 0 ? pendingCount : totalRecipients;
-  return targetCount > 1 ? 'Send Emails' : 'Send Email';
+  return 'Send Email';
 }
 
-export function makeSendIdempotencyKey(toEmail = '') {
-  const suffix = String(toEmail || '').trim().toLowerCase().slice(0, 12);
-  return `send_${Date.now()}_${Math.random().toString(36).slice(2, 10)}_${suffix}`;
+export function formatSuccessHeading(count = 0) {
+  return count === 1 ? 'Email Sent!' : 'Emails Sent!';
+}
+
+export function formatSuccessSubtitle(count = 0) {
+  return count === 1
+    ? '1 email successfully sent.'
+    : `${count} emails successfully sent.`;
 }
 
 /**
- * Controlled sequential bulk-send runner.
- * - Never sends to a recipient already marked ok:true in statusByEmail.
- * - Sends one individual request per recipient (never combined To/CC/BCC).
- * - Confirms success ONLY when `res.ok && res.data?.sent && res.data?.messageId`.
- * - Preserves already-sent results if a later recipient fails or throws.
- * - Stops remaining calls early on 401 session expiry, Gmail 403 auth failure, or 429 rate limit.
+ * Classifies a backend send response honestly without ever treating an unconfirmed
+ * or dropped response as sent or blindly retryable.
  */
-export async function executeBulkEmailSend({
-  recipients = [],
-  statusByEmail = {},
-  sendKeysByEmail = {},
+export function classifySendOutcome(sendRes) {
+  if (sendRes?.ok === true) {
+    if (sendRes.data?.sent === true && sendRes.data?.messageId) {
+      return {
+        status: EMAIL_QUEUE_STATUS.SENT,
+        messageId: String(sendRes.data.messageId),
+        attachedResume: Boolean(sendRes.data?.attachedResume),
+        fileName: sendRes.data?.fileName || null,
+        sentAt: sendRes.data?.sentAt || new Date().toISOString(),
+        error: '',
+        errorCode: '',
+      };
+    }
+    return {
+      status: EMAIL_QUEUE_STATUS.UNCERTAIN,
+      error: 'Delivery unconfirmed by Gmail. Check your Sent folder before retrying.',
+      errorCode: 'GMAIL_UNCONFIRMED_SEND',
+    };
+  }
+
+  const code = String(sendRes?.code || '');
+  if (
+    sendRes?.status === 0 ||
+    sendRes?.status === 504 ||
+    code === 'NETWORK_ERROR' ||
+    code === 'GMAIL_TIMEOUT' ||
+    code === 'GMAIL_UNCONFIRMED_SEND'
+  ) {
+    return {
+      status: EMAIL_QUEUE_STATUS.UNCERTAIN,
+      error:
+        sendRes?.error ||
+        'Delivery could not be confirmed. Check your Sent folder before retrying.',
+      errorCode: code || 'GMAIL_UNCONFIRMED_SEND',
+    };
+  }
+
+  return {
+    status: EMAIL_QUEUE_STATUS.FAILED,
+    error: sendRes?.error || 'Could not send email.',
+    errorCode: code,
+  };
+}
+
+/**
+ * Controlled sequential queue sender.
+ * - Sends ONLY targeted items that are NOT already sent (and skips already-sent idempotency keys).
+ * - Sends one independent message per item (never combining recipients into To/CC/BCC).
+ * - Marks `sent` ONLY after Gmail confirms `sent: true` + `messageId`.
+ * - Marks dropped/timed-out/unconfirmed outcomes `uncertain` (never falsely `sent` or blindly retried).
+ * - Stops remaining calls immediately on Autofy 401, Gmail auth/scope/expiry failure, or 429 rate limit.
+ */
+export async function executeQueueSendBatch({
+  queue = [],
+  targetIds = [],
+  sentKeyHistory = [],
   sendOne,
   delayMs = AUTO_EMAIL_SEND_DELAY_MS,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   onProgress = () => {},
-  onItemStatus = () => {},
-  makeKey = makeSendIdempotencyKey,
+  onItemUpdate = () => {},
 } = {}) {
-  const nextStatuses = { ...(statusByEmail || {}) };
-  const nextKeys = { ...(sendKeysByEmail || {}) };
+  const sentKeysSet = new Set(Array.isArray(sentKeyHistory) ? sentKeyHistory : []);
+  const targetSet = new Set(Array.isArray(targetIds) ? targetIds : []);
+  let currentQueue = (Array.isArray(queue) ? queue : []).map((item) => ({ ...item }));
 
-  const targets = Array.from(
-    new Set(
-      (Array.isArray(recipients) ? recipients : [])
-        .map((e) => String(e || '').trim().toLowerCase())
-        .filter((e) => isValidEmailAddress(e) && !nextStatuses[e]?.ok)
-    )
+  const targets = currentQueue.filter(
+    (item) =>
+      targetSet.has(item.id) &&
+      item.status !== EMAIL_QUEUE_STATUS.SENT &&
+      !sentKeysSet.has(item.idempotencyKey)
   );
 
+  const newlySentIds = [];
+  const newlySentKeys = [];
   let unauthorizedHit = false;
   let unauthorizedError = '';
   let gmailAuthFailed = false;
@@ -180,86 +413,92 @@ export async function executeBulkEmailSend({
   let rateLimitError = '';
   let attemptedCount = 0;
 
+  const updateItem = (id, patch) => {
+    currentQueue = currentQueue.map((item) => (item.id === id ? { ...item, ...patch } : item));
+    onItemUpdate(currentQueue, id, patch);
+  };
+
   for (let idx = 0; idx < targets.length; idx += 1) {
-    const email = targets[idx];
-    onProgress({ current: idx + 1, total: targets.length, email });
+    const item = targets[idx];
+    const cleanRecipient = String(item.recipientEmail || '').trim().toLowerCase();
+    onProgress({
+      current: idx + 1,
+      total: targets.length,
+      email: cleanRecipient,
+      id: item.id,
+    });
 
     if (idx > 0 && delayMs > 0) {
       await sleep(delayMs);
     }
 
-    if (!nextKeys[email]) {
-      nextKeys[email] = makeKey(email);
-    }
+    updateItem(item.id, {
+      status: EMAIL_QUEUE_STATUS.SENDING,
+      error: '',
+      errorCode: '',
+    });
 
     attemptedCount += 1;
     let sendRes;
     try {
-      sendRes = await sendOne({ email, idempotencyKey: nextKeys[email] });
+      sendRes = await sendOne({
+        ...item,
+        recipientEmail: cleanRecipient,
+        subject: String(item.subject || '').trim(),
+        body: String(item.body || '').trim(),
+      });
     } catch {
-      const failedRecord = {
-        ok: false,
-        error: 'Network error. Check your Sent folder before retrying.',
-        code: 'NETWORK_ERROR',
-      };
-      nextStatuses[email] = failedRecord;
-      onItemStatus(email, failedRecord, nextStatuses, nextKeys);
+      updateItem(item.id, {
+        status: EMAIL_QUEUE_STATUS.UNCERTAIN,
+        error: 'Network interrupted. Check your Sent folder before retrying.',
+        errorCode: 'NETWORK_ERROR',
+      });
       continue;
     }
 
-    if (!sendRes?.ok) {
-      if (sendRes?.status === 401) {
-        unauthorizedHit = true;
-        unauthorizedError = sendRes.error || 'Session expired. Please sign in again.';
-        break;
-      }
+    if (!sendRes?.ok && sendRes?.status === 401) {
+      updateItem(item.id, {
+        status: EMAIL_QUEUE_STATUS.FAILED,
+        error: sendRes.error || 'Session expired. Please sign in again.',
+        errorCode: 'SESSION_EXPIRED',
+      });
+      unauthorizedHit = true;
+      unauthorizedError = sendRes.error || 'Session expired. Please sign in again.';
+      break;
+    }
 
-      const failedRecord = {
-        ok: false,
-        error: sendRes?.error || 'Could not send email.',
-        code: sendRes?.code || '',
-      };
-      nextStatuses[email] = failedRecord;
-      onItemStatus(email, failedRecord, nextStatuses, nextKeys);
-
-      if (sendRes?.code === 'GMAIL_AUTH_FAILED') {
-        gmailAuthFailed = true;
-        gmailAuthError = failedRecord.error;
-        break;
-      }
-      if (sendRes?.code === 'GMAIL_RATE_LIMITED') {
-        rateLimited = true;
-        rateLimitError = failedRecord.error;
-        break;
-      }
+    const outcome = classifySendOutcome(sendRes);
+    if (outcome.status === EMAIL_QUEUE_STATUS.SENT) {
+      sentKeysSet.add(item.idempotencyKey);
+      newlySentIds.push(item.id);
+      newlySentKeys.push(item.idempotencyKey);
+      updateItem(item.id, outcome);
       continue;
     }
 
-    if (!sendRes.data?.sent || !sendRes.data?.messageId) {
-      const unconfirmedRecord = {
-        ok: false,
-        error: 'Gmail did not confirm delivery of this email.',
-        code: 'GMAIL_UNCONFIRMED_SEND',
-      };
-      nextStatuses[email] = unconfirmedRecord;
-      onItemStatus(email, unconfirmedRecord, nextStatuses, nextKeys);
-      continue;
-    }
+    updateItem(item.id, outcome);
 
-    const sentRecord = {
-      ok: true,
-      messageId: sendRes.data.messageId,
-      attachedResume: Boolean(sendRes.data?.attachedResume),
-      fileName: sendRes.data?.fileName || null,
-      sentAt: sendRes.data?.sentAt || new Date().toISOString(),
-    };
-    nextStatuses[email] = sentRecord;
-    onItemStatus(email, sentRecord, nextStatuses, nextKeys);
+    if (
+      outcome.errorCode === 'GMAIL_AUTH_FAILED' ||
+      outcome.errorCode === 'GMAIL_TOKEN_EXPIRED' ||
+      outcome.errorCode === 'MISSING_GMAIL_SEND_SCOPE' ||
+      sendRes?.needsReauth
+    ) {
+      gmailAuthFailed = true;
+      gmailAuthError = outcome.error;
+      break;
+    }
+    if (outcome.errorCode === 'GMAIL_RATE_LIMITED') {
+      rateLimited = true;
+      rateLimitError = outcome.error;
+      break;
+    }
   }
 
   return {
-    statuses: nextStatuses,
-    sendKeys: nextKeys,
+    queue: currentQueue,
+    newlySentIds,
+    newlySentKeys,
     targetedCount: targets.length,
     attemptedCount,
     unauthorizedHit,
@@ -276,78 +515,132 @@ export function getAutoEmailStorageKey(userId = '') {
   return cleanId ? `${AUTO_EMAIL_STORAGE_PREFIX}:${cleanId}` : AUTO_EMAIL_STORAGE_PREFIX;
 }
 
+function sanitizeQueueItem(item) {
+  if (!item || typeof item !== 'object' || !item.id) return null;
+  const rawStatus = String(item.status || EMAIL_QUEUE_STATUS.PENDING);
+  // If the extension closed while an item was mid-flight ('sending'), treat it
+  // honestly as 'uncertain' so we never silently resend an ambiguous message.
+  const status =
+    rawStatus === EMAIL_QUEUE_STATUS.SENDING
+      ? EMAIL_QUEUE_STATUS.UNCERTAIN
+      : Object.values(EMAIL_QUEUE_STATUS).includes(rawStatus)
+        ? rawStatus
+        : EMAIL_QUEUE_STATUS.PENDING;
+
+  // Never restore a 'sent' status without a confirmed messageId.
+  const safeStatus =
+    status === EMAIL_QUEUE_STATUS.SENT && !item.messageId
+      ? EMAIL_QUEUE_STATUS.UNCERTAIN
+      : status;
+
+  return {
+    id: String(item.id).slice(0, 120),
+    recipientEmail: String(item.recipientEmail || '').slice(0, 254),
+    companyName: String(item.companyName || '').slice(0, 180),
+    jobTitle: String(item.jobTitle || '').slice(0, 180),
+    subject: String(item.subject || '').slice(0, 200),
+    body: String(item.body || '').slice(0, 12000),
+    attachResume: Boolean(item.attachResume),
+    status: safeStatus,
+    idempotencyKey:
+      typeof item.idempotencyKey === 'string' && item.idempotencyKey.trim()
+        ? item.idempotencyKey.trim().slice(0, 160)
+        : makeSendIdempotencyKey(item.recipientEmail),
+    error:
+      rawStatus === EMAIL_QUEUE_STATUS.SENDING
+        ? 'Interrupted while sending. Check your Sent folder before retrying.'
+        : String(item.error || '').slice(0, 500),
+    errorCode: String(item.errorCode || '').slice(0, 80),
+    messageId: item.messageId ? String(item.messageId).slice(0, 160) : null,
+    attachedResume: Boolean(item.attachedResume),
+    fileName: item.fileName ? String(item.fileName).slice(0, 120) : null,
+    sentAt: item.sentAt ? String(item.sentAt) : null,
+    warnings: Array.isArray(item.warnings)
+      ? item.warnings.map((w) => String(w || '').slice(0, 240)).filter(Boolean).slice(0, 2)
+      : [],
+  };
+}
+
 /**
- * Allowlists only non-secret UI and recipient-level send status fields.
- * Never persists OAuth access tokens, refresh tokens, or credentials.
+ * Allowlists only non-secret draft inputs, queued emails, and delivery metadata.
+ * Never persists OAuth access tokens, refresh tokens, passwords, or client secrets.
  */
 export function sanitizePersistedAutoEmailState(state = {}) {
   const safe = state && typeof state === 'object' ? state : {};
-  const emailInputs = Array.isArray(safe.emailInputs) && safe.emailInputs.length > 0
-    ? safe.emailInputs.slice(0, MAX_AUTO_EMAIL_RECIPIENTS).map((v) => String(v || ''))
-    : [''];
+  const emailInputs =
+    Array.isArray(safe.emailInputs) && safe.emailInputs.length > 0
+      ? safe.emailInputs.slice(0, MAX_AUTO_EMAIL_RECIPIENTS).map((v) => String(v || ''))
+      : [''];
 
-  const cleanStatuses = {};
-  if (safe.sendStatusByEmail && typeof safe.sendStatusByEmail === 'object') {
-    for (const [rawEmail, entry] of Object.entries(safe.sendStatusByEmail)) {
-      const email = String(rawEmail || '').trim().toLowerCase();
-      if (!email || !entry || typeof entry !== 'object') continue;
-      if (entry.ok === true && entry.messageId) {
-        cleanStatuses[email] = {
-          ok: true,
-          messageId: String(entry.messageId),
-          attachedResume: Boolean(entry.attachedResume),
-          fileName: entry.fileName ? String(entry.fileName) : null,
-          sentAt: entry.sentAt ? String(entry.sentAt) : null,
-        };
-      } else if (entry.ok === false) {
-        cleanStatuses[email] = {
-          ok: false,
-          error: String(entry.error || 'Could not send email.'),
-          code: entry.code ? String(entry.code) : '',
-        };
-      }
-    }
-  }
+  const queue = Array.isArray(safe.queue)
+    ? safe.queue
+        .map(sanitizeQueueItem)
+        .filter(Boolean)
+        .slice(0, MAX_AUTO_EMAIL_QUEUE_SIZE)
+    : [];
 
-  const cleanKeys = {};
-  if (safe.sendKeysByEmail && typeof safe.sendKeysByEmail === 'object') {
-    for (const [rawEmail, key] of Object.entries(safe.sendKeysByEmail)) {
-      const email = String(rawEmail || '').trim().toLowerCase();
-      if (!email || typeof key !== 'string' || !key.trim()) continue;
-      cleanKeys[email] = key.trim().slice(0, 160);
-    }
-  }
+  const sentKeyHistory = Array.isArray(safe.sentKeyHistory)
+    ? Array.from(
+        new Set(
+          safe.sentKeyHistory
+            .filter((k) => typeof k === 'string' && k.trim().length > 0)
+            .map((k) => k.trim().slice(0, 160))
+        )
+      ).slice(-MAX_SENT_KEY_HISTORY)
+    : [];
+
+  const batchSentCount =
+    Number.isInteger(safe.batchSentCount) && safe.batchSentCount >= 0
+      ? safe.batchSentCount
+      : 0;
+
+  const lastBatchSuccess =
+    safe.lastBatchSuccess &&
+    typeof safe.lastBatchSuccess === 'object' &&
+    Number.isInteger(safe.lastBatchSuccess.count) &&
+    safe.lastBatchSuccess.count > 0
+      ? {
+          count: safe.lastBatchSuccess.count,
+          sentAt: Number(safe.lastBatchSuccess.sentAt) || Date.now(),
+        }
+      : null;
 
   return {
     emailInputs,
     jobData: String(safe.jobData || ''),
     extraNotes: String(safe.extraNotes || ''),
     selectedDetectedEmails: Array.isArray(safe.selectedDetectedEmails)
-      ? safe.selectedDetectedEmails.map((e) => String(e || '').trim().toLowerCase()).filter(isValidEmailAddress).slice(0, MAX_AUTO_EMAIL_RECIPIENTS)
+      ? safe.selectedDetectedEmails
+          .map((e) => String(e || '').trim().toLowerCase())
+          .filter(isValidEmailAddress)
+          .slice(0, MAX_AUTO_EMAIL_RECIPIENTS)
       : [],
     serverDetectedEmails: Array.isArray(safe.serverDetectedEmails)
-      ? safe.serverDetectedEmails.map((e) => String(e || '').trim().toLowerCase()).filter(isValidEmailAddress).slice(0, MAX_AUTO_EMAIL_RECIPIENTS)
+      ? safe.serverDetectedEmails
+          .map((e) => String(e || '').trim().toLowerCase())
+          .filter(isValidEmailAddress)
+          .slice(0, MAX_AUTO_EMAIL_RECIPIENTS)
       : [],
-    subject: String(safe.subject || ''),
-    body: String(safe.body || ''),
-    extractedMeta: {
-      jobTitle: String(safe.extractedMeta?.jobTitle || ''),
-      companyName: String(safe.extractedMeta?.companyName || ''),
-    },
-    attachResume: Boolean(safe.attachResume),
-    sendStatusByEmail: cleanStatuses,
-    sendKeysByEmail: cleanKeys,
+    defaultAttachResume:
+      safe.defaultAttachResume !== undefined ? Boolean(safe.defaultAttachResume) : undefined,
+    queue,
+    batchSentCount,
+    sentKeyHistory,
+    lastBatchSuccess,
     updatedAt: Date.now(),
   };
 }
 
 function getDefaultStorageArea() {
   if (typeof chrome === 'undefined' || !chrome.storage) return null;
-  if (chrome.storage.session && typeof chrome.storage.session.get === 'function') {
-    return chrome.storage.session;
-  }
+  // Local storage (restricted to TRUSTED_CONTEXTS by serviceWorker.js) persists
+  // the non-secret email queue across side panel close/reopen, extension refresh,
+  // navigation, and browser restarts. Raw OAuth tokens are never stored here.
   if (chrome.storage.local && typeof chrome.storage.local.get === 'function') {
     return chrome.storage.local;
+  }
+  if (chrome.storage.session && typeof chrome.storage.session.get === 'function') {
+    return chrome.storage.session;
   }
   return null;
 }

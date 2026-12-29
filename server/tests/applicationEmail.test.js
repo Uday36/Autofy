@@ -235,7 +235,8 @@ describe('Auto Email service, MIME builder, direct Gmail send & auth guards', ()
         (err) => err.code === 'GMAIL_UNCONFIRMED_SEND'
       );
 
-      // 403 maps cleanly to GMAIL_AUTH_FAILED.
+      // 403 maps cleanly to GMAIL_AUTH_FAILED; Gmail 401 maps to HTTP 403 + GMAIL_TOKEN_EXPIRED
+      // so the extension does not confuse an expired Gmail token with an Autofy session expiry.
       await assert.rejects(
         () =>
           sendGmailEmail(
@@ -251,7 +252,43 @@ describe('Auto Email service, MIME builder, direct Gmail send & auth guards', ()
               fetchImpl: async () => ({ ok: false, status: 403 }),
             }
           ),
-        (err) => err.code === 'GMAIL_AUTH_FAILED'
+        (err) => err.statusCode === 403 && err.code === 'GMAIL_AUTH_FAILED'
+      );
+
+      await assert.rejects(
+        () =>
+          sendGmailEmail(
+            {
+              userId: '507f1f77bcf86cd799439011',
+              recipientEmail: 'hr@acme.com',
+              subject: 'Test',
+              body: 'Hello',
+              gmailAccessToken: 'ya29.fake_valid_length_access_token_12345',
+              attachResume: false,
+            },
+            {
+              fetchImpl: async () => ({ ok: false, status: 401 }),
+            }
+          ),
+        (err) => err.statusCode === 403 && err.code === 'GMAIL_TOKEN_EXPIRED'
+      );
+
+      await assert.rejects(
+        () =>
+          sendGmailEmail(
+            {
+              userId: '507f1f77bcf86cd799439011',
+              recipientEmail: 'hr@acme.com',
+              subject: 'Test',
+              body: 'Hello',
+              gmailAccessToken: 'ya29.fake_valid_length_access_token_12345',
+              attachResume: false,
+            },
+            {
+              fetchImpl: async () => ({ ok: false, status: 429 }),
+            }
+          ),
+        (err) => err.statusCode === 429 && err.code === 'GMAIL_RATE_LIMITED'
       );
     })
   );

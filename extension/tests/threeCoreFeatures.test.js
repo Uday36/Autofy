@@ -54,15 +54,17 @@ describe('Three Core Features Redesign — Home, Auto Email & Auto Apply wiring'
     assert.equal(API_PATHS.APPLICATION_EMAIL_GMAIL_SEND, '/api/application-emails/gmail-send');
     assert.equal(API_PATHS.JOB_DISCOVER, '/api/jobs/discover');
     assert.equal(EXTENSION_MESSAGES.GMAIL_CONNECT, 'AUTOFY_GMAIL_CONNECT');
+    assert.equal(EXTENSION_MESSAGES.GMAIL_SEND_EMAIL, 'AUTOFY_GMAIL_SEND_EMAIL');
 
     assert.match(gmailAuthSrc, /https:\/\/www\.googleapis\.com\/auth\/gmail\.send/);
     assert.doesNotMatch(gmailAuthSrc, /gmail\.compose|gmail\.modify|mail\.google\.com/);
     assert.match(swSrc, /GMAIL_CONNECT/);
+    assert.match(swSrc, /GMAIL_SEND_EMAIL/);
     const emailHelpersSrc = readExt('src/popup/utils/emailHelpers.js');
-    assert.match(emailSrc, /formatPrimarySendLabel/);
+    assert.match(emailSrc, /formatQueueSendButtonLabel/);
     assert.match(emailHelpersSrc, /'Send Email'/);
-    assert.match(emailHelpersSrc, /'Send Emails'/);
-    assert.match(emailSrc, /Sending \{sendProgress\.current\} of \{sendProgress\.total\}/);
+    assert.match(emailHelpersSrc, /Send All Emails \(/);
+    assert.match(emailSrc, /Sending \{sendProgress\.current\} of \{sendProgress\.total\}\.\.\./);
     assert.doesNotMatch(emailSrc, /Create Gmail Draft|Creating Gmail draft|Open Gmail Drafts/);
     assert.match(applySrc, /discoverJobs/);
     assert.match(applySrc, /Apply on Official Site/);

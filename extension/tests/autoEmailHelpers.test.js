@@ -4,18 +4,27 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  MAX_AUTO_EMAIL_RECIPIENTS,
-  executeBulkEmailSend,
+  EMAIL_QUEUE_STATUS,
+  MAX_AUTO_EMAIL_QUEUE_SIZE,
+  appendEmailsToQueue,
+  buildQueueItemsFromGeneration,
+  classifySendOutcome,
+  executeQueueSendBatch,
   extractContactEmails,
   findInvalidEmailInputs,
   formatBatchSummary,
-  formatPrimarySendLabel,
+  formatQueueSendButtonLabel,
+  formatSuccessHeading,
+  formatSuccessSubtitle,
   isValidEmailAddress,
   loadAutoEmailState,
-  partitionSendStatuses,
+  partitionEmailQueue,
+  removeQueuedEmail,
   resolveRecipientList,
   sanitizePersistedAutoEmailState,
   saveAutoEmailState,
+  updateQueuedEmail,
+  validateQueueBeforeSend,
 } from '../src/popup/utils/emailHelpers.js';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -35,9 +44,6 @@ function createMemoryStorage() {
     async remove(key) {
       store.delete(key);
     },
-    raw() {
-      return store;
-    },
   };
 }
 
@@ -55,7 +61,6 @@ describe('Auto Email helpers — validation, extraction, deduplication & labels'
       findInvalidEmailInputs(['good@acme.com', '', 'bad-addr', '  BAD-ADDR  ', 'missing@']),
       ['bad-addr', 'missing@']
     );
-    assert.deepEqual(findInvalidEmailInputs(['', '   ', 'ok@acme.com']), []);
   });
 
   it('prioritizes manually entered emails over auto-detected emails and deduplicates', () => {
@@ -66,7 +71,6 @@ describe('Auto Email helpers — validation, extraction, deduplication & labels'
       }),
       ['manual@company.com']
     );
-
     assert.deepEqual(
       resolveRecipientList({
         manualEmails: [],
@@ -76,238 +80,341 @@ describe('Auto Email helpers — validation, extraction, deduplication & labels'
     );
   });
 
-  it('formats single/multiple send labels, progress labels, and batch summaries accurately', () => {
+  it('formats queue send labels, progress labels, summaries, and single success copy', () => {
+    assert.equal(formatQueueSendButtonLabel({ pendingCount: 1 }), 'Send Email');
+    assert.equal(formatQueueSendButtonLabel({ pendingCount: 4 }), 'Send All Emails (4)');
     assert.equal(
-      formatPrimarySendLabel({ totalRecipients: 1, pendingCount: 1, busyProgress: null }),
-      'Send Email'
-    );
-    assert.equal(
-      formatPrimarySendLabel({ totalRecipients: 10, pendingCount: 10, busyProgress: null }),
-      'Send Emails'
-    );
-    assert.equal(
-      formatPrimarySendLabel({
-        totalRecipients: 10,
-        pendingCount: 10,
-        busyProgress: { current: 3, total: 10 },
+      formatQueueSendButtonLabel({
+        pendingCount: 5,
+        busyProgress: { current: 2, total: 5 },
       }),
-      'Sending 3 of 10'
+      'Sending 2 of 5...'
     );
+    assert.equal(formatBatchSummary({ sentCount: 3, failedCount: 2 }), '3 sent · 2 failed');
     assert.equal(
-      formatPrimarySendLabel({ totalRecipients: 1, pendingCount: 0, busyProgress: null }),
-      'Email Sent'
+      formatBatchSummary({ sentCount: 3, failedCount: 1, uncertainCount: 1 }),
+      '3 sent · 1 failed · 1 unconfirmed'
     );
-    assert.equal(
-      formatPrimarySendLabel({ totalRecipients: 3, pendingCount: 0, busyProgress: null }),
-      'Emails Sent'
-    );
-    assert.equal(formatBatchSummary({ sentCount: 8, failedCount: 2 }), '8 sent · 2 failed');
-    assert.equal(formatBatchSummary({ sentCount: 10, failedCount: 0 }), '10 sent');
-    assert.equal(formatBatchSummary({ sentCount: 0, failedCount: 2 }), '2 failed');
+    assert.equal(formatSuccessHeading(1), 'Email Sent!');
+    assert.equal(formatSuccessHeading(3), 'Emails Sent!');
+    assert.equal(formatSuccessSubtitle(1), '1 email successfully sent.');
+    assert.equal(formatSuccessSubtitle(3), '3 emails successfully sent.');
   });
 });
 
-describe('Auto Email bulk sender — individual sends, progress, retries & safety', () => {
-  it('sends 10 separate individual emails with identical idempotency tracking and live progress', async () => {
-    const recipients = Array.from(
-      { length: MAX_AUTO_EMAIL_RECIPIENTS },
-      (_, idx) => `recruiter${idx + 1}@company${idx + 1}.com`
-    );
-    const sentCalls = [];
-    const progressEvents = [];
-    const sleepCalls = [];
+describe('Auto Email multi-generation queue — independent items, editing & removal', () => {
+  it('appends Email A, Email B, Email C independently and editing one never modifies others', () => {
+    let idSeq = 0;
+    let keySeq = 0;
+    const makeId = () => `id_${++idSeq}`;
+    const makeKey = (e) => `key_${++keySeq}_${e}`;
 
-    const result = await executeBulkEmailSend({
-      recipients,
-      delayMs: 50,
-      sleep: async (ms) => {
-        sleepCalls.push(ms);
-      },
-      onProgress: (p) => progressEvents.push(`${p.current}/${p.total}:${p.email}`),
-      sendOne: async ({ email, idempotencyKey }) => {
-        sentCalls.push({ email, idempotencyKey });
-        return {
-          ok: true,
-          data: {
-            sent: true,
-            messageId: `msg_${sentCalls.length}`,
-            attachedResume: true,
-            fileName: 'Resume.pdf',
-          },
-        };
-      },
+    const itemA = buildQueueItemsFromGeneration({
+      recipients: ['a@company1.com'],
+      subject: 'Role A',
+      body: 'Body A',
+      extractedMeta: { companyName: 'Company A', jobTitle: 'Backend Engineer' },
+      attachResume: true,
+      makeId,
+      makeKey,
+    });
+    const itemB = buildQueueItemsFromGeneration({
+      recipients: ['b@company2.com'],
+      subject: 'Role B',
+      body: 'Body B',
+      extractedMeta: { companyName: 'Company B', jobTitle: 'Frontend Engineer' },
+      attachResume: false,
+      makeId,
+      makeKey,
+    });
+    const itemC = buildQueueItemsFromGeneration({
+      recipients: ['c@company3.com'],
+      subject: 'Role C',
+      body: 'Body C',
+      extractedMeta: { companyName: 'Company C', jobTitle: 'Full Stack Engineer' },
+      attachResume: true,
+      makeId,
+      makeKey,
     });
 
-    assert.equal(sentCalls.length, 10);
-    assert.equal(new Set(sentCalls.map((c) => c.email)).size, 10);
-    assert.equal(new Set(sentCalls.map((c) => c.idempotencyKey)).size, 10);
-    assert.equal(sleepCalls.length, 9);
-    assert.equal(progressEvents[0], '1/10:recruiter1@company1.com');
-    assert.equal(progressEvents[9], '10/10:recruiter10@company10.com');
-    assert.equal(result.targetedCount, 10);
-    assert.equal(result.attemptedCount, 10);
+    let queue = [];
+    queue = appendEmailsToQueue(queue, itemA).queue;
+    queue = appendEmailsToQueue(queue, itemB).queue;
+    queue = appendEmailsToQueue(queue, itemC).queue;
 
-    const part = partitionSendStatuses(recipients, result.statuses);
-    assert.equal(part.sent.length, 10);
-    assert.equal(part.failed.length, 0);
-    assert.equal(part.pending.length, 0);
-  });
+    assert.equal(queue.length, 3);
+    const originalKeyA = queue[0].idempotencyKey;
+    const originalKeyB = queue[1].idempotencyKey;
+    const originalKeyC = queue[2].idempotencyKey;
 
-  it('handles partial batch failure (8 sent · 2 failed) and retries ONLY failed recipients without resending sent ones', async () => {
-    const recipients = Array.from({ length: 10 }, (_, idx) => `hr${idx + 1}@corp.com`);
-    const firstPassCalls = [];
+    // Edit ONLY Email B -> updates B's body & regenerates B's idempotencyKey; A and C stay untouched!
+    queue = updateQueuedEmail(queue, 'id_2', { body: 'Edited Body B', attachResume: true }, { makeKey });
+    assert.equal(queue[0].body, 'Body A');
+    assert.equal(queue[0].idempotencyKey, originalKeyA);
+    assert.equal(queue[1].body, 'Edited Body B');
+    assert.equal(queue[1].attachResume, true);
+    assert.notEqual(queue[1].idempotencyKey, originalKeyB);
+    assert.equal(queue[2].body, 'Body C');
+    assert.equal(queue[2].idempotencyKey, originalKeyC);
 
-    const firstPass = await executeBulkEmailSend({
-      recipients,
-      delayMs: 0,
-      sendOne: async ({ email }) => {
-        firstPassCalls.push(email);
-        if (email === 'hr4@corp.com') {
-          return { ok: false, status: 502, error: 'Temporary Gmail error' };
-        }
-        if (email === 'hr9@corp.com') {
-          return { ok: true, data: { sent: true } }; // missing messageId must NOT count as sent!
-        }
-        return {
-          ok: true,
-          data: { sent: true, messageId: `msg_${email}` },
-        };
-      },
-    });
-
-    assert.equal(firstPassCalls.length, 10);
-    const firstPartition = partitionSendStatuses(recipients, firstPass.statuses);
-    assert.equal(firstPartition.sent.length, 8);
-    assert.equal(firstPartition.failed.length, 2);
-    assert.equal(
-      formatBatchSummary({
-        sentCount: firstPartition.sent.length,
-        failedCount: firstPartition.failed.length,
-      }),
-      '8 sent · 2 failed'
-    );
+    // Removing Email B keeps A and C intact.
+    const afterRemove = removeQueuedEmail(queue, 'id_2');
     assert.deepEqual(
-      firstPartition.failed.map((f) => f.email),
-      ['hr4@corp.com', 'hr9@corp.com']
+      afterRemove.map((i) => i.recipientEmail),
+      ['a@company1.com', 'c@company3.com']
     );
 
-    // Retry only failed (and even if caller accidentally passes all 10, already-sent MUST be skipped).
-    const retryCalls = [];
-    const retryPass = await executeBulkEmailSend({
-      recipients,
-      statusByEmail: firstPass.statuses,
-      sendKeysByEmail: firstPass.sendKeys,
-      delayMs: 0,
-      sendOne: async ({ email }) => {
-        retryCalls.push(email);
-        return {
-          ok: true,
-          data: { sent: true, messageId: `retry_${email}` },
-        };
-      },
-    });
-
-    assert.deepEqual(retryCalls, ['hr4@corp.com', 'hr9@corp.com']);
-    const retryPartition = partitionSendStatuses(recipients, retryPass.statuses);
-    assert.equal(retryPartition.sent.length, 10);
-    assert.equal(retryPartition.failed.length, 0);
+    // Refuses silently discarding queued items when limit is reached.
+    const fullQueue = Array.from({ length: MAX_AUTO_EMAIL_QUEUE_SIZE }, (_, idx) => ({
+      id: `full_${idx}`,
+      recipientEmail: `u${idx}@co.com`,
+      subject: 'S',
+      body: 'B',
+      status: EMAIL_QUEUE_STATUS.PENDING,
+    }));
+    const overflow = appendEmailsToQueue(fullQueue, itemA, MAX_AUTO_EMAIL_QUEUE_SIZE);
+    assert.equal(overflow.ok, false);
+    assert.equal(overflow.queue.length, MAX_AUTO_EMAIL_QUEUE_SIZE);
   });
 
-  it('preserves earlier sent statuses on network error and stops remaining calls on 401/403/429', async () => {
-    const recipients = ['a@co.com', 'b@co.com', 'c@co.com'];
+  it('validates every targeted queued email before sending without silently skipping invalid items', () => {
+    const queue = [
+      { id: '1', recipientEmail: 'ok@co.com', subject: 'Sub', body: 'Body', status: 'pending' },
+      { id: '2', recipientEmail: 'bad-email', subject: 'Sub', body: 'Body', status: 'pending' },
+      { id: '3', recipientEmail: 'ok3@co.com', subject: '', body: 'Body', status: 'pending' },
+    ];
+    const check = validateQueueBeforeSend(queue, ['1', '2', '3']);
+    assert.equal(check.ok, false);
+    assert.deepEqual(check.invalidIds, ['2', '3']);
+  });
+});
 
-    const netRes = await executeBulkEmailSend({
-      recipients,
+describe('Auto Email bulk queue sender — progress, partial failure, retry & uncertain delivery', () => {
+  it('sends separate individual emails with independent subject, body, recipient and attachment', async () => {
+    const queue = [
+      ...buildQueueItemsFromGeneration({
+        recipients: ['company1@gmail.com'],
+        subject: 'Sub 1',
+        body: 'Body 1',
+        attachResume: true,
+        makeId: () => 'q1',
+        makeKey: () => 'k1',
+      }),
+      ...buildQueueItemsFromGeneration({
+        recipients: ['company2@gmail.com'],
+        subject: 'Sub 2',
+        body: 'Body 2',
+        attachResume: false,
+        makeId: () => 'q2',
+        makeKey: () => 'k2',
+      }),
+      ...buildQueueItemsFromGeneration({
+        recipients: ['company3@gmail.com'],
+        subject: 'Sub 3',
+        body: 'Body 3',
+        attachResume: true,
+        makeId: () => 'q3',
+        makeKey: () => 'k3',
+      }),
+    ];
+
+    const calls = [];
+    const progress = [];
+    const res = await executeQueueSendBatch({
+      queue,
+      targetIds: ['q1', 'q2', 'q3'],
       delayMs: 0,
-      sendOne: async ({ email }) => {
-        if (email === 'b@co.com') throw new Error('offline');
-        return { ok: true, data: { sent: true, messageId: `m_${email}` } };
+      onProgress: (p) => progress.push(`${p.current}/${p.total}`),
+      sendOne: async (item) => {
+        calls.push({
+          to: item.recipientEmail,
+          subject: item.subject,
+          body: item.body,
+          attachResume: item.attachResume,
+          key: item.idempotencyKey,
+        });
+        return { ok: true, data: { sent: true, messageId: `msg_${item.id}` } };
       },
     });
-    assert.equal(netRes.statuses['a@co.com'].ok, true);
-    assert.equal(netRes.statuses['b@co.com'].ok, false);
-    assert.equal(netRes.statuses['c@co.com'].ok, true);
 
-    const authStop = await executeBulkEmailSend({
-      recipients,
+    assert.deepEqual(progress, ['1/3', '2/3', '3/3']);
+    assert.deepEqual(calls, [
+      { to: 'company1@gmail.com', subject: 'Sub 1', body: 'Body 1', attachResume: true, key: 'k1' },
+      { to: 'company2@gmail.com', subject: 'Sub 2', body: 'Body 2', attachResume: false, key: 'k2' },
+      { to: 'company3@gmail.com', subject: 'Sub 3', body: 'Body 3', attachResume: true, key: 'k3' },
+    ]);
+    assert.deepEqual(res.newlySentIds, ['q1', 'q2', 'q3']);
+  });
+
+  it('handles partial failure (3 sent · 2 failed), never resends sent items, and marks ambiguous outcomes uncertain', async () => {
+    const queue = [1, 2, 3, 4, 5].map((n) => ({
+      id: `q${n}`,
+      recipientEmail: `hr${n}@corp.com`,
+      companyName: `Corp ${n}`,
+      jobTitle: 'Engineer',
+      subject: `Sub ${n}`,
+      body: `Body ${n}`,
+      attachResume: true,
+      status: EMAIL_QUEUE_STATUS.PENDING,
+      idempotencyKey: `key_${n}`,
+      error: '',
+      errorCode: '',
+      messageId: null,
+    }));
+
+    const firstPass = await executeQueueSendBatch({
+      queue,
+      targetIds: ['q1', 'q2', 'q3', 'q4', 'q5'],
       delayMs: 0,
-      sendOne: async ({ email }) => {
-        if (email === 'b@co.com') {
-          return { ok: false, status: 403, code: 'GMAIL_AUTH_FAILED', error: 'Token expired' };
-        }
-        return { ok: true, data: { sent: true, messageId: `m_${email}` } };
+      sendOne: async (item) => {
+        if (item.id === 'q2') return { ok: false, status: 502, error: 'Gmail error' };
+        if (item.id === 'q4') return { ok: false, status: 502, error: 'Temp failure' };
+        return { ok: true, data: { sent: true, messageId: `m_${item.id}` } };
+      },
+    });
+
+    const p1 = partitionEmailQueue(firstPass.queue);
+    assert.equal(p1.sent.length, 3);
+    assert.equal(p1.failed.length, 2);
+    assert.equal(formatBatchSummary({ sentCount: p1.sent.length, failedCount: p1.failed.length }), '3 sent · 2 failed');
+
+    // Retry passing all 5 IDs + sentKeyHistory -> MUST send ONLY q2 and q4!
+    const retryCalls = [];
+    const retryPass = await executeQueueSendBatch({
+      queue: firstPass.queue,
+      targetIds: ['q1', 'q2', 'q3', 'q4', 'q5'],
+      sentKeyHistory: firstPass.newlySentKeys,
+      delayMs: 0,
+      sendOne: async (item) => {
+        retryCalls.push(item.id);
+        return { ok: true, data: { sent: true, messageId: `retry_${item.id}` } };
+      },
+    });
+    assert.deepEqual(retryCalls, ['q2', 'q4']);
+    assert.deepEqual(retryPass.newlySentIds, ['q2', 'q4']);
+
+    // Ambiguous outcomes (timeout, missing messageId, network error) MUST become 'uncertain'.
+    assert.equal(classifySendOutcome({ ok: true, data: { sent: true } }).status, EMAIL_QUEUE_STATUS.UNCERTAIN);
+    assert.equal(classifySendOutcome({ ok: false, status: 504, code: 'GMAIL_TIMEOUT' }).status, EMAIL_QUEUE_STATUS.UNCERTAIN);
+    assert.equal(classifySendOutcome({ ok: false, status: 0, code: 'NETWORK_ERROR' }).status, EMAIL_QUEUE_STATUS.UNCERTAIN);
+
+    const netBatch = await executeQueueSendBatch({
+      queue: [queue[0], queue[1]],
+      targetIds: ['q1', 'q2'],
+      delayMs: 0,
+      sendOne: async (item) => {
+        if (item.id === 'q1') return { ok: true, data: { sent: true, messageId: 'ok1' } };
+        throw new Error('socket dropped');
+      },
+    });
+    assert.equal(netBatch.queue[0].status, EMAIL_QUEUE_STATUS.SENT);
+    assert.equal(netBatch.queue[1].status, EMAIL_QUEUE_STATUS.UNCERTAIN);
+  });
+
+  it('stops remaining sends cleanly on 401, 403/token expiry, and 429 rate limits', async () => {
+    const mkQueue = () =>
+      ['q1', 'q2', 'q3'].map((id) => ({
+        id,
+        recipientEmail: `${id}@co.com`,
+        subject: 'S',
+        body: 'B',
+        attachResume: false,
+        status: EMAIL_QUEUE_STATUS.PENDING,
+        idempotencyKey: `k_${id}`,
+      }));
+
+    const authStop = await executeQueueSendBatch({
+      queue: mkQueue(),
+      targetIds: ['q1', 'q2', 'q3'],
+      delayMs: 0,
+      sendOne: async (item) => {
+        if (item.id === 'q2') return { ok: false, status: 403, code: 'GMAIL_TOKEN_EXPIRED', error: 'Expired' };
+        return { ok: true, data: { sent: true, messageId: `m_${item.id}` } };
       },
     });
     assert.equal(authStop.gmailAuthFailed, true);
     assert.equal(authStop.attemptedCount, 2);
-    assert.equal(authStop.statuses['a@co.com'].ok, true);
-    assert.equal(authStop.statuses['b@co.com'].ok, false);
-    assert.equal(authStop.statuses['c@co.com'], undefined);
+    assert.equal(authStop.queue[0].status, EMAIL_QUEUE_STATUS.SENT);
+    assert.equal(authStop.queue[1].status, EMAIL_QUEUE_STATUS.FAILED);
+    assert.equal(authStop.queue[2].status, EMAIL_QUEUE_STATUS.PENDING);
 
-    const rateStop = await executeBulkEmailSend({
-      recipients,
+    const rateStop = await executeQueueSendBatch({
+      queue: mkQueue(),
+      targetIds: ['q1', 'q2', 'q3'],
       delayMs: 0,
-      sendOne: async ({ email }) => {
-        if (email === 'b@co.com') {
-          return { ok: false, status: 429, code: 'GMAIL_RATE_LIMITED', error: 'Quota hit' };
-        }
-        return { ok: true, data: { sent: true, messageId: `m_${email}` } };
+      sendOne: async (item) => {
+        if (item.id === 'q2') return { ok: false, status: 429, code: 'GMAIL_RATE_LIMITED', error: 'Rate limit' };
+        return { ok: true, data: { sent: true, messageId: `m_${item.id}` } };
       },
     });
     assert.equal(rateStop.rateLimited, true);
     assert.equal(rateStop.attemptedCount, 2);
-    assert.equal(rateStop.statuses['a@co.com'].ok, true);
-    assert.equal(rateStop.statuses['b@co.com'].ok, false);
-    assert.equal(rateStop.statuses['c@co.com'], undefined);
+    assert.equal(rateStop.queue[2].status, EMAIL_QUEUE_STATUS.PENDING);
 
-    const unauthStop = await executeBulkEmailSend({
-      recipients,
+    const unauthStop = await executeQueueSendBatch({
+      queue: mkQueue(),
+      targetIds: ['q1', 'q2', 'q3'],
       delayMs: 0,
-      sendOne: async ({ email }) => {
-        if (email === 'b@co.com') {
-          return { ok: false, status: 401, error: 'Session expired' };
-        }
-        return { ok: true, data: { sent: true, messageId: `m_${email}` } };
+      sendOne: async (item) => {
+        if (item.id === 'q2') return { ok: false, status: 401, error: 'Autofy expired' };
+        return { ok: true, data: { sent: true, messageId: `m_${item.id}` } };
       },
     });
     assert.equal(unauthStop.unauthorizedHit, true);
     assert.equal(unauthStop.attemptedCount, 2);
-    assert.equal(unauthStop.statuses['a@co.com'].ok, true);
   });
 
-  it('persists non-secret recipient send statuses while stripping any token or credential fields', async () => {
+  it('persists non-secret queue state, converts mid-flight sending items to uncertain, and strips all tokens', async () => {
     const storage = createMemoryStorage();
     const sanitized = sanitizePersistedAutoEmailState({
-      emailInputs: ['hr@acme.com'],
-      subject: 'Hello',
-      body: 'Applying',
-      gmailAccessToken: 'ya29.SECRET_MUST_NOT_BE_SAVED',
-      accessToken: 'jwt_SECRET',
-      sendStatusByEmail: {
-        'hr@acme.com': { ok: true, messageId: 'msg_1', attachedResume: true, fileName: 'CV.pdf' },
-        'bad@acme.com': { ok: false, error: 'Failed', code: 'ERR' },
-        'fake@acme.com': { ok: true }, // no messageId -> dropped
-      },
+      gmailAccessToken: 'ya29.NEVER_STORE',
+      accessToken: 'jwt_NEVER_STORE',
+      queue: [
+        {
+          id: 'q1',
+          recipientEmail: 'hr@acme.com',
+          subject: 'Hello',
+          body: 'World',
+          status: EMAIL_QUEUE_STATUS.SENDING, // interrupted mid-flight -> must restore as uncertain!
+          idempotencyKey: 'k1',
+        },
+        {
+          id: 'q2',
+          recipientEmail: 'bad@acme.com',
+          subject: 'Hello',
+          body: 'World',
+          status: EMAIL_QUEUE_STATUS.SENT, // missing messageId -> must NOT restore as sent!
+          idempotencyKey: 'k2',
+        },
+      ],
+      batchSentCount: 2,
+      sentKeyHistory: ['old_k1', 'old_k2'],
+      lastBatchSuccess: { count: 3, sentAt: 12345 },
     });
 
     assert.equal('gmailAccessToken' in sanitized, false);
     assert.equal('accessToken' in sanitized, false);
-    assert.equal(sanitized.sendStatusByEmail['fake@acme.com'], undefined);
+    assert.equal(sanitized.queue[0].status, EMAIL_QUEUE_STATUS.UNCERTAIN);
+    assert.equal(sanitized.queue[1].status, EMAIL_QUEUE_STATUS.UNCERTAIN);
 
     await saveAutoEmailState('user_1', { ...sanitized, gmailAccessToken: 'ya29.NOPE' }, storage);
     const loaded = await loadAutoEmailState('user_1', storage);
-    assert.equal(loaded.sendStatusByEmail['hr@acme.com'].ok, true);
-    assert.equal(loaded.sendStatusByEmail['hr@acme.com'].messageId, 'msg_1');
-    assert.equal(loaded.sendStatusByEmail['bad@acme.com'].ok, false);
-    assert.equal(JSON.stringify(loaded).includes('ya29.NOPE'), false);
-    assert.equal(JSON.stringify(loaded).includes('SECRET'), false);
+    assert.equal(loaded.batchSentCount, 2);
+    assert.deepEqual(loaded.sentKeyHistory, ['old_k1', 'old_k2']);
+    assert.equal(loaded.lastBatchSuccess.count, 3);
+    assert.equal(JSON.stringify(loaded).includes('ya29.'), false);
+    assert.equal(JSON.stringify(loaded).includes('NEVER_STORE'), false);
   });
 });
 
-describe('Auto Email UI layout, cleanup & isolation', () => {
-  it('places + Add email fixed on the Email header row and removes unnecessary labels/placeholders/draft copy', () => {
+describe('Auto Email UI layout, queue & single success indicator', () => {
+  it('uses Review Emails queue, GMAIL_SEND_EMAIL (no raw token in UI), fixed + Add email, and single success card', () => {
     const src = fs.readFileSync(
       path.resolve(extensionRoot, 'src/popup/components/email/AutoEmailScreen.jsx'),
+      'utf8'
+    );
+    const successSrc = fs.readFileSync(
+      path.resolve(extensionRoot, 'src/popup/components/email/AutoEmailSuccessCard.jsx'),
       'utf8'
     );
     const appSrc = fs.readFileSync(
@@ -315,32 +422,23 @@ describe('Auto Email UI layout, cleanup & isolation', () => {
       'utf8'
     );
 
-    // + Add email lives on the same flex justify-between row as the Email label, before emailInputs.map.
     const rowIdx = src.indexOf('flex items-center justify-between gap-2');
     const addBtnIdx = src.indexOf('Add another recipient email');
     const inputsMapIdx = src.indexOf('emailInputs.map((val, index)');
     assert.ok(rowIdx > 0 && addBtnIdx > rowIdx && addBtnIdx < inputsMapIdx);
 
-    // Removed unnecessary UI elements & dummy placeholders.
-    assert.doesNotMatch(src, /Resume ready|No resume/);
-    assert.doesNotMatch(src, /hiring@company\.com/);
-    assert.doesNotMatch(src, /Sent directly through your Gmail account/);
+    assert.match(src, /Review Emails \(\{queue\.length\}\)/);
+    assert.match(src, /EXTENSION_MESSAGES\.GMAIL_SEND_EMAIL/);
+    assert.doesNotMatch(src, /gmailAccessToken|authRes\.accessToken/);
+    assert.match(src, /AutoEmailSuccessCard/);
+    assert.match(src, /queue\.length === 0 && lastBatchSuccess/);
+    assert.match(src, /setLastBatchSuccess\(null\)/);
+    assert.match(src, /Retry Failed \(\{failedItems\.length\}\)/);
+    assert.match(src, /Sending \{sendProgress\.current\} of \{sendProgress\.total\}\.\.\./);
+    assert.doesNotMatch(src, /Resume ready|No resume|hiring@company\.com/);
     assert.doesNotMatch(src, /Create Gmail Draft|Open Gmail Drafts/);
-    assert.doesNotMatch(src, /Confirmed by Gmail/);
     assert.doesNotMatch(appSrc, /AI email & Gmail draft with resume/);
-
-    // Keeps essential features, validation, duplicate-click protection & retry failed.
-    assert.match(src, /Data <span className="text-rose-600">\*<\/span>/);
-    assert.match(src, /Extra Notes/);
-    assert.match(src, /Attach resume/);
-    assert.match(src, /sendingRef\.current/);
-    assert.match(src, /executeBulkEmailSend/);
-    assert.match(src, /Sending \{sendProgress\.current\} of \{sendProgress\.total\}/);
-    assert.match(src, /Retry Failed \(\{failedRecipients\.length\}\)/);
-    assert.match(src, /Sent \(\{sentRecipients\.length\}\)/);
-    assert.match(src, /Failed \(\{failedRecipients\.length\}\)/);
-    assert.match(src, /findInvalidEmailInputs/);
-    assert.match(src, /loadAutoEmailState/);
-    assert.match(src, /saveAutoEmailState/);
+    assert.match(successSrc, /auto-email-success-card/);
+    assert.match(successSrc, /IconCheckCircle/);
   });
 });

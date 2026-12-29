@@ -1,8 +1,16 @@
 import { APP_NAME, EXTENSION_MESSAGES } from '../../../shared/constants.js';
-import { logoutCurrentSession } from '../services/api.js';
-import { configureTrustedStorageAccess } from '../services/authStorage.js';
+import { logoutCurrentSession, sendGmailEmail } from '../services/api.js';
+import {
+  configureTrustedStorageAccess,
+  getStoredSession,
+} from '../services/authStorage.js';
 import { startGoogleSignIn } from '../services/googleAuth.js';
-import { requestGmailSendToken } from '../services/gmailAuth.js';
+import {
+  disconnectGmailSendToken,
+  getGmailTokenStatus,
+  invalidateGmailToken,
+  requestGmailSendToken,
+} from '../services/gmailAuth.js';
 import { classifyTabAccessError } from '../services/permissions.js';
 import {
   configureSidePanelBehavior,
@@ -185,18 +193,148 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
+  if (message?.type === EXTENSION_MESSAGES.GMAIL_STATUS) {
+    getStoredSession()
+      .then((session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        sendResponse({ ok: true, ...getGmailTokenStatus(userId) });
+      })
+      .catch(() => sendResponse({ ok: true, connected: false, expiresAt: null, scope: null }));
+    return true;
+  }
+
   if (message?.type === EXTENSION_MESSAGES.GMAIL_CONNECT) {
     if (!isTrustedExtensionSender(sender)) {
       sendResponse({ ok: false, error: 'Gmail authorization request was rejected.' });
       return false;
     }
 
-    requestGmailSendToken()
-      .then((result) => sendResponse(result))
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        const result = await requestGmailSendToken({
+          userId,
+          forceConsent: Boolean(message?.forceConsent),
+          allowInteractive: message?.allowInteractive !== false,
+        });
+        if (!result.ok) {
+          sendResponse({
+            ok: false,
+            code: result.code,
+            needsReauth: Boolean(result.needsReauth),
+            error: result.error,
+          });
+          return;
+        }
+        // Return non-secret connection metadata only; raw token stays in service worker memory.
+        sendResponse({
+          ok: true,
+          connected: true,
+          scope: result.scope,
+          expiresAt: result.expiresAt,
+          reused: Boolean(result.reused),
+          source: result.source,
+        });
+      })
       .catch(() =>
         sendResponse({
           ok: false,
           error: 'An unexpected error occurred during Gmail authorization.',
+        })
+      );
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.GMAIL_DISCONNECT) {
+    getStoredSession()
+      .then((session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        return disconnectGmailSendToken(userId);
+      })
+      .then((res) => sendResponse(res))
+      .catch(() => {
+        invalidateGmailToken();
+        sendResponse({ ok: true, connected: false });
+      });
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.GMAIL_SEND_EMAIL) {
+    if (!isTrustedExtensionSender(sender)) {
+      sendResponse({ ok: false, error: 'Email send request was rejected.' });
+      return false;
+    }
+
+    const payload = message?.payload || {};
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        const tokenRes = await requestGmailSendToken({
+          userId,
+          allowInteractive: message?.allowInteractive !== false,
+        });
+        if (!tokenRes.ok || !tokenRes.accessToken) {
+          sendResponse({
+            ok: false,
+            status: 403,
+            code: tokenRes.code || 'GMAIL_AUTH_FAILED',
+            needsReauth: Boolean(tokenRes.needsReauth),
+            error: tokenRes.error || 'Gmail authorization was not completed.',
+          });
+          return;
+        }
+
+        let sendRes = await sendGmailEmail({
+          recipientEmail: payload.recipientEmail,
+          subject: payload.subject,
+          body: payload.body,
+          gmailAccessToken: tokenRes.accessToken,
+          attachResume: Boolean(payload.attachResume),
+          idempotencyKey: payload.idempotencyKey,
+        });
+
+        // If Gmail reported HTTP 401 (expired token rejected before delivery),
+        // invalidate cache and attempt ONE silent renewal before returning error.
+        if (!sendRes.ok && sendRes.code === 'GMAIL_TOKEN_EXPIRED') {
+          invalidateGmailToken(userId);
+          const renewed = await requestGmailSendToken({
+            userId,
+            skipCache: true,
+            allowInteractive: false,
+          });
+          if (renewed.ok && renewed.accessToken) {
+            sendRes = await sendGmailEmail({
+              recipientEmail: payload.recipientEmail,
+              subject: payload.subject,
+              body: payload.body,
+              gmailAccessToken: renewed.accessToken,
+              attachResume: Boolean(payload.attachResume),
+              idempotencyKey: payload.idempotencyKey,
+            });
+          } else {
+            sendResponse({
+              ok: false,
+              status: 403,
+              code: 'GMAIL_AUTH_FAILED',
+              needsReauth: true,
+              error: 'Gmail authorization expired. Click Send or Retry to reconnect Gmail.',
+            });
+            return;
+          }
+        }
+
+        if (!sendRes.ok && (sendRes.code === 'GMAIL_AUTH_FAILED' || sendRes.code === 'GMAIL_TOKEN_EXPIRED')) {
+          invalidateGmailToken(userId);
+        }
+
+        sendResponse(sendRes);
+      })
+      .catch(() =>
+        sendResponse({
+          ok: false,
+          status: 0,
+          code: 'NETWORK_ERROR',
+          error: 'Unable to reach Gmail right now. Check your Sent folder before retrying.',
         })
       );
     return true;
@@ -210,6 +348,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === EXTENSION_MESSAGES.SIGN_OUT) {
+    invalidateGmailToken();
     logoutCurrentSession()
       .then((result) => sendResponse(result))
       .catch(() =>
