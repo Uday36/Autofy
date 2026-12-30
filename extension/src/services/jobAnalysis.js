@@ -1,5 +1,6 @@
 import { EXTENSION_MESSAGES } from '../../../shared/constants.js';
 import { ensureContentScript } from './formDetection.js';
+import { queryActiveBrowserTab } from './pageContext.js';
 
 function getChromeApi(overrideChrome) {
   return overrideChrome || (typeof globalThis.chrome !== 'undefined' ? globalThis.chrome : undefined);
@@ -37,7 +38,7 @@ export async function extractJobFromActiveTab({ chromeApi = getChromeApi() } = {
 
   let tab;
   try {
-    [tab] = await chromeApi.tabs.query({ active: true, currentWindow: true });
+    tab = await queryActiveBrowserTab(chromeApi);
   } catch {
     return { ok: false, error: 'Unable to access the active browser tab.' };
   }

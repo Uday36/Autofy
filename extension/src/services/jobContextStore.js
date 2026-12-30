@@ -14,7 +14,8 @@
 import { SKILL_CATEGORIES } from '../../../shared/constants.js';
 
 export const JOB_CONTEXT_STORAGE_KEY = 'autofy_fill_job_contexts_v1';
-const CONTEXT_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const CONTEXT_TTL_MS = 30 * 60 * 1000; // 30 minutes (same tab/origin)
+const INHERITED_CROSS_ORIGIN_TTL_MS = 90 * 1000; // 90 seconds max for new-tab Apply redirects
 const MAX_CONTEXTS = 12;
 
 let memoryStore = { byTab: {}, openerLinks: {} };
@@ -146,8 +147,13 @@ export async function linkOpenerTabContext(newTabId, openerTabId, { chromeApi, n
   const store = await readStore(chromeApi, nowMs);
   const parentCtx = store.byTab[String(openerTabId)] || null;
   store.openerLinks[String(newTabId)] = { openerTabId, createdAtMs: nowMs };
-  if (parentCtx) {
-    // Inherit only while the user is actively moving from a job listing to its application tab.
+  const parentFresh = parentCtx && nowMs - Number(parentCtx.updatedAtMs || 0) <= INHERITED_CROSS_ORIGIN_TTL_MS;
+  const canInherit =
+    parentFresh &&
+    (Boolean(parentCtx.waitingForForm) || parentCtx.pageKind === 'job_detail');
+  if (canInherit) {
+    // Inherit ONLY from an active single-job detail page (or explicit waiting-for-form flow),
+    // never from search listings like naukri.com/*-jobs-in-*.
     store.byTab[String(newTabId)] = {
       ...parentCtx,
       tabId: newTabId,
@@ -157,7 +163,7 @@ export async function linkOpenerTabContext(newTabId, openerTabId, { chromeApi, n
     };
   }
   await writeStore(store, chromeApi, nowMs);
-  return parentCtx;
+  return canInherit ? parentCtx : null;
 }
 
 /**
@@ -196,8 +202,15 @@ export async function getRetainedJobContext(tabId, currentUrl = '', { chromeApi,
   }
 
   // External ATS redirect ONLY when user explicitly initiated Fill/Tailor from a job listing
-  // or when this tab was opened directly via a job tab (`inheritedFromTabId`).
-  if (direct.waitingForForm || Number.isInteger(direct.inheritedFromTabId)) {
+  // or when this tab was just opened directly from a single-job detail tab (<= 90s).
+  if (direct.waitingForForm) {
+    return direct;
+  }
+  if (
+    Number.isInteger(direct.inheritedFromTabId) &&
+    direct.pageKind === 'job_detail' &&
+    nowMs - Number(direct.inheritedAtMs || 0) <= INHERITED_CROSS_ORIGIN_TTL_MS
+  ) {
     return direct;
   }
 

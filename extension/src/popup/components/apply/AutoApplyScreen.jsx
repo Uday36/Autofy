@@ -139,6 +139,14 @@ export default function AutoApplyScreen({
   const [startingAssisted, setStartingAssisted] = useState(false);
   const [startingAutonomous, setStartingAutonomous] = useState(false);
   const [tasks, setTasks] = useState([]);
+  const [activeTabInfo, setActiveTabInfo] = useState({
+    tabId: null,
+    siteName: '',
+    domain: '',
+    isEmailSite: false,
+  });
+  const taskRefreshTimerRef = useRef(null);
+  const activeTabReqIdRef = useRef(0);
 
   const [loadingJobs, setLoadingJobs] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
@@ -159,6 +167,32 @@ export default function AutoApplyScreen({
     }
   }, [userId]);
 
+  const syncActiveTabInfo = useCallback(async () => {
+    const reqId = ++activeTabReqIdRef.current;
+    try {
+      const ctx = await getActivePageContext();
+      if (reqId !== activeTabReqIdRef.current) return;
+      if (!ctx || ctx.pageType !== 'web') {
+        setActiveTabInfo({
+          tabId: Number.isInteger(ctx?.tabId) ? ctx.tabId : null,
+          siteName: '',
+          domain: '',
+          isEmailSite: false,
+        });
+        return;
+      }
+      setActiveTabInfo({
+        tabId: Number.isInteger(ctx.tabId) ? ctx.tabId : null,
+        siteName: ctx.site?.name || ctx.domain || '',
+        domain: ctx.domain || '',
+        isEmailSite: Boolean(ctx.site?.isEmailSite),
+      });
+    } catch {
+      if (reqId !== activeTabReqIdRef.current) return;
+      setActiveTabInfo({ tabId: null, siteName: '', domain: '', isEmailSite: false });
+    }
+  }, []);
+
   useEffect(() => {
     if (!userId) return undefined;
     Promise.all([
@@ -169,16 +203,34 @@ export default function AutoApplyScreen({
       setPortalStatuses(statuses);
     });
     refreshTasks();
+    syncActiveTabInfo();
 
     if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return undefined;
+    const scheduleTaskRefresh = () => {
+      if (taskRefreshTimerRef.current !== null) return;
+      taskRefreshTimerRef.current = setTimeout(() => {
+        taskRefreshTimerRef.current = null;
+        refreshTasks();
+      }, 250);
+    };
     const onMsg = (msg) => {
       if (msg?.type === EXTENSION_MESSAGES.TASK_UPDATED) {
-        refreshTasks();
+        scheduleTaskRefresh();
+        return;
+      }
+      if (msg?.type === EXTENSION_MESSAGES.TAB_CONTEXT_CHANGED) {
+        syncActiveTabInfo();
       }
     };
     chrome.runtime.onMessage.addListener(onMsg);
-    return () => chrome.runtime.onMessage.removeListener(onMsg);
-  }, [userId, refreshTasks]);
+    return () => {
+      chrome.runtime.onMessage.removeListener(onMsg);
+      if (taskRefreshTimerRef.current !== null) {
+        clearTimeout(taskRefreshTimerRef.current);
+        taskRefreshTimerRef.current = null;
+      }
+    };
+  }, [userId, refreshTasks, syncActiveTabInfo]);
 
   const handleStartAssistedApply = async () => {
     if (startingAssisted) return;
@@ -348,6 +400,44 @@ export default function AutoApplyScreen({
       ).length,
     [tasks]
   );
+
+  // Show the durable Auto Apply task matching the currently active browser tab when one exists,
+  // falling back cleanly to the legacy in-memory/local agentSession.
+  const activeTabTask = useMemo(() => {
+    if (!Number.isInteger(activeTabInfo.tabId) || tasks.length === 0) return null;
+    const matches = tasks.filter((t) => t.tabId === activeTabInfo.tabId);
+    if (matches.length === 0) return null;
+    return (
+      matches.find((t) => t.status === TASK_STATUSES.RUNNING || t.status === TASK_STATUSES.WAITING) ||
+      matches.find((t) => t.status === TASK_STATUSES.PAUSED) ||
+      matches[0]
+    );
+  }, [activeTabInfo.tabId, tasks]);
+
+  const effectiveAgentSession = useMemo(() => {
+    if (activeTabTask) {
+      return {
+        taskId: activeTabTask.taskId,
+        tabId: activeTabTask.tabId,
+        mode: activeTabTask.mode,
+        stage: activeTabTask.stage || (activeTabTask.status === TASK_STATUSES.PAUSED ? AGENT_STAGES.PAUSED : activeTabTask.status === TASK_STATUSES.STOPPED ? AGENT_STAGES.STOPPED : AGENT_STAGES.IDLE),
+        job: activeTabTask.jobContext || {},
+        message: activeTabTask.message || activeTabTask.pauseReason || '',
+        aiDecisions: activeTabTask.aiDecisions || [],
+        stepCount: activeTabTask.progress?.stepsCompleted || 0,
+        filledTotal: activeTabTask.progress?.filledCount || 0,
+        adapterName: activeTabTask.portalName || '',
+        manualItems: activeTabTask.manualItems || [],
+        _fromTaskRegistry: true,
+        _status: activeTabTask.status,
+      };
+    }
+    return agentSession;
+  }, [activeTabTask, agentSession]);
+
+  const effectiveAgentRunning = effectiveAgentSession?._fromTaskRegistry
+    ? effectiveAgentSession._status === TASK_STATUSES.RUNNING
+    : agentRunning;
 
   const loadJobs = useCallback(
     async ({
@@ -883,6 +973,14 @@ export default function AutoApplyScreen({
         </button>
       </div>
 
+      {/* Subtle Active Tab Indicator (read-only context, never mixes Fill/Email state) */}
+      {(activeTabInfo.siteName || activeTabInfo.domain) && (
+        <p className="truncate px-0.5 text-[10.5px] font-medium text-[#5c6562]">
+          Active tab: <span className="font-semibold text-[#18221f]">{activeTabInfo.siteName || activeTabInfo.domain}</span>
+          {activeTabInfo.isEmailSite ? ' · Use Auto Email below' : ''}
+        </p>
+      )}
+
       {showAutonomousPanel && (
         <PortalSelectionPanel
           portals={allPortals}
@@ -917,18 +1015,35 @@ export default function AutoApplyScreen({
 
       {/* Live Autonomous Agent Progress Card */}
       <AgentProgressCard
-        session={agentSession}
-        running={agentRunning}
-        onPause={handlePause}
-        onStop={handleStop}
-        onResume={handleResume}
+        session={effectiveAgentSession}
+        running={effectiveAgentRunning}
+        onPause={() =>
+          effectiveAgentSession?._fromTaskRegistry
+            ? handlePauseTask(effectiveAgentSession.taskId)
+            : handlePause()
+        }
+        onStop={() =>
+          effectiveAgentSession?._fromTaskRegistry
+            ? handleStopTask(effectiveAgentSession.taskId)
+            : handleStop()
+        }
+        onResume={() =>
+          effectiveAgentSession?._fromTaskRegistry
+            ? handleResumeTask(effectiveAgentSession.taskId)
+            : handleResume()
+        }
         onCheckSubmission={
-          agentSession?.taskId && agentSession?.tabId
-            ? () => handleCheckSubmission({ taskId: agentSession.taskId, tabId: agentSession.tabId })
+          effectiveAgentSession?.taskId && effectiveAgentSession?.tabId
+            ? () => handleCheckSubmission({ taskId: effectiveAgentSession.taskId, tabId: effectiveAgentSession.tabId })
             : undefined
         }
-        onOpenFillReview={() => onStartFillOnNewTab && onStartFillOnNewTab()}
-        onDismiss={handleDismissSession}
+        onOpenFillReview={() => {
+          if (effectiveAgentSession?._fromTaskRegistry && Number.isInteger(effectiveAgentSession.tabId)) {
+            handleFocusTaskTab(effectiveAgentSession.tabId);
+          }
+          if (onStartFillOnNewTab) onStartFillOnNewTab();
+        }}
+        onDismiss={effectiveAgentSession?._fromTaskRegistry ? undefined : handleDismissSession}
       />
 
       {/* Search Bar + Filter + Paste */}

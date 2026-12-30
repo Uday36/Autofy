@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { EXTENSION_MESSAGES } from '../../../../../shared/constants.js';
 import { getActivePageDetectionResults, runActivePageScan } from '../../../services/formDetection.js';
 import { extractJobFromActiveTab } from '../../../services/jobAnalysis.js';
 import { getActivePageContext } from '../../../services/pageContext.js';
+import { loadTabState } from '../../../services/tabStateStore.js';
 import { isDetectedApplicationForm } from '../../utils/fillWorkflow.js';
 import Banner from '../ui/Banner.jsx';
 import { IconFormDoc, IconSparkles } from '../ui/Icons.jsx';
@@ -29,6 +31,10 @@ export default function HomeScreen({
     permissionRequired: false,
     hasForm: false,
     hasJob: false,
+    siteId: '',
+    siteName: '',
+    hostname: '',
+    isEmailSite: false,
     title: '',
     company: '',
     location: '',
@@ -36,16 +42,46 @@ export default function HomeScreen({
   });
   const [busyMode, setBusyMode] = useState(null); // 'tailor' | 'fill' | null
   const [errorMessage, setErrorMessage] = useState('');
+  const reqIdRef = useRef(0);
+  const activeTabIdRef = useRef(null);
+  const syncTimerRef = useRef(null);
 
-  const inspectCurrentPage = useCallback(async () => {
+  const inspectCurrentPage = useCallback(async ({ clearFirst = false } = {}) => {
+    const reqId = ++reqIdRef.current;
+    if (clearFirst) {
+      setPageStatus({
+        checking: true,
+        permissionRequired: false,
+        hasForm: false,
+        hasJob: false,
+        siteId: '',
+        siteName: '',
+        hostname: '',
+        isEmailSite: false,
+        title: '',
+        company: '',
+        location: '',
+        workMode: '',
+      });
+    }
     try {
       const ctx = await getActivePageContext();
+      if (reqId !== reqIdRef.current) return;
+
+      const nextTabId = Number.isInteger(ctx?.tabId) ? ctx.tabId : null;
+      activeTabIdRef.current = nextTabId;
+      const site = ctx?.site || {};
+
       if (!ctx || ctx.pageType === 'permission_required') {
         setPageStatus({
           checking: false,
           permissionRequired: ctx?.pageType === 'permission_required',
           hasForm: false,
           hasJob: false,
+          siteId: '',
+          siteName: '',
+          hostname: '',
+          isEmailSite: false,
           title: '',
           company: '',
           location: '',
@@ -53,13 +89,18 @@ export default function HomeScreen({
         });
         return;
       }
+
       if (ctx.pageType !== 'web') {
         setPageStatus({
           checking: false,
           permissionRequired: false,
           hasForm: false,
           hasJob: false,
-          title: '',
+          siteId: site.id || 'browser_page',
+          siteName: site.name || 'Browser page',
+          hostname: '',
+          isEmailSite: false,
+          title: 'Open a job listing or application form',
           company: '',
           location: '',
           workMode: '',
@@ -67,17 +108,59 @@ export default function HomeScreen({
         return;
       }
 
+      // Honest fast path for email sites (e.g. Gmail) and loading tabs — never run job scan on Gmail!
+      if (site.skipFormScan) {
+        setPageStatus({
+          checking: false,
+          permissionRequired: false,
+          hasForm: false,
+          hasJob: false,
+          siteId: site.id || 'web',
+          siteName: site.name || ctx.domain || '',
+          hostname: ctx.domain || '',
+          isEmailSite: Boolean(site.isEmailSite),
+          title: site.isEmailSite ? `${site.name} open` : (ctx.title || ctx.domain || 'Web page'),
+          company: site.isEmailSite ? 'Use Auto Email below for email outreach.' : '',
+          location: '',
+          workMode: '',
+        });
+        return;
+      }
+
+      if (ctx.status === 'loading') {
+        setPageStatus({
+          checking: true,
+          permissionRequired: false,
+          hasForm: false,
+          hasJob: false,
+          siteId: site.id || 'web',
+          siteName: site.name || ctx.domain || '',
+          hostname: ctx.domain || '',
+          isEmailSite: false,
+          title: `Loading ${site.name || ctx.domain || 'page'}...`,
+          company: '',
+          location: '',
+          workMode: '',
+        });
+        return;
+      }
+
+      // Show cached per-tab state immediately while checking live content script.
+      const savedTab = nextTabId ? await loadTabState(nextTabId, ctx.url).catch(() => null) : null;
+      if (reqId !== reqIdRef.current) return;
+
       const [detRes, jobRes] = await Promise.all([
         getActivePageDetectionResults().catch(() => null),
         extractJobFromActiveTab().catch(() => null),
       ]);
+      if (reqId !== reqIdRef.current) return;
 
-      const detected = detRes?.ok ? detRes.result : null;
+      const detected = (detRes?.ok ? detRes.result : null) || savedTab?.detection || null;
       const hasForm = isDetectedApplicationForm(detected);
-      const hasJob = Boolean(
+      const hasJob = Boolean(jobRes?.ok && jobRes.pageKind === 'job_detail');
+      const isListingPage = Boolean(
         jobRes?.ok &&
-          (jobRes.pageKind === 'job_detail' ||
-            (jobRes.jobTitle && (jobRes.jobDescription || '').length >= 80))
+          (jobRes.pageKind === 'job_listing_page' || jobRes.pageKind === 'career_page')
       );
 
       setPageStatus({
@@ -85,17 +168,38 @@ export default function HomeScreen({
         permissionRequired: false,
         hasForm,
         hasJob,
-        title: jobRes?.jobTitle || detected?.jobTitle || '',
-        company: jobRes?.companyName || detected?.companyName || '',
-        location: jobRes?.location || '',
-        workMode: jobRes?.workMode || '',
+        siteId: site.id || 'web',
+        siteName: site.name || ctx.domain || '',
+        hostname: ctx.domain || '',
+        isEmailSite: false,
+        title:
+          (hasForm || hasJob
+            ? jobRes?.jobTitle || detected?.jobTitle || savedTab?.jobMeta?.jobTitle
+            : '') ||
+          (isListingPage ? 'Open a specific job posting or form' : '') ||
+          (ctx.title ? ctx.title.slice(0, 90) : '') ||
+          '',
+        company:
+          (hasForm || hasJob
+            ? jobRes?.companyName || detected?.companyName || savedTab?.jobMeta?.companyName
+            : '') ||
+          site.name ||
+          ctx.domain ||
+          '',
+        location: hasForm || hasJob ? jobRes?.location || savedTab?.jobMeta?.location || '' : '',
+        workMode: hasForm || hasJob ? jobRes?.workMode || '' : '',
       });
     } catch {
+      if (reqId !== reqIdRef.current) return;
       setPageStatus({
         checking: false,
         permissionRequired: false,
         hasForm: false,
         hasJob: false,
+        siteId: '',
+        siteName: '',
+        hostname: '',
+        isEmailSite: false,
         title: '',
         company: '',
         location: '',
@@ -105,7 +209,76 @@ export default function HomeScreen({
   }, []);
 
   useEffect(() => {
-    inspectCurrentPage();
+    inspectCurrentPage({ clearFirst: false });
+
+    if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) {
+      return undefined;
+    }
+
+    const scheduleInspect = (clearFirst = false) => {
+      if (syncTimerRef.current !== null) {
+        clearTimeout(syncTimerRef.current);
+      }
+      syncTimerRef.current = setTimeout(() => {
+        syncTimerRef.current = null;
+        inspectCurrentPage({ clearFirst });
+      }, 60);
+    };
+
+    const handleMessage = (message, sender) => {
+      if (message?.type === EXTENSION_MESSAGES.TAB_CONTEXT_CHANGED) {
+        const kind = message.changeKind;
+        if (kind === 'activated' || kind === 'permission_granted' || kind === 'permission_revoked') {
+          scheduleInspect(true);
+          return;
+        }
+        if (kind === 'removed') {
+          if (message.tabId && activeTabIdRef.current === message.tabId) {
+            scheduleInspect(true);
+          }
+          return;
+        }
+        if (kind === 'url_changed' || kind === 'reloaded' || kind === 'spa_nav') {
+          if (activeTabIdRef.current && message.tabId === activeTabIdRef.current) {
+            scheduleInspect(kind === 'url_changed');
+          }
+        }
+        return;
+      }
+
+      if (message?.type === EXTENSION_MESSAGES.DETECTION_UPDATED) {
+        if (activeTabIdRef.current && sender?.tab?.id && sender.tab.id !== activeTabIdRef.current) {
+          return;
+        }
+        scheduleInspect(false);
+      }
+    };
+
+    chrome.runtime.onMessage.addListener(handleMessage);
+    const onTabActivated = () => scheduleInspect(true);
+    const onTabUpdated = (tabId, changeInfo) => {
+      if (activeTabIdRef.current && tabId === activeTabIdRef.current && (changeInfo.url || changeInfo.status === 'complete')) {
+        scheduleInspect(Boolean(changeInfo.url));
+      }
+    };
+    const onTabRemoved = (tabId) => {
+      if (activeTabIdRef.current && tabId === activeTabIdRef.current) {
+        scheduleInspect(true);
+      }
+    };
+    if (chrome.tabs?.onActivated?.addListener) chrome.tabs.onActivated.addListener(onTabActivated);
+    if (chrome.tabs?.onUpdated?.addListener) chrome.tabs.onUpdated.addListener(onTabUpdated);
+    if (chrome.tabs?.onRemoved?.addListener) chrome.tabs.onRemoved.addListener(onTabRemoved);
+    return () => {
+      chrome.runtime.onMessage.removeListener(handleMessage);
+      if (chrome.tabs?.onActivated?.removeListener) chrome.tabs.onActivated.removeListener(onTabActivated);
+      if (chrome.tabs?.onUpdated?.removeListener) chrome.tabs.onUpdated.removeListener(onTabUpdated);
+      if (chrome.tabs?.onRemoved?.removeListener) chrome.tabs.onRemoved.removeListener(onTabRemoved);
+      reqIdRef.current += 1;
+      if (syncTimerRef.current !== null) {
+        clearTimeout(syncTimerRef.current);
+      }
+    };
   }, [inspectCurrentPage]);
 
   const handleTailorClick = async () => {
@@ -173,11 +346,15 @@ export default function HomeScreen({
                   ? 'Checking page'
                   : pageStatus.permissionRequired
                     ? 'Site access needed'
-                    : pageStatus.hasForm
-                      ? 'Application form ready'
-                      : pageStatus.hasJob
-                        ? 'Job posting detected'
-                        : 'Fill Application'}
+                    : pageStatus.isEmailSite
+                      ? pageStatus.siteName || 'Email'
+                      : pageStatus.hasForm
+                        ? `Application form ready${pageStatus.siteName ? ` · ${pageStatus.siteName}` : ''}`
+                        : pageStatus.hasJob
+                          ? `Job posting detected${pageStatus.siteName ? ` · ${pageStatus.siteName}` : ''}`
+                          : pageStatus.hostname
+                            ? `No job on ${pageStatus.siteName || pageStatus.hostname}`
+                            : 'Fill Application'}
               </p>
             </div>
             <p className="mt-1 text-[13px] font-bold leading-snug text-[#18221f]">

@@ -8,6 +8,10 @@ const JD_CONTAINER_SELECTORS = [
   '[data-testid*="jobDescription"]',
   '#job-description',
   '#jobDescriptionText',
+  '.jobs-description__content',
+  '.jobs-description-content__text',
+  '.jobs-description',
+  '.show-more-less-html__markup',
   '.job__description',
   '.job-description',
   '[class*="job-description"]',
@@ -212,13 +216,72 @@ function extractDescriptionFromDom(doc) {
  * Read-only: never modifies the DOM, never reads form inputs or passwords,
  * never executes scripts or injects HTML.
  */
-export function classifyPageKind({ doc, url = '', jobTitle = '', jobDescription = '' } = {}) {
+function isJobSearchOrListingPage({
+  doc,
+  url = '',
+  jobTitle = '',
+  jobDescription = '',
+  hasJsonLdJobPosting = false,
+} = {}) {
+  if (hasJsonLdJobPosting) return false;
+  const rawUrl = String(url || '');
+  const titleText = String(jobTitle || doc?.title || '').trim();
+  const sampleText = `${titleText}\n${String(jobDescription || '').slice(0, 1500)}`.toLowerCase();
+
+  // Explicit single-job detail/application routes are never listing pages.
+  const isDetailUrl =
+    /\/(?:job-listings-|jobs\/view\/\d+|enablers-registration-form|apply\b|register\b|viewform\b)/i.test(rawUrl);
+  if (isDetailUrl) return false;
+
+  // Social feeds & search-result URLs (e.g., naukri.com/full-stack-developer-jobs-in-bhopal, LinkedIn Feed, Indeed search).
+  if (
+    /\/feed(?:\/|$|\?)/i.test(rawUrl) ||
+    /\/jobs\/search(?:\/|$|\?)/i.test(rawUrl) ||
+    /\/search(?:\/|$|\?)/i.test(rawUrl) ||
+    /(?:^|[/-])(?:jobs|internships)-in-[a-z0-9-]+/i.test(rawUrl) ||
+    /[?&](?:q|query|k|keywords)=/i.test(rawUrl)
+  ) {
+    return true;
+  }
+
+  // Listing titles like "(20) Feed | LinkedIn" or "Full Stack Developer Jobs In Bhopal".
+  if (/^\(\d+\)\s*feed\s*\|/i.test(titleText)) return true;
+  if (/\b(?:jobs?|internships?|openings?|vacancies)\s+in\s+[a-z\s]{2,}$/i.test(titleText)) return true;
+
+  // Pagination & filter markers common to job search results (e.g., "1 - 20 of 21 Full Stack Developer Jobs").
+  if (/\b\d+\s*[-–]\s*\d+\s+of\s+\d+\s+(?:[a-z0-9\s]{0,40})?(?:jobs?|results?|openings?|internships?)\b/i.test(sampleText)) {
+    return true;
+  }
+  if (sampleText.includes('send me jobs like these') && (sampleText.includes('all filters') || sampleText.includes('sort by'))) {
+    return true;
+  }
+
+  try {
+    const jobLinks = doc?.querySelectorAll?.('a[href*="/job-listings-"], a[href*="/jobs/view/"]') || [];
+    if (jobLinks.length >= 5) return true;
+  } catch {
+    // Ignore restricted DOM access.
+  }
+
+  return false;
+}
+
+export function classifyPageKind({
+  doc,
+  url = '',
+  jobTitle = '',
+  jobDescription = '',
+  hasJsonLdJobPosting = false,
+  extractionSource = null,
+} = {}) {
+  let parsedPath = '';
   if (url) {
     try {
       const parsed = new URL(url);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
         return 'unsupported_page';
       }
+      parsedPath = parsed.pathname || '';
     } catch {
       return 'unsupported_page';
     }
@@ -244,6 +307,16 @@ export function classifyPageKind({ doc, url = '', jobTitle = '', jobDescription 
   }
   if (editableCount >= 3 && (jobDescription.length >= 80 || /\b(?:apply|application|resume|cv|candidate)\b/i.test(`${url} ${lowerTitle}`))) {
     return 'application_form';
+  }
+  if (isJobSearchOrListingPage({ doc, url, jobTitle, jobDescription, hasJsonLdJobPosting })) {
+    return 'job_listing_page';
+  }
+  const isGenericContainer = !extractionSource || extractionSource === 'main' || extractionSource === 'article';
+  const isRootCareerLanding = /^\/(?:careers?|jobs|openings|opportunities|positions)\/?$/i.test(parsedPath);
+  const looksLikeCareerOverview =
+    /\bfeatured\s+positions\b|\bopen\s+positions\b|\bexplore\s+your\s+future\b/i.test(`${jobTitle}\n${jobDescription.slice(0, 600)}`);
+  if (!hasJsonLdJobPosting && isGenericContainer && (isRootCareerLanding || looksLikeCareerOverview)) {
+    return 'career_page';
   }
   if (jobDescription.length >= 160) {
     return 'job_detail';
@@ -357,24 +430,34 @@ export function extractJobDetailsFromDocument({
   }
 
   const safeSourceUrl = sanitizeHttpUrl(url);
-  const pageKind = classifyPageKind({ doc, url, jobTitle, jobDescription });
-  const applyHit = findPortalApplyControl(doc);
-  const combinedHint = `${jobTitle}\n${ld.location}\n${jobDescription.slice(0, 2500)}`;
+  const hasJsonLdJobPosting = ld.source === 'json_ld';
+  const pageKind = classifyPageKind({
+    doc,
+    url,
+    jobTitle,
+    jobDescription,
+    hasJsonLdJobPosting,
+    extractionSource,
+  });
+  const isNonDetailListing = pageKind === 'job_listing_page';
+  const effectiveDescription = isNonDetailListing ? '' : jobDescription;
+  const applyHit = isNonDetailListing ? null : findPortalApplyControl(doc);
+  const combinedHint = `${jobTitle}\n${ld.location}\n${effectiveDescription.slice(0, 2500)}`;
 
   return {
     ok: true,
     pageKind,
     jobTitle,
-    companyName,
-    companyWebsite: ld.companyWebsite,
-    location: ld.location,
-    workMode: extractWorkMode(combinedHint),
-    country: extractCountryHint(ld.location || jobDescription.slice(0, 1200), url),
-    experienceRequirement: extractExperienceRequirement(combinedHint),
+    companyName: isNonDetailListing ? '' : companyName,
+    companyWebsite: isNonDetailListing ? '' : ld.companyWebsite,
+    location: isNonDetailListing ? '' : ld.location,
+    workMode: isNonDetailListing ? '' : extractWorkMode(combinedHint),
+    country: isNonDetailListing ? '' : extractCountryHint(ld.location || effectiveDescription.slice(0, 1200), url),
+    experienceRequirement: isNonDetailListing ? '' : extractExperienceRequirement(combinedHint),
     applyButtonLabel: applyHit?.label || '',
-    employmentType: ld.employmentType,
-    jobDescription,
+    employmentType: isNonDetailListing ? '' : ld.employmentType,
+    jobDescription: effectiveDescription,
     sourceUrl: safeSourceUrl,
-    extractionSource,
+    extractionSource: isNonDetailListing ? null : extractionSource,
   };
 }

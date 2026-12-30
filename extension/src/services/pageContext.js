@@ -2,6 +2,34 @@ import {
   hasSiteAccessPermission,
   isRestrictedBrowserUrl,
 } from './permissions.js';
+import { classifyWebsite } from './siteClassifier.js';
+
+function isOwnExtensionUrl(rawUrl, api) {
+  if (!rawUrl || !rawUrl.startsWith('chrome-extension://')) return false;
+  const ownId = api?.runtime?.id;
+  if (!ownId) return true;
+  return rawUrl.startsWith(`chrome-extension://${ownId}/`);
+}
+
+export async function queryActiveBrowserTab(api) {
+  const [currentTab] = await api.tabs.query({ active: true, currentWindow: true });
+  // When running in a standalone extension tab/window, fall back to the active tab
+  // inside the most recently focused normal browser window so tab context stays accurate.
+  if (currentTab && isOwnExtensionUrl(currentTab.url || currentTab.pendingUrl || '', api)) {
+    try {
+      const normalTabs = await api.tabs.query({ active: true, windowType: 'normal' });
+      const candidate =
+        normalTabs.find((t) => t?.url && !isOwnExtensionUrl(t.url, api)) ||
+        normalTabs.find((t) => !isOwnExtensionUrl(t?.pendingUrl || '', api));
+      if (candidate && Number.isInteger(candidate.id)) {
+        return candidate;
+      }
+    } catch {
+      // Fall back to currentTab.
+    }
+  }
+  return currentTab || null;
+}
 
 /**
  * Inspects the active browser tab accurately, distinguishing:
@@ -19,6 +47,7 @@ export async function getActivePageContext({ chromeApi } = {}) {
       domain: null,
       pageType: 'unavailable',
       code: 'NO_CHROME_TABS',
+      site: classifyWebsite(''),
       companyName: null,
       jobTitle: null,
       isApplicationPage: null,
@@ -28,13 +57,14 @@ export async function getActivePageContext({ chromeApi } = {}) {
   }
 
   try {
-    const [tab] = await api.tabs.query({ active: true, currentWindow: true });
+    const tab = await queryActiveBrowserTab(api);
     if (!tab || !Number.isInteger(tab.id)) {
       return {
         tabId: null,
         domain: null,
         pageType: 'no_tab',
         code: 'NO_TAB',
+        site: classifyWebsite(''),
         companyName: null,
         jobTitle: null,
         isApplicationPage: null,
@@ -53,8 +83,10 @@ export async function getActivePageContext({ chromeApi } = {}) {
         origin: null,
         domain: null,
         title: String(tab.title || '').trim() || null,
+        status: tab.status || null,
         pageType: 'permission_required',
         code: 'PERMISSION_REQUIRED',
+        site: classifyWebsite(''),
         companyName: null,
         jobTitle: null,
         isApplicationPage: null,
@@ -72,8 +104,10 @@ export async function getActivePageContext({ chromeApi } = {}) {
         origin: null,
         domain: null,
         title: String(tab.title || '').trim() || null,
+        status: tab.status || null,
         pageType: 'browser_page',
         code: 'RESTRICTED_PAGE',
+        site: classifyWebsite(rawUrl),
         companyName: null,
         jobTitle: null,
         isApplicationPage: false,
@@ -83,11 +117,13 @@ export async function getActivePageContext({ chromeApi } = {}) {
     }
 
     const parsed = new URL(rawUrl);
+    const site = classifyWebsite(rawUrl);
     return {
       tabId: tab.id,
       url: rawUrl,
       origin: parsed.origin,
-      domain: parsed.hostname.replace(/^www\./i, ''),
+      domain: site.hostname || parsed.hostname.replace(/^www\./i, ''),
+      site,
       title: String(tab.title || '').trim() || null,
       status: tab.status || null,
       pageType: 'web',
@@ -104,6 +140,7 @@ export async function getActivePageContext({ chromeApi } = {}) {
       domain: null,
       pageType: 'unavailable',
       code: 'TAB_QUERY_FAILED',
+      site: classifyWebsite(''),
       companyName: null,
       jobTitle: null,
       isApplicationPage: null,

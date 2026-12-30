@@ -316,7 +316,8 @@ export default function FillScreen({
 
         // Immediately clear previous tab UI state when switching tabs or origins
         // so one tab's job/application state can NEVER bleed into another.
-        if (tabChanged || ctx?.pageType !== 'web') {
+        const skipScan = Boolean(ctx?.site?.skipFormScan);
+        if (tabChanged || ctx?.pageType !== 'web' || skipScan) {
           setDetection(null);
           setJobMeta(null);
           setObserving(false);
@@ -329,15 +330,14 @@ export default function FillScreen({
           setReviewStepKey(null);
           setMpSession(null);
           mpSessionRef.current = null;
+          setTabLifecycleState(null);
           setErrorMessage('');
           setInfoMessage('');
           setShowHomeOverview(false);
         }
 
-        await refreshHistory(ctx?.url || '');
-        if (requestId !== syncRequestIdRef.current) return;
-
-        if (!nextTabId || ctx?.pageType !== 'web') {
+        if (!nextTabId || ctx?.pageType !== 'web' || skipScan) {
+          refreshHistory(ctx?.url || '').catch(() => {});
           return;
         }
 
@@ -361,6 +361,9 @@ export default function FillScreen({
             : Promise.resolve(null),
         ]);
         if (requestId !== syncRequestIdRef.current) return;
+
+        // Refresh application history in the background without blocking tab-switch rendering.
+        refreshHistory(ctx?.url || '').catch(() => {});
 
         if (bgListRes?.ok && Array.isArray(bgListRes.sessions)) {
           const activeCount = bgListRes.sessions.filter((s) =>
@@ -444,6 +447,7 @@ export default function FillScreen({
             );
 
             setActiveTabId(resolvedTabId);
+            activeTabIdRef.current = resolvedTabId;
             setDetection(scanRes.result);
             setObserving(Boolean(scanRes.observing));
 
@@ -540,19 +544,21 @@ export default function FillScreen({
         }
         if (
           (kind === 'url_changed' || kind === 'reloaded' || kind === 'spa_nav') &&
-          (!activeTabIdRef.current || message.tabId === activeTabIdRef.current)
+          activeTabIdRef.current &&
+          message.tabId === activeTabIdRef.current
         ) {
           scheduleTabSync(kind !== 'activated');
           return;
         }
-        if (kind === 'removed' && message.tabId === activeTabIdRef.current) {
+        if (kind === 'removed' && activeTabIdRef.current && message.tabId === activeTabIdRef.current) {
           scheduleTabSync(false);
         }
         return;
       }
 
       if (message?.type === EXTENSION_MESSAGES.AUTOFILL_PROGRESS) {
-        if (activeTabIdRef.current && sender?.tab?.id && sender.tab.id !== activeTabIdRef.current) {
+        const progressTabId = sender?.tab?.id ?? message?.tabId;
+        if (!activeTabIdRef.current || !progressTabId || progressTabId !== activeTabIdRef.current) {
           return;
         }
         if (message.progress) {
@@ -563,7 +569,7 @@ export default function FillScreen({
 
       if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_UPDATED && message.session) {
         const s = message.session;
-        if (activeTabIdRef.current && s.tabId !== activeTabIdRef.current) {
+        if (!activeTabIdRef.current || s.tabId !== activeTabIdRef.current) {
           return;
         }
         setTabLifecycleState(s.lifecycleState || null);
@@ -605,7 +611,8 @@ export default function FillScreen({
       if (message?.type !== EXTENSION_MESSAGES.DETECTION_UPDATED) {
         return;
       }
-      if (activeTabIdRef.current && sender?.tab?.id && sender.tab.id !== activeTabIdRef.current) {
+      const detTabId = sender?.tab?.id ?? message?.tabId;
+      if (!activeTabIdRef.current || !detTabId || detTabId !== activeTabIdRef.current) {
         return;
       }
       if (!message.result?.ok) {

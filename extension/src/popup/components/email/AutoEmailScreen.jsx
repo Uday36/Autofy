@@ -87,6 +87,7 @@ export default function AutoEmailScreen({
   // Synchronous duplicate-click guard.
   const sendingRef = useRef(false);
   const hydratedUserRef = useRef(null);
+  const skipNextSaveRef = useRef(false);
   const resumeSetRef = useRef(Boolean(resume));
   const queueRef = useRef(queue);
   queueRef.current = queue;
@@ -120,6 +121,9 @@ export default function AutoEmailScreen({
     const onMsg = (msg) => {
       if (msg?.type !== EXTENSION_MESSAGES.AUTO_EMAIL_UPDATED) return;
       if (userId && msg.userId && msg.userId !== userId) return;
+      // Service worker already persisted the updated queue/delivery state; avoid immediately
+      // re-writing stale React draft state back over storage on this render.
+      skipNextSaveRef.current = true;
       if (Array.isArray(msg.queue)) setQueue(msg.queue);
       if (msg.sending) {
         setBusy('send');
@@ -194,6 +198,7 @@ export default function AutoEmailScreen({
         setLastBatchSuccess(null);
         setExpandedIds([]);
       }
+      skipNextSaveRef.current = true;
       setHydrated(true);
     });
     return () => {
@@ -204,6 +209,10 @@ export default function AutoEmailScreen({
   // Persist non-secret draft inputs, queue & delivery metadata on change (never tokens).
   useEffect(() => {
     if (!hydrated) return;
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
     saveAutoEmailState(userId, {
       emailInputs,
       jobData,

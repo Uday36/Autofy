@@ -4,6 +4,7 @@ import {
   hasSiteAccessPermission,
   isRestrictedBrowserUrl,
 } from './permissions.js';
+import { queryActiveBrowserTab } from './pageContext.js';
 
 export const CONTENT_SCRIPT_FILE = 'content/contentScript.js';
 
@@ -37,7 +38,7 @@ async function getActiveHttpTab(chromeApi = getChromeApi()) {
 
   let tab;
   try {
-    [tab] = await chromeApi.tabs.query({ active: true, currentWindow: true });
+    tab = await queryActiveBrowserTab(chromeApi);
   } catch {
     return { ok: false, error: 'Unable to access the active browser tab.' };
   }

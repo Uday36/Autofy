@@ -74,6 +74,7 @@ import {
   upsertFillSession,
 } from '../services/fillSessionManager.js';
 import { ensureContentScript } from '../services/formDetection.js';
+import { classifyWebsite } from '../services/siteClassifier.js';
 
 function initializeServiceWorker() {
   configureTrustedStorageAccess();
@@ -84,6 +85,10 @@ function initializeServiceWorker() {
 
 async function autoInspectNewTab(tabId, url) {
   if (!Number.isInteger(tabId) || tabId <= 0 || !/^https?:\/\//i.test(url || '')) {
+    return;
+  }
+  // Never inject or run job/form scanning on email clients (e.g. Gmail) or browser pages.
+  if (classifyWebsite(url).skipFormScan) {
     return;
   }
   try {
@@ -130,7 +135,15 @@ if (chrome.runtime.onStartup?.addListener) {
 }
 
 function isTrustedExtensionSender(sender) {
-  return sender?.id === chrome.runtime.id && !sender?.tab;
+  if (sender?.id !== chrome.runtime.id) return false;
+  // Side panel & action popup have no sender.tab. Standalone extension tabs/popup windows
+  // (chrome-extension://<ownId>/index.html) DO have sender.tab — verify both URLs belong
+  // strictly to our own extension origin so webpages/content scripts remain rejected.
+  if (!sender?.tab) return true;
+  const ownOrigin = chrome.runtime.getURL('');
+  const senderUrl = String(sender.url || '');
+  const tabUrl = String(sender.tab.url || senderUrl);
+  return senderUrl.startsWith(ownOrigin) && tabUrl.startsWith(ownOrigin);
 }
 
 function broadcastTabContextChanged(payload) {
@@ -153,6 +166,16 @@ function broadcastTabContextChanged(payload) {
 if (chrome.tabs?.onActivated?.addListener) {
   chrome.tabs.onActivated.addListener((activeInfo) => {
     if (!Number.isInteger(activeInfo?.tabId)) return;
+    if (chrome.tabs?.get) {
+      chrome.tabs
+        .get(activeInfo.tabId)
+        .then((tab) => {
+          if (tab?.status === 'complete' && /^https?:\/\//i.test(tab.url || '')) {
+            autoInspectNewTab(tab.id, tab.url).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }
     broadcastTabContextChanged({
       changeKind: 'activated',
       tabId: activeInfo.tabId,
@@ -989,6 +1012,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           });
         };
 
+        let persistChain = Promise.resolve();
+        const queuePersistState = (patchFn) => {
+          persistChain = persistChain
+            .then(async () => {
+              const latest = await loadAutoEmailState(userId);
+              const nextState = patchFn(latest || saved || {});
+              await saveAutoEmailState(userId, nextState);
+              return nextState;
+            })
+            .catch(() => null);
+          return persistChain;
+        };
+
         const result = await executeQueueSendBatch({
           queue: startQueue,
           targetIds,
@@ -999,13 +1035,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             broadcastEmailUpdate({ sending: true, sendProgress: progress });
           },
           onItemUpdate: (nextQueue) => {
-            saveAutoEmailState(userId, {
-              ...(saved || {}),
+            // Re-read latest persisted draft fields before writing so concurrent user typing
+            // during a background send batch is never clobbered.
+            queuePersistState((latest) => ({
+              ...latest,
               queue: nextQueue,
               batchSentCount: startBatchSentCount,
               sentKeyHistory,
               lastBatchSuccess: null,
-            }).catch(() => {});
+            }));
             broadcastEmailUpdate({ sending: true, queue: nextQueue });
           },
         });
@@ -1021,13 +1059,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const remPart = partitionEmailQueue(remainingQueue);
 
         const nextState = {
-          ...(saved || {}),
           queue: allDone ? [] : remainingQueue,
           batchSentCount: allDone ? 0 : updatedSentCount,
           sentKeyHistory: updatedKeyHistory,
           lastBatchSuccess: successPayload,
         };
-        await saveAutoEmailState(userId, nextState);
+        await queuePersistState((latest) => ({
+          ...latest,
+          ...nextState,
+        }));
         broadcastEmailUpdate({
           sending: false,
           sendProgress: null,
