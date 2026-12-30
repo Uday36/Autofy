@@ -170,17 +170,58 @@ export async function createAnswerMemory(
 
   const sem = analyzeQuestionSemantics(questionText, jobContextHint);
   const normalizedTopic = classifyQuestionTopic(questionText);
+  const cleanQuestion = questionText.trim();
+  const cleanAnswer = answerText.trim();
+  const cleanHint = String(jobContextHint || '').trim();
+  const normQuestionLower = cleanQuestion.toLowerCase().replace(/\s+/g, ' ');
+
+  // Prevent duplicate/conflicting memory entries for the same user + same question/meaning+context.
+  if (typeof MemoryModel.find === 'function') {
+    const query = MemoryModel.find({ userId });
+    const sorted = typeof query?.sort === 'function' ? query.sort({ updatedAt: -1 }) : query;
+    const limited = typeof sorted?.limit === 'function' ? sorted.limit(100) : sorted;
+    const candidates = limited && typeof limited.then === 'function' ? await limited : null;
+    const existing = Array.isArray(candidates)
+      ? candidates.find((doc) => {
+          const docQ = String(doc?.questionText || '').trim().toLowerCase().replace(/\s+/g, ' ');
+          if (docQ && docQ === normQuestionLower) return true;
+          if (
+            sem.normalizedTopic !== 'general_question' &&
+            doc?.normalizedMeaning === sem.normalizedMeaning &&
+            String(doc?.contextKey || '') === String(sem.contextKey || '')
+          ) {
+            return true;
+          }
+          return false;
+        })
+      : null;
+
+    if (existing && typeof existing.save === 'function') {
+      existing.questionText = cleanQuestion;
+      existing.normalizedTopic = normalizedTopic;
+      existing.category = sem.category;
+      existing.normalizedMeaning = sem.normalizedMeaning;
+      existing.contextKey = sem.contextKey;
+      existing.answerText = cleanAnswer;
+      existing.source = source === ANSWER_SOURCES.USER_CUSTOM ? ANSWER_SOURCES.USER_EDITED : source;
+      existing.verificationStatus = 'edited';
+      if (cleanHint) existing.jobContextHint = cleanHint;
+      await existing.save();
+      return toPublicAnswerMemory(existing);
+    }
+  }
+
   const created = await MemoryModel.create({
     userId,
-    questionText: questionText.trim(),
+    questionText: cleanQuestion,
     normalizedTopic,
     category: sem.category,
     normalizedMeaning: sem.normalizedMeaning,
     contextKey: sem.contextKey,
     verificationStatus: 'user_confirmed',
-    answerText: answerText.trim(),
+    answerText: cleanAnswer,
     source,
-    jobContextHint: String(jobContextHint || '').trim(),
+    jobContextHint: cleanHint,
   });
 
   return toPublicAnswerMemory(created);

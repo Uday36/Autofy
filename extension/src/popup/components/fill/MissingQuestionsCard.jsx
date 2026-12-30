@@ -78,6 +78,11 @@ export default function MissingQuestionsCard({
           ...prev,
           [item.fieldId]: result?.error || 'Could not verify this value on the page.',
         }));
+      } else if (shouldSave && result?.memorySaved === false && result?.memoryError) {
+        setRowErrors((prev) => ({
+          ...prev,
+          [item.fieldId]: `Filled on page, but Answer Memory save failed: ${result.memoryError}`,
+        }));
       }
     } finally {
       setSubmittingId(null);

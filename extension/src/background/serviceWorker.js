@@ -27,10 +27,56 @@ import {
   clearJobContextForTab,
   linkOpenerTabContext,
 } from '../services/jobContextStore.js';
+import {
+  getFillSession,
+  handleTabStepTransition,
+  listFillSessions,
+  recoverInterruptedFillSessions,
+  removeFillSession,
+  requestStopFillSession,
+  runBackgroundFillCycle,
+  upsertFillSession,
+} from '../services/fillSessionManager.js';
+import { ensureContentScript } from '../services/formDetection.js';
 
 function initializeServiceWorker() {
   configureTrustedStorageAccess();
   configureSidePanelBehavior();
+  recoverInterruptedFillSessions().catch(() => {});
+}
+
+async function autoInspectNewTab(tabId, url) {
+  if (!Number.isInteger(tabId) || tabId <= 0 || !/^https?:\/\//i.test(url || '')) {
+    return;
+  }
+  try {
+    // Only auto-inject when the user has already granted host permission (never prompts or widens permissions).
+    let originPattern = '';
+    try {
+      const parsed = new URL(url);
+      originPattern = `${parsed.origin}/*`;
+    } catch {
+      return;
+    }
+    if (chrome.permissions?.contains) {
+      const allowed = await chrome.permissions.contains({ origins: [originPattern] });
+      if (!allowed) return;
+    }
+    const injected = await ensureContentScript(tabId);
+    if (!injected?.ok) return;
+    const scanRes = await chrome.tabs.sendMessage(tabId, {
+      type: EXTENSION_MESSAGES.DETECTION_SCAN,
+    });
+    if (scanRes?.ok) {
+      await saveTabState(tabId, {
+        url,
+        detection: scanRes,
+      }).catch(() => {});
+      await handleTabStepTransition({ tabId, url, detection: scanRes }).catch(() => {});
+    }
+  } catch {
+    // Non-fatal: tab may be navigating, closed, or unsupported.
+  }
 }
 
 initializeServiceWorker();
@@ -86,6 +132,9 @@ if (chrome.tabs?.onUpdated?.addListener) {
       if (changeInfo.url) {
         saveTabState(tabId, { url: nextUrl }).catch(() => {});
       }
+      if (changeInfo.status === 'complete' && /^https?:\/\//i.test(nextUrl)) {
+        autoInspectNewTab(tabId, nextUrl).catch(() => {});
+      }
       broadcastTabContextChanged({
         changeKind: changeInfo.url ? 'url_changed' : 'reloaded',
         tabId,
@@ -109,6 +158,7 @@ if (chrome.tabs?.onRemoved?.addListener) {
   chrome.tabs.onRemoved.addListener((tabId) => {
     clearTabState(tabId).catch(() => {});
     clearJobContextForTab(tabId).catch(() => {});
+    removeFillSession(tabId).catch(() => {});
     broadcastTabContextChanged({
       changeKind: 'removed',
       tabId,
@@ -190,8 +240,88 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
+  // Content script reporting live detection/step transition for its OWN tab.
+  // Saves per-tab state and triggers automatic multi-step continuation in the background
+  // even when the user switched tabs or closed the side panel.
+  if (
+    message?.type === EXTENSION_MESSAGES.DETECTION_UPDATED &&
+    sender?.id === chrome.runtime.id &&
+    Number.isInteger(sender?.tab?.id)
+  ) {
+    const tabId = sender.tab.id;
+    const tabUrl = typeof message.tabUrl === 'string' ? message.tabUrl : sender.tab.url || '';
+    if (message.result?.ok) {
+      saveTabState(tabId, {
+        url: tabUrl,
+        detection: message.result,
+        ...(message.transitionDetected ? { fillResults: [], aiAnswers: [], lastSummary: null } : {}),
+      }).catch(() => {});
+      handleTabStepTransition({
+        tabId,
+        url: tabUrl,
+        detection: message.result,
+      }).catch(() => {});
+    }
+    return false;
+  }
+
   if (!isTrustedExtensionSender(sender)) {
     return false;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_START) {
+    const tabId = message?.tabId;
+    if (!Number.isInteger(tabId) || tabId <= 0) {
+      sendResponse({ ok: false, error: 'Valid tabId is required.' });
+      return false;
+    }
+    runBackgroundFillCycle({
+      tabId,
+      userId: message.userId || '',
+      url: message.url || '',
+      jobContext: message.jobContext || null,
+      jobContextId: message.jobContextId || null,
+      allowAiAnswers: Boolean(message.allowAiAnswers),
+      isContinuation: Boolean(message.isContinuation),
+    })
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false, error: 'Background fill session failed.' }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_GET) {
+    getFillSession(message?.tabId, { expectedUrl: message?.url || '' })
+      .then((session) => sendResponse({ ok: true, session }))
+      .catch(() => sendResponse({ ok: false, session: null }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_LIST) {
+    listFillSessions()
+      .then((sessions) => sendResponse({ ok: true, sessions }))
+      .catch(() => sendResponse({ ok: true, sessions: [] }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_STOP) {
+    requestStopFillSession(message?.tabId)
+      .then((session) => sendResponse({ ok: true, session }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_UPDATE) {
+    upsertFillSession(message?.tabId, message?.patch || {})
+      .then((session) => sendResponse({ ok: true, session }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_CLEAR) {
+    removeFillSession(message?.tabId)
+      .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.PING) {

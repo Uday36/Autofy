@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import { DATA_ORIGINS, SKILL_CATEGORIES } from '../../../shared/constants.js';
 import { createEmptyProfileData } from '../models/ProfessionalProfile.js';
+import {
+  parseEducationEntry,
+  parseExperienceEntry,
+} from './resumeParserService.js';
 
 const SCALAR_FIELDS = [
   { key: 'personal.fullName', section: 'personal', label: 'Full Name', get: (p) => p.personal?.fullName || '' },
@@ -97,14 +101,15 @@ export function mapResumeToProfileDraft(parsedData = {}) {
   for (const rawEntry of parsedData.education || []) {
     const text = String(rawEntry || '').trim();
     if (!text) continue;
-    const { startYear, endYear } = parseYearRange(text);
+    const parsedEdu = parseEducationEntry(text);
+    if (!parsedEdu) continue;
     draft.education.push({
-      institution: text.slice(0, 200),
-      degree: '',
-      field: '',
-      startYear,
-      endYear,
-      grade: '',
+      institution: parsedEdu.institution,
+      degree: parsedEdu.degree,
+      field: parsedEdu.field,
+      startYear: parsedEdu.startYear,
+      endYear: parsedEdu.endYear,
+      grade: parsedEdu.grade,
       source: DATA_ORIGINS.RESUME,
       _display: text,
     });
@@ -113,22 +118,22 @@ export function mapResumeToProfileDraft(parsedData = {}) {
   for (const rawEntry of parsedData.experience || []) {
     const text = String(rawEntry || '').trim();
     if (!text) continue;
-    const isInternship = /\bintern(?:ship)?\b/i.test(text);
-    const { title, detail } = splitNameAndDescription(text);
+    const parsedExp = parseExperienceEntry(text);
+    if (!parsedExp) continue;
     const entry = {
-      company: '',
-      jobTitle: title.slice(0, 160),
-      employmentType: isInternship ? 'Internship' : '',
+      company: parsedExp.company,
+      jobTitle: parsedExp.jobTitle,
+      employmentType: parsedExp.employmentType,
       location: '',
-      startDate: '',
-      endDate: '',
-      current: /\b(?:present|current)\b/i.test(text),
-      responsibilities: [detail || text].filter(Boolean).map((s) => s.slice(0, 400)),
+      startDate: parsedExp.startDate,
+      endDate: parsedExp.endDate,
+      current: parsedExp.current,
+      responsibilities: parsedExp.responsibilities,
       source: DATA_ORIGINS.RESUME,
       _display: text,
     };
 
-    if (isInternship) {
+    if (parsedExp.isInternship) {
       draft.internships.push(entry);
     } else {
       draft.experience.push(entry);

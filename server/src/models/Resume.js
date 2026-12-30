@@ -139,9 +139,18 @@ function serializeParsedData(parsedData = {}) {
   };
 }
 
+function computeResumeVersion(resume = {}) {
+  if (resume.sha256 && typeof resume.sha256 === 'string') {
+    return `rv_${resume.sha256.slice(0, 12)}`;
+  }
+  const ts = resume.uploadedAt ? new Date(resume.uploadedAt).getTime() : 0;
+  return ts > 0 ? `rv_${ts}` : 'rv_0';
+}
+
 export function toPublicResume(resume) {
   return {
     id: String(resume._id),
+    resumeVersion: resume.resumeVersion || computeResumeVersion(resume),
     originalFileName: resume.originalFileName,
     mimeType: resume.mimeType,
     fileExtension: resume.fileExtension,
@@ -159,6 +168,7 @@ export function toPublicResume(resume) {
 export function toPublicParsedResume(resume) {
   return {
     id: String(resume._id),
+    resumeVersion: resume.resumeVersion || computeResumeVersion(resume),
     originalFileName: resume.originalFileName,
     parsingStatus: resume.parsingStatus,
     parsedAt: resume.parsedAt ? new Date(resume.parsedAt).toISOString() : null,

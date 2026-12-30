@@ -211,7 +211,7 @@ export function buildProfileValueMap(profile) {
   const currentExp = expList.find((e) => e && e.current === true) || null;
   const previousExp =
     expList.find((e) => e && e.current !== true && e !== currentExp) || null;
-  const latestExp = currentExp || expList[0] || safeProfile.internships?.[0] || {};
+  const latestExp = currentExp || expList[0] || {};
   const latestInternship = safeProfile.internships?.[0] || {};
 
   return {

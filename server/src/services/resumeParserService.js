@@ -412,3 +412,185 @@ export function parseResumeText(rawText) {
     missingFields: computeMissingFields(parsedData),
   };
 }
+
+const MONTH_DATE_RANGE_RE =
+  /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*(?:19|20)\d{2}|(?:19|20)\d{2})\s*(?:[-–—]|\bto\b)\s*((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*(?:19|20)\d{2}|(?:19|20)\d{2}|Present|Current)\b/i;
+
+const DEGREE_PATTERN_RE =
+  /\b(B\.?\s?Tech|M\.?\s?Tech|B\.?\s?E\.?|M\.?\s?E\.?|B\.?\s?Sc\.?|M\.?\s?Sc\.?|BCA|MCA|BBA|MBA|Ph\.?\s?D\.?|Bachelor\s+of\s+[A-Za-z &]+|Master\s+of\s+[A-Za-z &]+|Associate\s+Degree|Diploma)\b/i;
+
+const GRADE_PATTERN_RE =
+  /\b(?:CGPA|GPA|Percentage|Grade)\s*[:\-]?\s*(\d(?:\.\d{1,2})?(?:\s*\/\s*(?:4|5|10|100))?|\d{2}(?:\.\d{1,2})?\s*%)/i;
+
+const INSTITUTION_KEYWORD_RE =
+  /\b(University|Institute|College|School|Academy|Polytechnic|IIT|NIT|IIIT|BITS|VIT)\b/i;
+
+const ROLE_TITLE_KEYWORD_RE =
+  /\b(Engineer|Developer|Intern|Internship|Trainee|Analyst|Designer|Manager|Architect|Scientist|Consultant|Lead|Associate|Specialist|Administrator|Tester|QA|SDET|SWE|SDE|Fellow|Assistant|Coordinator|Executive|Officer)\b/i;
+
+/**
+ * Conservatively parses a single education text entry into structured fields
+ * without inventing missing degree, field, year, or CGPA values.
+ */
+export function parseEducationEntry(rawEntry = '') {
+  const text = String(rawEntry || '').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+
+  let startYear = '';
+  let endYear = '';
+  const dateMatch = /\b((?:19|20)\d{2})\s*(?:[-–—]|\bto\b)\s*((?:19|20)\d{2}|Present|Current)\b/i.exec(text);
+  if (dateMatch) {
+    startYear = dateMatch[1];
+    endYear = dateMatch[2];
+  } else {
+    const singleYear = /\b((?:19|20)\d{2})\b/.exec(text);
+    if (singleYear) {
+      endYear = singleYear[1];
+    }
+  }
+
+  let grade = '';
+  const gradeMatch = GRADE_PATTERN_RE.exec(text);
+  if (gradeMatch) {
+    grade = gradeMatch[1].trim();
+  }
+
+  // Split by common separators to locate institution vs degree/field accurately.
+  const segments = text
+    .split(/\s*(?:\||—|–|\s-\s|,)\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let degree = '';
+  let field = '';
+  let institution = '';
+
+  for (const seg of segments) {
+    if (!institution && INSTITUTION_KEYWORD_RE.test(seg) && !DEGREE_PATTERN_RE.test(seg)) {
+      institution = seg.replace(MONTH_DATE_RANGE_RE, '').replace(GRADE_PATTERN_RE, '').trim();
+      continue;
+    }
+    const degMatch = DEGREE_PATTERN_RE.exec(seg);
+    if (degMatch && !degree) {
+      degree = degMatch[1].trim();
+      const remainder = seg.slice(degMatch.index + degMatch[0].length).replace(/^\s*(?:in|of|[-–—:,])\s*/i, '').trim();
+      if (remainder && !/^\d{4}/.test(remainder) && !GRADE_PATTERN_RE.test(remainder) && !INSTITUTION_KEYWORD_RE.test(remainder)) {
+        field = remainder.replace(/\s*\(.*$/, '').slice(0, 120).trim();
+      }
+      if (!institution && INSTITUTION_KEYWORD_RE.test(seg)) {
+        institution = seg.replace(DEGREE_PATTERN_RE, '').replace(/^\s*(?:from|at|,|-|–|—)\s*/i, '').trim();
+      }
+    }
+  }
+
+  if (!degree) {
+    const degMatch = DEGREE_PATTERN_RE.exec(text);
+    if (degMatch) degree = degMatch[1].trim();
+  }
+  if (!institution) {
+    institution = text.slice(0, 200);
+  }
+
+  return {
+    institution: institution.slice(0, 200),
+    degree: degree.slice(0, 160),
+    field: field.slice(0, 160),
+    startYear,
+    endYear,
+    grade: grade.slice(0, 40),
+  };
+}
+
+/**
+ * Conservatively identifies whether an experience entry is an internship.
+ */
+export function isInternshipEntry(rawEntry = '') {
+  return /\bintern(?:ship)?\b|\bsummer\s+analyst\b|\bindustrial\s+training\b|\bco-?op\b/i.test(
+    String(rawEntry || '')
+  );
+}
+
+/**
+ * Conservatively parses a single experience/internship entry into company, title,
+ * dates, and responsibilities — leaving uncertain fields empty instead of guessing.
+ */
+export function parseExperienceEntry(rawEntry = '') {
+  const text = String(rawEntry || '').replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+
+  const isInternship = isInternshipEntry(text);
+  let startDate = '';
+  let endDate = '';
+  let current = false;
+
+  const dateMatch = MONTH_DATE_RANGE_RE.exec(text);
+  if (dateMatch) {
+    startDate = dateMatch[1].trim();
+    endDate = dateMatch[2].trim();
+    current = /^(?:present|current)$/i.test(endDate);
+    if (current) endDate = '';
+  } else {
+    current = /\b(?:present|current)\b/i.test(text);
+  }
+
+  // Strip the matched date range before separating title / company / description.
+  const withoutDate = dateMatch
+    ? text.replace(dateMatch[0], '').replace(/\(\s*\)/g, '').replace(/\s+/g, ' ').trim()
+    : text;
+
+  const colonIdx = withoutDate.indexOf(':');
+  let headerPart = withoutDate;
+  let detailPart = '';
+  if (colonIdx > 0 && colonIdx < 120) {
+    headerPart = withoutDate.slice(0, colonIdx).trim();
+    detailPart = withoutDate.slice(colonIdx + 1).trim();
+  }
+
+  let company = '';
+  let jobTitle = '';
+
+  const atMatch = /^(.{2,80}?)\s+(?:at|@)\s+(.{2,80})$/i.exec(headerPart);
+  if (atMatch) {
+    jobTitle = atMatch[1].trim();
+    company = atMatch[2].replace(/[.,|;]+$/, '').trim();
+  } else {
+    const parts = headerPart
+      .split(/\s*(?:\||—|–|\s-\s)\s*/)
+      .map((p) => p.replace(/^[.,|;\s]+|[.,|;\s]+$/g, '').trim())
+      .filter(Boolean);
+
+    if (parts.length >= 2) {
+      const firstLooksRole = ROLE_TITLE_KEYWORD_RE.test(parts[0]);
+      const secondLooksRole = ROLE_TITLE_KEYWORD_RE.test(parts[1]);
+      if (firstLooksRole && !secondLooksRole) {
+        jobTitle = parts[0];
+        company = parts[1];
+      } else if (secondLooksRole && !firstLooksRole) {
+        company = parts[0];
+        jobTitle = parts[1];
+      } else {
+        // Ambiguous: preserve first part as title without falsely inventing company.
+        jobTitle = parts[0];
+        company = '';
+      }
+      if (!detailPart && parts.length > 2) {
+        detailPart = parts.slice(2).join(' — ');
+      }
+    } else {
+      jobTitle = headerPart.slice(0, 160);
+      company = '';
+    }
+  }
+
+  // Never classify project-only headers into company names.
+  return {
+    company: company.slice(0, 200),
+    jobTitle: jobTitle.slice(0, 160),
+    employmentType: isInternship ? 'Internship' : '',
+    startDate: startDate.slice(0, 40),
+    endDate: endDate.slice(0, 40),
+    current,
+    isInternship,
+    responsibilities: [detailPart || text].filter(Boolean).map((s) => s.slice(0, 400)),
+  };
+}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   EXTENSION_MESSAGES,
+  FILL_LIFECYCLE_STATES,
   MULTIPAGE_SESSION_STATUS,
 } from '../../../../../shared/constants.js';
 import {
@@ -157,6 +158,8 @@ export default function FillScreen({
   const [lastApp, setLastApp] = useState(null);
   const [savedMemories, setSavedMemories] = useState([]);
   const [showHomeOverview, setShowHomeOverview] = useState(false);
+  const [tabLifecycleState, setTabLifecycleState] = useState(null);
+  const [activeBackgroundTabCount, setActiveBackgroundTabCount] = useState(0);
 
   const mpSessionRef = useRef(null);
   mpSessionRef.current = mpSession;
@@ -170,6 +173,7 @@ export default function FillScreen({
   const tabEventTimerRef = useRef(null);
   const aiDraftCacheRef = useRef({ key: '', answers: [] });
   const autoStartKeyRef = useRef('');
+  const lastResumeVersionRef = useRef(resume?.resumeVersion || resume?.updatedAt || '');
 
   const userId = user?.id || user?._id || '';
   const hasResume = Boolean(resume);
@@ -189,15 +193,36 @@ export default function FillScreen({
       getLocalSavedAnswers(userId),
       fetchAnswerMemories(100),
     ]);
-    const remoteList = remoteRes?.ok && Array.isArray(remoteRes.data?.items)
-      ? remoteRes.data.items
-      : [];
-    setSavedMemories([...localList, ...remoteList]);
+    // When backend AnswerMemory responds cleanly, prefer server entries so explicit server deletions
+    // are respected and duplicate conflicting answers never override user edits.
+    if (remoteRes?.ok && Array.isArray(remoteRes.data?.items)) {
+      const remoteList = remoteRes.data.items;
+      const remoteKeys = new Set(
+        remoteList.map((m) => String(m?.questionText || '').trim().toLowerCase().replace(/\s+/g, ' '))
+      );
+      const uniqueLocal = localList.filter(
+        (m) => !remoteKeys.has(String(m?.questionText || '').trim().toLowerCase().replace(/\s+/g, ' '))
+      );
+      setSavedMemories([...remoteList, ...uniqueLocal]);
+    } else {
+      setSavedMemories(localList);
+    }
   }, [userId]);
 
   useEffect(() => {
     refreshSavedMemories();
   }, [refreshSavedMemories]);
+
+  // Invalidate cached AI drafts whenever the user uploads a new resume version
+  // so stale facts from a previous resume can never leak into a new application.
+  useEffect(() => {
+    const currentVersion = resume?.resumeVersion || resume?.updatedAt || '';
+    if (lastResumeVersionRef.current && currentVersion && lastResumeVersionRef.current !== currentVersion) {
+      aiDraftCacheRef.current = { key: '', answers: [] };
+      setAiAnswers([]);
+    }
+    lastResumeVersionRef.current = currentVersion;
+  }, [resume?.resumeVersion, resume?.updatedAt]);
 
   const refreshHistory = useCallback(
     async (currentUrl = '') => {
@@ -309,25 +334,76 @@ export default function FillScreen({
           return;
         }
 
-        const [cached, restoredSession, savedTab] = await Promise.all([
+        const [cached, restoredSession, savedTab, bgRes, bgListRes] = await Promise.all([
           getActivePageDetectionResults(),
           loadMultiPageSession(nextTabId, ctx.url),
           loadTabState(nextTabId, ctx.url),
+          typeof chrome !== 'undefined' && chrome.runtime?.sendMessage
+            ? chrome.runtime
+                .sendMessage({
+                  type: EXTENSION_MESSAGES.FILL_SESSION_GET,
+                  tabId: nextTabId,
+                  url: ctx.url,
+                })
+                .catch(() => null)
+            : Promise.resolve(null),
+          typeof chrome !== 'undefined' && chrome.runtime?.sendMessage
+            ? chrome.runtime
+                .sendMessage({ type: EXTENSION_MESSAGES.FILL_SESSION_LIST })
+                .catch(() => null)
+            : Promise.resolve(null),
         ]);
         if (requestId !== syncRequestIdRef.current) return;
+
+        if (bgListRes?.ok && Array.isArray(bgListRes.sessions)) {
+          const activeCount = bgListRes.sessions.filter((s) =>
+            [
+              FILL_LIFECYCLE_STATES.FILLING,
+              FILL_LIFECYCLE_STATES.CONTINUING,
+              FILL_LIFECYCLE_STATES.DETECTING_NEXT,
+              FILL_LIFECYCLE_STATES.WAITING_TRANSITION,
+            ].includes(s?.lifecycleState)
+          ).length;
+          setActiveBackgroundTabCount(activeCount);
+        }
+
+        const bgSession = bgRes?.ok ? bgRes.session : null;
+        if (bgSession) {
+          setTabLifecycleState(bgSession.lifecycleState || null);
+          if (bgSession.detection && !cached.ok) {
+            setDetection(bgSession.detection);
+          }
+          if (Array.isArray(bgSession.fillResults) && bgSession.fillResults.length > 0) {
+            setFillResults(bgSession.fillResults);
+          }
+          if (Array.isArray(bgSession.aiAnswers) && bgSession.aiAnswers.length > 0) {
+            setAiAnswers(bgSession.aiAnswers);
+          }
+          if (bgSession.lastSummary) {
+            setLastSummary(bgSession.lastSummary);
+          }
+          if (bgSession.repeatableSummary) {
+            setRepeatableSummary(bgSession.repeatableSummary);
+          }
+          if (bgSession.error) {
+            setErrorMessage(bgSession.error);
+          }
+        } else {
+          setTabLifecycleState(null);
+        }
 
         setMpSession(restoredSession);
         mpSessionRef.current = restoredSession;
 
         const cachedResult = cached.ok ? cached.result : null;
-        const bestDetection = cachedResult || savedTab?.detection || null;
+        const bestDetection = cachedResult || bgSession?.detection || savedTab?.detection || null;
         if (savedTab?.jobMeta) {
           setJobMeta(savedTab.jobMeta);
         }
         if (bestDetection) {
           setDetection(bestDetection);
           setObserving(Boolean(cached.observing));
-          if (savedTab && !forceRescan && (!cachedResult || savedTab.lastSummary)) {
+          if (!bgSession && savedTab && !forceRescan && (!cachedResult || savedTab.lastSummary)) {
             setFillResults(Array.isArray(savedTab.fillResults) ? savedTab.fillResults : []);
             setAiAnswers(Array.isArray(savedTab.aiAnswers) ? savedTab.aiAnswers : []);
             setLastSummary(savedTab.lastSummary || null);
@@ -474,6 +550,47 @@ export default function FillScreen({
         }
         if (message.progress) {
           setLiveProgress(message.progress);
+        }
+        return;
+      }
+
+      if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_UPDATED && message.session) {
+        const s = message.session;
+        if (activeTabIdRef.current && s.tabId !== activeTabIdRef.current) {
+          return;
+        }
+        setTabLifecycleState(s.lifecycleState || null);
+        if (s.detection) setDetection(s.detection);
+        if (Array.isArray(s.fillResults)) setFillResults(s.fillResults);
+        if (Array.isArray(s.aiAnswers)) setAiAnswers(s.aiAnswers);
+        if (s.lastSummary !== undefined) setLastSummary(s.lastSummary);
+        if (s.repeatableSummary !== undefined) setRepeatableSummary(s.repeatableSummary);
+        if (Array.isArray(s.docNotices) && s.docNotices.length > 0) {
+          setInfoMessage(s.docNotices.join(' '));
+        }
+        if (s.error) {
+          setErrorMessage(s.error);
+        }
+        if (
+          [
+            FILL_LIFECYCLE_STATES.FILLING,
+            FILL_LIFECYCLE_STATES.CONTINUING,
+            FILL_LIFECYCLE_STATES.DETECTING_NEXT,
+          ].includes(s.lifecycleState)
+        ) {
+          setBusy('fill');
+        } else if (
+          [
+            FILL_LIFECYCLE_STATES.WAITING_TRANSITION,
+            FILL_LIFECYCLE_STATES.WAITING_USER_INPUT,
+            FILL_LIFECYCLE_STATES.PAUSED,
+            FILL_LIFECYCLE_STATES.COMPLETED,
+            FILL_LIFECYCLE_STATES.FAILED,
+          ].includes(s.lifecycleState)
+        ) {
+          setBusy(null);
+          setLiveProgress(null);
+          setAutomationStage('');
         }
         return;
       }
@@ -1015,6 +1132,34 @@ export default function FillScreen({
       const payload = buildDirectAutofillPayload(effectivePlan, {
         allowAiAnswers: aiAutoFillEnabled,
       });
+      // Register background Fill session BEFORE execution so switching tabs or closing
+      // the side panel mid-run never drops progress or multi-step continuation.
+      if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+        chrome.runtime
+          .sendMessage({
+            type: EXTENSION_MESSAGES.FILL_SESSION_UPDATE,
+            tabId: targetTabId,
+            patch: {
+              userId,
+              url: pageContext?.url || currentDetection?.stepInfo?.sanitizedUrl || '',
+              allowAiAnswers: aiAutoFillEnabled,
+              autoContinue: true,
+              lifecycleState: FILL_LIFECYCLE_STATES.FILLING,
+              detection: currentDetection,
+              fieldsCount: currentDetection?.fields?.length || 0,
+              currentStepKey: stepKeyNow,
+              jobContext: {
+                jobTitle: jobMeta?.jobTitle || currentDetection?.jobTitle || '',
+                companyName: jobMeta?.companyName || currentDetection?.companyName || '',
+                location: jobMeta?.location || '',
+                url: pageContext?.url || '',
+              },
+              resumeVersion: resume?.resumeVersion || resume?.updatedAt || null,
+              resumeFileName: resume?.originalFileName || '',
+            },
+          })
+          .catch(() => {});
+      }
       setLiveProgress({
         stage: 'filling',
         total: payload.length,
@@ -1027,23 +1172,34 @@ export default function FillScreen({
       });
       const res = await executeAutofillOnTab(targetTabId, payload);
       if (!res.ok) {
-        setErrorMessage(res.error || 'Autofill failed.');
-        return;
-      }
-
-      // Guard against user switching tabs mid-execution.
-      if (activeTabIdRef.current !== targetTabId) {
+        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+          chrome.runtime
+            .sendMessage({
+              type: EXTENSION_MESSAGES.FILL_SESSION_UPDATE,
+              tabId: targetTabId,
+              patch: {
+                lifecycleState: FILL_LIFECYCLE_STATES.FAILED,
+                autoContinue: false,
+                error: res.error || 'Autofill failed.',
+              },
+            })
+            .catch(() => {});
+        }
+        if (activeTabIdRef.current === targetTabId) {
+          setErrorMessage(res.error || 'Autofill failed.');
+        }
         return;
       }
 
       const results = res.results || [];
       let summary = res.summary ? { ...res.summary } : null;
       let repResult = null;
+      const isStillFocused = () => activeTabIdRef.current === targetTabId;
 
       // Automatic verified resume upload (job-specific resume ONLY when bound to THIS exact
       // jobContextId; otherwise original uploaded resume).
       if (!summary?.stoppedEarly && docFields.resumeUploadFields.length > 0) {
-        setAutomationStage('Attaching resume...');
+        if (isStillFocused()) setAutomationStage('Attaching resume...');
         const resumeUploadOutcome = await runContextResumeUpload({
           userId,
           jobContextId: activeJobContextId,
@@ -1069,18 +1225,15 @@ export default function FillScreen({
         }
       }
 
-      if (docNotices.length > 0) {
+      if (docNotices.length > 0 && isStillFocused()) {
         setInfoMessage(docNotices.join(' '));
       }
 
       // Dynamically add & fill remaining repeatable section entries (Education, Experience,
       // Projects, Certifications) from the user's real saved profile when not stopped early.
       if (!summary?.stoppedEarly && hasMultiEntries) {
-        setAutomationStage("Adding your résumé's entries...");
+        if (isStillFocused()) setAutomationStage("Adding your résumé's entries...");
         const repRes = await executeRepeatableSectionsOnTab(targetTabId, profile);
-        if (activeTabIdRef.current !== targetTabId) {
-          return;
-        }
         if (repRes?.ok && repRes.sections?.length > 0) {
           repResult = repRes;
           summary = {
@@ -1093,7 +1246,7 @@ export default function FillScreen({
         }
       }
 
-      if (mpSessionRef.current && stepKeyNow) {
+      if (mpSessionRef.current && stepKeyNow && isStillFocused()) {
         const updatedSession = recordStepFillOutcome(
           mpSessionRef.current,
           stepKeyNow,
@@ -1103,10 +1256,50 @@ export default function FillScreen({
         await commitSession(updatedSession);
       }
 
-      setFillResults(results);
-      setLastSummary(summary);
-      setRepeatableSummary(repResult);
-      setLiveProgress(null);
+      const finalStepSubmit =
+        Boolean(currentDetection?.stepInfo?.hasSubmitControl) &&
+        !currentDetection?.stepInfo?.hasNextControl;
+      const hasUnresolvedAttention = results.some(
+        (r) =>
+          r?.outcome === 'failed_verification' ||
+          r?.outcome === 'manual_action_required'
+      );
+      const nextLifecycleState = summary?.stoppedEarly
+        ? FILL_LIFECYCLE_STATES.PAUSED
+        : finalStepSubmit
+          ? hasUnresolvedAttention
+            ? FILL_LIFECYCLE_STATES.WAITING_USER_INPUT
+            : FILL_LIFECYCLE_STATES.COMPLETED
+          : hasUnresolvedAttention
+            ? FILL_LIFECYCLE_STATES.WAITING_USER_INPUT
+            : FILL_LIFECYCLE_STATES.WAITING_TRANSITION;
+      const nextAutoContinue = !summary?.stoppedEarly && !finalStepSubmit;
+
+      if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+        chrome.runtime
+          .sendMessage({
+            type: EXTENSION_MESSAGES.FILL_SESSION_UPDATE,
+            tabId: targetTabId,
+            patch: {
+              detection: currentDetection,
+              fieldsCount: currentDetection?.fields?.length || 0,
+              currentStepKey: stepKeyNow,
+              processedStepFingerprints: stepKeyNow ? [stepKeyNow] : [],
+              stepCount: stepKeyNow ? 1 : 0,
+              fillResults: results,
+              aiAnswers: latestAiAnswers,
+              lastSummary: summary,
+              repeatableSummary: repResult,
+              docNotices,
+              lifecycleState: nextLifecycleState,
+              autoContinue: nextAutoContinue,
+              error: '',
+            },
+          })
+          .catch(() => {});
+      }
+
+      // Always persist tab snapshot for targetTabId even if user switched tabs mid-run.
       await persistTabSnapshot(targetTabId, {
         url: pageContext?.url || '',
         origin: pageContext?.origin || null,
@@ -1115,6 +1308,15 @@ export default function FillScreen({
         aiAnswers: latestAiAnswers,
         lastSummary: summary,
       });
+
+      // Only update visible React UI state if user is still viewing this tab.
+      if (isStillFocused()) {
+        setTabLifecycleState(nextLifecycleState);
+        setFillResults(results);
+        setLastSummary(summary);
+        setRepeatableSummary(repResult);
+        setLiveProgress(null);
+      }
 
       const isFinal =
         Boolean(currentDetection?.stepInfo?.hasSubmitControl) &&
@@ -1357,36 +1559,52 @@ export default function FillScreen({
       lastSummary,
     });
 
-    // Save ONLY verified, user-confirmed, non-blocked answers into Answer Memory.
+    // Save ONLY verified, user-confirmed, non-blocked answers into persistent Answer Memory.
+    // Wait for backend database save confirmation BEFORE displaying a saved message!
     if (saveToMemory && userId && !isBlockedFromLocalMemory(item.label || '')) {
-      const isServerAllowed = item.matchSource === 'open_ended_question';
-      let savedRemotely = false;
-      if (isServerAllowed) {
-        const remoteRes = await createAnswerMemory({
+      const resolvedHintTitle =
+        jobMeta?.jobTitle || detection?.jobTitle || mpSessionRef.current?.jobTitle || selectedJob?.title || '';
+      const resolvedHintCompany =
+        jobMeta?.companyName || detection?.companyName || mpSessionRef.current?.companyName || selectedJob?.company || '';
+      const jobContextHint = [resolvedHintTitle, resolvedHintCompany].filter(Boolean).join(' @ ').slice(0, 190);
+
+      let remoteRes = null;
+      try {
+        remoteRes = await createAnswerMemory({
           questionText: item.label,
           answerText: value,
           source: 'user_custom',
-          jobContextHint: [jobTitle, companyName].filter(Boolean).join(' @ ').slice(0, 190),
+          jobContextHint,
         });
-        if (remoteRes.ok) {
-          savedRemotely = true;
-        } else if (remoteRes.status === 401 && onUnauthorized) {
-          onUnauthorized(remoteRes.error);
-        }
+      } catch {
+        remoteRes = { ok: false, error: 'Network error while saving answer.' };
       }
-      if (!savedRemotely) {
-        await saveLocalSavedAnswer(userId, {
-          questionText: item.label,
-          answerText: value,
-          fieldType: item.type || 'text',
-        });
+
+      if (remoteRes?.ok) {
+        await refreshSavedMemories();
+        setInfoMessage('Filled, verified, and saved to Answer Memory.');
+        return { ok: true, memorySaved: true };
       }
+
+      if (remoteRes?.status === 401 && onUnauthorized) {
+        onUnauthorized(remoteRes.error);
+        return { ok: true, memorySaved: false, memoryError: 'Session expired. Sign in to save answers.' };
+      }
+
+      // Honest feedback: do NOT pretend a failed save succeeded in the cloud database.
+      const saveErr =
+        remoteRes?.error || 'Could not save to Answer Memory right now. Please check your connection and try again.';
+      await saveLocalSavedAnswer(userId, {
+        questionText: item.label,
+        answerText: value,
+        fieldType: item.type || 'text',
+      }).catch(() => {});
       await refreshSavedMemories();
-      setInfoMessage('Filled, verified, and saved to Answer Memory.');
-    } else {
-      setInfoMessage('Filled and verified on the page.');
+      setErrorMessage(`Filled on the page, but cloud save failed: ${saveErr} (kept locally for retry).`);
+      return { ok: true, memorySaved: false, memoryError: saveErr };
     }
 
+    setInfoMessage('Filled and verified on the page.');
     return { ok: true };
   };
 
@@ -1460,13 +1678,22 @@ export default function FillScreen({
     try {
       await stopAutofillOnTab(targetTabId);
       await stopActivePageDetection();
+      if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage && targetTabId) {
+        await chrome.runtime
+          .sendMessage({
+            type: EXTENSION_MESSAGES.FILL_SESSION_STOP,
+            tabId: targetTabId,
+          })
+          .catch(() => {});
+      }
+      setTabLifecycleState(FILL_LIFECYCLE_STATES.PAUSED);
       setObserving(false);
       if (mpSessionRef.current) {
         await commitSession(
           setSessionStatus(mpSessionRef.current, MULTIPAGE_SESSION_STATUS.PAUSED)
         );
       }
-      setInfoMessage('Automation paused. Progress is saved for this tab.');
+      setInfoMessage('Automation paused for this tab. Other tabs are unaffected.');
     } finally {
       setBusy(null);
     }
@@ -1637,8 +1864,36 @@ export default function FillScreen({
       ? readyCount
       : readyCount + (aiAutoFillEnabled ? eligibleAiQuestions.length : 0);
 
+  const LIFECYCLE_LABELS = {
+    [FILL_LIFECYCLE_STATES.DETECTING]: 'Detecting application',
+    [FILL_LIFECYCLE_STATES.READY_TO_FILL]: 'Ready to fill',
+    [FILL_LIFECYCLE_STATES.FILLING]: 'Filling current section',
+    [FILL_LIFECYCLE_STATES.WAITING_TRANSITION]: 'Waiting for next section',
+    [FILL_LIFECYCLE_STATES.DETECTING_NEXT]: 'Detecting next section',
+    [FILL_LIFECYCLE_STATES.CONTINUING]: 'Continuing automation',
+    [FILL_LIFECYCLE_STATES.WAITING_USER_INPUT]: 'Waiting for your input',
+    [FILL_LIFECYCLE_STATES.PAUSED]: 'Paused',
+    [FILL_LIFECYCLE_STATES.COMPLETED]: 'Completed',
+    [FILL_LIFECYCLE_STATES.FAILED]: 'Failed',
+  };
+  const lifecycleLabel = tabLifecycleState ? LIFECYCLE_LABELS[tabLifecycleState] || '' : '';
+
   return (
     <div className="space-y-3">
+      {(lifecycleLabel || activeBackgroundTabCount > 1) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-2 rounded-[4px] border border-[#dfd8ca] bg-[#faf8f4] px-2.5 py-1 text-[10px] font-medium text-[#3b4441]"
+        >
+          <span className="truncate">{lifecycleLabel || 'Fill Application active'}</span>
+          {activeBackgroundTabCount > 1 && (
+            <span className="shrink-0 font-semibold text-[#114239]">
+              {activeBackgroundTabCount} tabs active
+            </span>
+          )}
+        </div>
+      )}
       <Banner tone="error" message={errorMessage} onDismiss={() => setErrorMessage('')} />
       {!errorMessage && (
         <Banner tone="info" message={infoMessage} onDismiss={() => setInfoMessage('')} />

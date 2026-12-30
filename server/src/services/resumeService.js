@@ -1,13 +1,15 @@
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
-import { RESUME_STATUS } from '../../../shared/constants.js';
+import { DATA_ORIGINS, RESUME_STATUS } from '../../../shared/constants.js';
 import { env } from '../config/env.js';
+import { ProfessionalProfile } from '../models/ProfessionalProfile.js';
 import { Resume, toPublicParsedResume, toPublicResume } from '../models/Resume.js';
 import { AppError } from '../utils/appError.js';
 import {
   extractTextFromResumeBuffer,
   validateResumeUpload,
 } from './documentExtractorService.js';
+import { mapResumeToProfileDraft } from './profileSyncService.js';
 import { parseResumeText } from './resumeParserService.js';
 import {
   deleteResumeFile,
@@ -23,11 +25,108 @@ function assertDatabaseConnected() {
   }
 }
 
+/**
+ * Safely refreshes ONLY resume-derived (`source === 'resume'`) fields and entries
+ * when a user uploads a new resume. Strictly NEVER modifies manual or user-confirmed
+ * profile values, and NEVER touches AnswerMemory.
+ */
+export async function refreshResumeDerivedProfile(
+  { userId, parsedData },
+  { ProfileModel = ProfessionalProfile } = {}
+) {
+  const hasNativeConn = ProfileModel === ProfessionalProfile ? Boolean(mongoose.connection.db) : true;
+  if (!userId || !parsedData || mongoose.connection.readyState !== 1 || !hasNativeConn) {
+    return { ok: false, skipped: true };
+  }
+
+  const profileDoc = await ProfileModel.findOne({ userId });
+  if (!profileDoc) {
+    return { ok: false, skipped: true };
+  }
+
+  const draft = mapResumeToProfileDraft(parsedData);
+  const origins =
+    profileDoc.fieldOrigins instanceof Map
+      ? Object.fromEntries(profileDoc.fieldOrigins.entries())
+      : { ...(profileDoc.fieldOrigins || {}) };
+
+  const isManualOrConfirmed = (origin) =>
+    origin === DATA_ORIGINS.MANUAL || origin === DATA_ORIGINS.USER_CONFIRMED;
+
+  let updated = false;
+
+  const scalarUpdates = [
+    ['personal.fullName', ['personal', 'fullName'], draft.personal.fullName],
+    ['personal.email', ['personal', 'email'], draft.personal.email],
+    ['personal.phone', ['personal', 'phone'], draft.personal.phone],
+    ['personal.location', ['personal', 'location'], draft.personal.location],
+    ['links.linkedin', ['links', 'linkedin'], draft.links.linkedin],
+    ['links.github', ['links', 'github'], draft.links.github],
+    ['links.portfolio', ['links', 'portfolio'], draft.links.portfolio],
+    ['summary', ['summary'], draft.summary],
+  ];
+
+  for (const [originKey, pathParts, nextVal] of scalarUpdates) {
+    if (!nextVal) continue;
+    const currentOrigin = origins[originKey];
+    const currentVal =
+      pathParts.length === 1
+        ? profileDoc[pathParts[0]] || ''
+        : profileDoc[pathParts[0]]?.[pathParts[1]] || '';
+
+    // Refresh if empty OR explicitly resume-derived. NEVER overwrite manual / user_confirmed!
+    if (!String(currentVal).trim() || currentOrigin === DATA_ORIGINS.RESUME) {
+      if (String(currentVal).trim() !== String(nextVal).trim()) {
+        if (pathParts.length === 1) {
+          profileDoc[pathParts[0]] = nextVal;
+        } else {
+          if (!profileDoc[pathParts[0]]) profileDoc[pathParts[0]] = {};
+          profileDoc[pathParts[0]][pathParts[1]] = nextVal;
+        }
+        origins[originKey] = DATA_ORIGINS.RESUME;
+        updated = true;
+      }
+    }
+  }
+
+  // Replace ONLY entries marked source === 'resume', preserving all manual & user_confirmed entries!
+  const sectionKeys = ['education', 'experience', 'internships', 'projects', 'certifications', 'achievements', 'languages'];
+  for (const key of sectionKeys) {
+    const existingList = Array.isArray(profileDoc[key]) ? profileDoc[key] : [];
+    const preservedUserEntries = existingList.filter((entry) => isManualOrConfirmed(entry?.source));
+    const newResumeEntries = (draft[key] || []).map((entry) => {
+      const { _display, ...clean } = entry;
+      return {
+        ...clean,
+        id: crypto.randomUUID(),
+        source: DATA_ORIGINS.RESUME,
+      };
+    });
+    const hadResumeEntries = existingList.some((entry) => entry?.source === DATA_ORIGINS.RESUME);
+    if (hadResumeEntries || (preservedUserEntries.length === 0 && newResumeEntries.length > 0)) {
+      profileDoc[key] = [...preservedUserEntries, ...newResumeEntries];
+      updated = true;
+    }
+  }
+
+  if (updated) {
+    profileDoc.fieldOrigins = origins;
+    if (typeof profileDoc.save === 'function') {
+      await profileDoc.save();
+    } else if (typeof ProfileModel.updateOne === 'function') {
+      await ProfileModel.updateOne({ userId }, { $set: profileDoc });
+    }
+  }
+
+  return { ok: true, updated };
+}
+
 export async function uploadOrReplaceResume(
   { userId, file },
   {
     config = env,
     ResumeModel = Resume,
+    ProfileModel = ProfessionalProfile,
     extractText = extractTextFromResumeBuffer,
     parseText = parseResumeText,
     saveFile = saveResumeFile,
@@ -124,6 +223,13 @@ export async function uploadOrReplaceResume(
     } catch {
       console.warn('[resume] Failed to remove replaced resume file during cleanup.');
     }
+  }
+
+  // Safely refresh resume-derived profile fields without touching manual edits or Answer Memory.
+  try {
+    await refreshResumeDerivedProfile({ userId, parsedData }, { ProfileModel });
+  } catch {
+    console.warn('[resume] Failed to refresh resume-derived profile fields after upload.');
   }
 
   return {
