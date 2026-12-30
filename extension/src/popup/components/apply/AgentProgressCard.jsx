@@ -1,18 +1,24 @@
+import { useState } from 'react';
 import { AGENT_STAGES } from '../../../../../shared/constants.js';
 
 const STAGE_LABEL = {
+  [AGENT_STAGES.SEARCHING_JOBS]: 'Searching jobs',
   [AGENT_STAGES.OPENING_JOB]: 'Opening job page',
   [AGENT_STAGES.ANALYSING_JOB]: 'Analysing job description',
   [AGENT_STAGES.CHECKING_LOGIN]: 'Checking page',
   [AGENT_STAGES.REASONING]: 'Analysing next step',
   [AGENT_STAGES.WAITING_FOR_LOGIN]: 'Sign-in required',
   [AGENT_STAGES.WAITING_FOR_CAPTCHA]: 'Verification required',
+  [AGENT_STAGES.WAITING_FOR_USER_INFO]: 'Waiting for user info',
   [AGENT_STAGES.FINDING_FORM]: 'Finding application form',
-  [AGENT_STAGES.FILLING_DETAILS]: 'Filling personal details',
+  [AGENT_STAGES.FILLING_DETAILS]: 'Filling details',
+  [AGENT_STAGES.UPLOADING_RESUME]: 'Uploading resume',
   [AGENT_STAGES.ANSWERING_QUESTIONS]: 'Completing application questions',
   [AGENT_STAGES.NEXT_STEP]: 'Processing next step',
   [AGENT_STAGES.VERIFYING]: 'Verifying application',
-  [AGENT_STAGES.READY_FOR_REVIEW]: 'Ready for final review',
+  [AGENT_STAGES.READY_FOR_REVIEW]: 'Awaiting user submission',
+  [AGENT_STAGES.AWAITING_USER_SUBMISSION]: 'Awaiting user submission',
+  [AGENT_STAGES.SUBMITTED]: 'Submission confirmed',
   [AGENT_STAGES.PAUSED]: 'Paused',
   [AGENT_STAGES.STOPPED]: 'Stopped',
   [AGENT_STAGES.UNSUPPORTED]: 'Manual handoff',
@@ -20,12 +26,14 @@ const STAGE_LABEL = {
 };
 
 const ACTIVE_STAGES = new Set([
+  AGENT_STAGES.SEARCHING_JOBS,
   AGENT_STAGES.OPENING_JOB,
   AGENT_STAGES.ANALYSING_JOB,
   AGENT_STAGES.CHECKING_LOGIN,
   AGENT_STAGES.REASONING,
   AGENT_STAGES.FINDING_FORM,
   AGENT_STAGES.FILLING_DETAILS,
+  AGENT_STAGES.UPLOADING_RESUME,
   AGENT_STAGES.ANSWERING_QUESTIONS,
   AGENT_STAGES.NEXT_STEP,
   AGENT_STAGES.VERIFYING,
@@ -34,6 +42,7 @@ const ACTIVE_STAGES = new Set([
 const RESUMABLE_STAGES = new Set([
   AGENT_STAGES.WAITING_FOR_LOGIN,
   AGENT_STAGES.WAITING_FOR_CAPTCHA,
+  AGENT_STAGES.WAITING_FOR_USER_INFO,
   AGENT_STAGES.PAUSED,
 ]);
 
@@ -43,29 +52,39 @@ export default function AgentProgressCard({
   onPause,
   onStop,
   onResume,
+  onCheckSubmission,
   onOpenFillReview,
   onDismiss,
 }) {
+  const [confirmStop, setConfirmStop] = useState(false);
+
   if (!session) return null;
 
   const stage = session.stage || AGENT_STAGES.IDLE;
   const isActive = running || ACTIVE_STAGES.has(stage);
   const canResume = !running && RESUMABLE_STAGES.has(stage);
-  const isDone = stage === AGENT_STAGES.READY_FOR_REVIEW;
+  const isSubmitted = stage === AGENT_STAGES.SUBMITTED;
+  const isDone =
+    stage === AGENT_STAGES.READY_FOR_REVIEW ||
+    stage === AGENT_STAGES.AWAITING_USER_SUBMISSION;
   const isBlocked =
     stage === AGENT_STAGES.WAITING_FOR_LOGIN ||
     stage === AGENT_STAGES.WAITING_FOR_CAPTCHA ||
+    stage === AGENT_STAGES.WAITING_FOR_USER_INFO ||
     stage === AGENT_STAGES.UNSUPPORTED ||
     stage === AGENT_STAGES.ERROR;
 
-  const badgeTone = isDone
-    ? 'bg-[#edf7f0] text-[#14532d]'
-    : isBlocked
-      ? 'bg-amber-50 text-amber-900'
-      : isActive
-        ? 'bg-[#edf7f0] text-[#114239]'
-        : 'bg-[#f1ede2] text-[#4c5652]';
+  const badgeTone = isSubmitted
+    ? 'bg-emerald-100 text-emerald-900'
+    : isDone
+      ? 'bg-[#edf7f0] text-[#14532d]'
+      : isBlocked
+        ? 'bg-amber-50 text-amber-900'
+        : isActive
+          ? 'bg-[#edf7f0] text-[#114239]'
+          : 'bg-[#f1ede2] text-[#4c5652]';
 
+  const modeBadge = session.mode === 'assisted' ? 'Assisted Apply' : 'Autonomous AI';
   const jobLine = [session.job?.title, session.job?.company].filter(Boolean).join(' · ');
 
   return (
@@ -77,7 +96,7 @@ export default function AgentProgressCard({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="rounded bg-[#114239] px-1.5 py-0.5 text-[10px] font-semibold text-white">
-              Autonomous AI
+              {modeBadge}
             </span>
             {isActive && (
               <span
@@ -133,7 +152,7 @@ export default function AgentProgressCard({
       )}
 
       <div className="flex flex-wrap gap-1.5 pt-0.5">
-        {isActive && (
+        {isActive && !confirmStop && (
           <>
             <button
               type="button"
@@ -144,10 +163,32 @@ export default function AgentProgressCard({
             </button>
             <button
               type="button"
-              onClick={onStop}
+              onClick={() => setConfirmStop(true)}
               className="flex-1 rounded-[4px] border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
             >
               Stop
+            </button>
+          </>
+        )}
+
+        {isActive && confirmStop && (
+          <>
+            <button
+              type="button"
+              onClick={() => setConfirmStop(false)}
+              className="flex-1 rounded-[4px] border border-[#d8d1c4] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#4c5652]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmStop(false);
+                onStop?.();
+              }}
+              className="flex-1 rounded-[4px] bg-rose-700 px-2.5 py-1.5 text-[11px] font-semibold text-white"
+            >
+              Confirm Stop
             </button>
           </>
         )}
@@ -159,6 +200,16 @@ export default function AgentProgressCard({
             className="flex-1 rounded-[4px] bg-[#114239] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d332c]"
           >
             Resume
+          </button>
+        )}
+
+        {isDone && onCheckSubmission && (
+          <button
+            type="button"
+            onClick={onCheckSubmission}
+            className="flex-1 rounded-[4px] border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-900 hover:bg-emerald-100"
+          >
+            Verify Submission
           </button>
         )}
 

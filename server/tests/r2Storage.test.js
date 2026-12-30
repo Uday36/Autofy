@@ -333,6 +333,10 @@ describe('Priority 9B — Cloudflare R2 SigV4 private storage', () => {
           OptimizedModel: noopDelete(),
           CoverLetterModel: noopDelete(),
           AnswerMemoryModel: noopDelete(),
+          PersonalQuestionModel: noopDelete(),
+          PersonalAnswerModel: noopDelete(),
+          QuestionAnswerLinkModel: noopDelete(),
+          AutomationTaskModel: noopDelete(),
           deleteFile: async (key) => {
             order.push(`r2_delete:${key}`);
           },

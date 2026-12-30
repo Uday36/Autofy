@@ -30,6 +30,7 @@ import {
   uploadFileOnTab,
 } from './autofill.js';
 import { getLocalSavedAnswers } from './userAnswersStore.js';
+import { loadPersonalLibrarySafe } from './personalLibraryClient.js';
 
 export const FILL_SESSIONS_STORAGE_KEY = 'autofy_fill_sessions_v1';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
@@ -297,6 +298,7 @@ export async function runBackgroundFillCycle(
   const fetchProfileFn = deps.fetchProfile || fetchProfile;
   const fetchResumeFn = deps.fetchCurrentResume || fetchCurrentResume;
   const fetchMemFn = deps.fetchAnswerMemories || fetchAnswerMemories;
+  const fetchLibFn = deps.loadPersonalLibrarySafe || loadPersonalLibrarySafe;
   const getLocalMemFn = deps.getLocalSavedAnswers || getLocalSavedAnswers;
   const genAiFn = deps.generateApplicationAnswers || generateApplicationAnswers;
   const uploadResumeFn = deps.runContextResumeUpload || runContextResumeUpload;
@@ -394,8 +396,15 @@ export async function runBackgroundFillCycle(
     let profile = overrideProfile;
     let resume = overrideResume;
     let memories = overrideMemories;
+    let personalLibrary = null;
 
     const loads = [];
+    loads.push(
+      Promise.resolve()
+        .then(() => fetchLibFn())
+        .then((snap) => { personalLibrary = snap || null; })
+        .catch(() => { personalLibrary = null; })
+    );
     if (!profile) {
       loads.push(
         fetchProfileFn().then((r) => {
@@ -438,6 +447,8 @@ export async function runBackgroundFillCycle(
       fields: currentDetection.fields || [],
       profile,
       answerMemories: memories || [],
+      personalLibrary,
+      jobContext: effectiveJobContext || {},
       hasUploadedResume: hasResume,
       deferRepeatableSections: hasMultiEntries,
     });

@@ -79,6 +79,7 @@ import {
   loadTabState,
   saveTabState,
 } from '../../../services/tabStateStore.js';
+import { loadPersonalLibrarySafe } from '../../../services/personalLibraryClient.js';
 import {
   findDocumentFields,
   runContextCoverLetterAutomation,
@@ -157,6 +158,7 @@ export default function FillScreen({
   const [recentApps, setRecentApps] = useState([]);
   const [lastApp, setLastApp] = useState(null);
   const [savedMemories, setSavedMemories] = useState([]);
+  const [personalLibrary, setPersonalLibrary] = useState(null);
   const [showHomeOverview, setShowHomeOverview] = useState(false);
   const [tabLifecycleState, setTabLifecycleState] = useState(null);
   const [activeBackgroundTabCount, setActiveBackgroundTabCount] = useState(0);
@@ -211,7 +213,12 @@ export default function FillScreen({
 
   useEffect(() => {
     refreshSavedMemories();
-  }, [refreshSavedMemories]);
+    if (userId) {
+      loadPersonalLibrarySafe().then((snap) => setPersonalLibrary(snap));
+    } else {
+      setPersonalLibrary(null);
+    }
+  }, [refreshSavedMemories, userId]);
 
   // Invalidate cached AI drafts whenever the user uploads a new resume version
   // so stale facts from a previous resume can never leak into a new application.
@@ -647,6 +654,12 @@ export default function FillScreen({
       fields: detection.fields,
       profile,
       answerMemories: savedMemories,
+      personalLibrary,
+      jobContext: {
+        jobTitle: jobMeta?.jobTitle || detection?.jobTitle || selectedJob?.title || '',
+        companyName: jobMeta?.companyName || detection?.companyName || selectedJob?.company || '',
+        jobDescription: fillContext?.extractedJd || '',
+      },
       hasUploadedResume: hasResume,
     });
     const stepRecord =
@@ -657,7 +670,7 @@ export default function FillScreen({
     return aiAnswers.length > 0
       ? mergeAiAnswersIntoPlan(progressed, aiAnswers)
       : progressed;
-  }, [detection, profile, savedMemories, hasResume, currentStepKey, mpSession, aiAnswers]);
+  }, [detection, profile, savedMemories, personalLibrary, hasResume, currentStepKey, mpSession, aiAnswers, jobMeta, selectedJob, fillContext?.extractedJd]);
 
   const eligibleAiQuestions = useMemo(
     () => selectEligibleAiQuestions(computedPlan),
@@ -1025,6 +1038,12 @@ export default function FillScreen({
         fields: currentDetection.fields || [],
         profile,
         answerMemories: savedMemories,
+        personalLibrary: personalLibrary || (await loadPersonalLibrarySafe()),
+        jobContext: {
+          jobTitle: jobMeta?.jobTitle || currentDetection?.jobTitle || selectedJob?.title || '',
+          companyName: jobMeta?.companyName || currentDetection?.companyName || selectedJob?.company || '',
+          jobDescription: fillContext?.extractedJd || '',
+        },
         hasUploadedResume: hasResume,
         deferRepeatableSections: hasMultiEntries,
       });

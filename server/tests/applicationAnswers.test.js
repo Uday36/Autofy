@@ -434,6 +434,10 @@ describe('Priority 3 batch generation, AnswerMemory CRUD & ownership', () => {
                 },
               ]),
           },
+          PersonalQuestionModel: { find: () => createLeanQuery([]) },
+          PersonalAnswerModel: { find: () => createLeanQuery([]) },
+          QuestionAnswerLinkModel: { find: () => createLeanQuery([]) },
+          AutomationTaskModel: { find: () => createLeanQuery([]) },
         }
       );
       assert.equal(exported.answerMemories.length, 1);
@@ -463,6 +467,10 @@ describe('Priority 3 batch generation, AnswerMemory CRUD & ownership', () => {
               return { deletedCount: 1 };
             },
           },
+          PersonalQuestionModel: noopDelete,
+          PersonalAnswerModel: noopDelete,
+          QuestionAnswerLinkModel: noopDelete,
+          AutomationTaskModel: noopDelete,
           deleteFile: async () => {},
         }
       );

@@ -1,5 +1,15 @@
-import { AGENT_STAGES, EXTENSION_MESSAGES } from '../../../shared/constants.js';
+import {
+  AGENT_STAGES,
+  AUTO_APPLY_MODES,
+  EXTENSION_MESSAGES,
+  TASK_STATUSES,
+  TASK_WORKFLOWS,
+} from '../../../shared/constants.js';
 import { buildAutofillPlan } from '../content/autofill/fieldMatcher.js';
+import {
+  findDocumentFields,
+  runContextResumeUpload,
+} from '../popup/utils/documentAutomation.js';
 import {
   buildDirectAutofillPayload,
   mergeAiAnswersIntoPlan,
@@ -10,6 +20,8 @@ import {
   saveAgentSession,
 } from './agentSessionStore.js';
 import {
+  downloadOptimizedResumePdf,
+  downloadResumeFile,
   fetchAnswerMemories,
   generateApplicationAnswers,
   requestAgentDecision,
@@ -20,9 +32,18 @@ import {
   buildApplicationRecord,
   saveApplicationRecord,
 } from './applicationHistory.js';
-import { executeAutofillOnTab } from './autofill.js';
+import { executeAutofillOnTab, uploadFileOnTab } from './autofill.js';
 import { ensureContentScript } from './formDetection.js';
+import { createJobContextId } from './jobDocumentStore.js';
 import { waitForStepTransitionOnTab } from './multipageSession.js';
+import { loadPersonalLibrarySafe } from './personalLibraryClient.js';
+import {
+  acquireTaskLock,
+  getTask,
+  getTaskStopSignal,
+  releaseTaskLock,
+  upsertTask,
+} from './taskRegistry.js';
 import { getLocalSavedAnswers } from './userAnswersStore.js';
 
 const MAX_AGENT_STEPS = 8;
@@ -35,6 +56,28 @@ function sleep(ms) {
 
 function getChromeApi(overrideChrome) {
   return overrideChrome || (typeof globalThis.chrome !== 'undefined' ? globalThis.chrome : undefined);
+}
+
+export function mapAgentStageToTaskStatus(stage) {
+  switch (stage) {
+    case AGENT_STAGES.SUBMITTED:
+      return TASK_STATUSES.SUBMITTED;
+    case AGENT_STAGES.PAUSED:
+      return TASK_STATUSES.PAUSED;
+    case AGENT_STAGES.STOPPED:
+      return TASK_STATUSES.STOPPED;
+    case AGENT_STAGES.ERROR:
+    case AGENT_STAGES.UNSUPPORTED:
+      return TASK_STATUSES.FAILED;
+    case AGENT_STAGES.WAITING_FOR_LOGIN:
+    case AGENT_STAGES.WAITING_FOR_CAPTCHA:
+    case AGENT_STAGES.WAITING_FOR_USER_INFO:
+    case AGENT_STAGES.READY_FOR_REVIEW:
+    case AGENT_STAGES.AWAITING_USER_SUBMISSION:
+      return TASK_STATUSES.WAITING;
+    default:
+      return TASK_STATUSES.RUNNING;
+  }
 }
 
 async function waitForTabReady(tabId, { chromeApi, timeoutMs = TAB_LOAD_TIMEOUT_MS } = {}) {
@@ -68,23 +111,103 @@ async function sendTabMessage(tabId, message, { chromeApi }) {
 }
 
 /**
- * Runs the REAL Autonomous AI Job Application Agent end-to-end:
- * 1. Opens official job URL in Chrome (or resumes existing tab).
- * 2. Extracts full job description & preserves context.
- * 3. Checks login walls, CAPTCHAs, and unsupported platforms (pauses cleanly).
+ * Checks a live tab for genuine submission confirmation evidence (read-only).
+ * Never treats a filled form or final review page as submitted.
+ */
+export async function checkSubmissionConfirmationOnTab(
+  { taskId, tabId, userId = '' },
+  deps = {}
+) {
+  const chromeApi = getChromeApi(deps.chromeApi);
+  const sendMessageFn = deps.sendTabMessage || ((tid, msg) => sendTabMessage(tid, msg, { chromeApi }));
+  const upsertTaskFn = deps.upsertTask || ((t) => upsertTask(t, { chromeApi, syncBackend: Boolean(deps.syncBackend) }));
+  const getTaskFn = deps.getTask || ((id) => getTask(id, { chromeApi }));
+
+  if (!taskId || !Number.isInteger(tabId) || tabId <= 0) {
+    return { ok: false, confirmed: false };
+  }
+  const existing = await getTaskFn(taskId);
+  if (!existing || existing.status === TASK_STATUSES.SUBMITTED) {
+    return { ok: true, confirmed: Boolean(existing?.submissionEvidence?.confirmed), task: existing };
+  }
+
+  const res = await sendMessageFn(tabId, {
+    type: EXTENSION_MESSAGES.AGENT_DETECT_SUBMISSION,
+  });
+  if (!res?.ok || !res.confirmed) {
+    return { ok: true, confirmed: false, task: existing };
+  }
+
+  const confirmedAt = new Date().toISOString();
+  const updated = await upsertTaskFn({
+    taskId,
+    userId: userId || existing.userId || '',
+    tabId,
+    workflow: existing.workflow || TASK_WORKFLOWS.AUTO_APPLY,
+    status: TASK_STATUSES.SUBMITTED,
+    stage: AGENT_STAGES.SUBMITTED,
+    message: res.confirmationText
+      ? `Submission confirmed: ${res.confirmationText}`
+      : 'Submission confirmed.',
+    submissionEvidence: {
+      confirmed: true,
+      confirmationText: String(res.confirmationText || 'Submission confirmed').slice(0, 300),
+      confirmedAt,
+      url: String(res.url || existing.jobContext?.url || '').slice(0, 900),
+    },
+    progress: {
+      ...(existing.progress || {}),
+      submittedCount: Math.max(1, Number(existing.progress?.submittedCount) || 0),
+    },
+  });
+
+  if (existing.userId || userId) {
+    await saveApplicationRecord(
+      existing.userId || userId,
+      buildApplicationRecord({
+        userId: existing.userId || userId,
+        workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
+        url: res.url || existing.jobContext?.url || '',
+        companyName: existing.jobContext?.company || '',
+        jobTitle: existing.jobContext?.title || '',
+        location: existing.jobContext?.location || '',
+        status: APPLICATION_STATUS.SUBMITTED_BY_USER,
+        plan: [],
+        fillResults: [],
+      }),
+      { workflow: APPLICATION_WORKFLOWS.AUTO_APPLY, chromeApi }
+    ).catch(() => {});
+  }
+
+  return { ok: true, confirmed: true, task: updated };
+}
+
+/**
+ * Shared Application Execution Engine used by BOTH Assisted Apply & Autonomous Apply:
+ * 1. Reuses exact active tab (Assisted Apply) OR opens official job URL (Autonomous Apply).
+ * 2. Extracts full job description & preserves context across redirects/new tabs.
+ * 3. Checks login walls, CAPTCHAs, and unsupported platforms (pauses ONLY this task).
  * 4. Locates and clicks safe non-submit Apply entry buttons (never final Submit).
- * 5. Detects fields & fills using saved Profile, Resume, Answer Memory & grounded AI.
- * 6. Advances safe multi-step Next/Continue controls with strict loop prevention.
- * 7. Verifies actual DOM values and stops cleanly at Ready for Final Review.
+ * 5. Detects fields & fills using Personal Answer Library, Answer Memory, Resume Profile & AI.
+ * 6. Attempts verified resume upload (preserving job-specific resume isolation + manual fallback).
+ * 7. Advances safe multi-step Next/Continue controls with strict loop prevention.
+ * 8. Verifies actual DOM values and stops strictly before final Submit/Apply.
  */
 export async function runAutonomousApplication(
   {
     userId,
-    job,
+    job = {},
     existingSession = null,
+    existingTabId = null,
+    taskId = null,
+    parentTaskId = null,
+    mode = AUTO_APPLY_MODES.AUTONOMOUS,
+    portalId = '',
+    portalName = '',
     profile = null,
     resume = null,
     allowAiAnswers = false,
+    syncBackend = false,
     onProgress = () => {},
     shouldStop = () => false,
     getStopReason = () => AGENT_STAGES.STOPPED,
@@ -106,6 +229,7 @@ export async function runAutonomousApplication(
     return [...localList, ...remoteList];
   });
   const generateAiFn = deps.generateAiAnswers || generateApplicationAnswers;
+  const fetchLibraryFn = deps.loadPersonalLibrary || loadPersonalLibrarySafe;
   const reasonFn = deps.requestDecision || requestAgentDecision;
   const saveHistoryFn =
     deps.saveHistory ||
@@ -116,10 +240,30 @@ export async function runAutonomousApplication(
   const waitTabFn = deps.waitForTabReady || ((tid) => waitForTabReady(tid, { chromeApi }));
   const sleepFn = deps.sleepFn || sleep;
   const saveSessionFn = deps.saveSession || ((s) => saveAgentSession(s, { chromeApi }));
+  const uploadResumeFn =
+    deps.uploadResume === false
+      ? null
+      : deps.uploadResume ||
+        (deps.downloadOriginal || typeof chromeApi?.runtime?.id === 'string'
+          ? runContextResumeUpload
+          : null);
+  const upsertTaskFn =
+    deps.upsertTask ||
+    ((taskPatch) => upsertTask(taskPatch, { chromeApi, syncBackend }));
+
+  const resolvedTaskId = taskId || existingSession?.taskId || existingSession?.id || `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const resolvedMode = mode === AUTO_APPLY_MODES.ASSISTED || existingSession?.mode === AUTO_APPLY_MODES.ASSISTED
+    ? AUTO_APPLY_MODES.ASSISTED
+    : AUTO_APPLY_MODES.AUTONOMOUS;
 
   let session = existingSession
     ? {
         ...existingSession,
+        taskId: resolvedTaskId,
+        id: resolvedTaskId,
+        mode: resolvedMode,
+        portalId: portalId || existingSession.portalId || '',
+        portalName: portalName || existingSession.portalName || '',
         workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
         aiDecisions: Array.isArray(existingSession.aiDecisions) ? existingSession.aiDecisions : [],
         filledValues: Array.isArray(existingSession.filledValues) ? existingSession.filledValues : [],
@@ -127,7 +271,69 @@ export async function runAutonomousApplication(
           ? existingSession.actionSignatures
           : [],
       }
-    : createAgentSession({ userId, job });
+    : createAgentSession({
+        userId,
+        job,
+        tabId: Number.isInteger(existingTabId) ? existingTabId : null,
+        taskId: resolvedTaskId,
+        mode: resolvedMode,
+        portalId,
+      });
+
+  if (portalName) {
+    session.portalName = portalName;
+  }
+
+  acquireTaskLock(resolvedTaskId);
+
+  const emit = async (patch = {}) => {
+    session = { ...session, ...patch, taskId: resolvedTaskId, mode: resolvedMode };
+    await saveSessionFn(session);
+    const taskStatus = mapAgentStageToTaskStatus(session.stage);
+    await upsertTaskFn({
+      taskId: resolvedTaskId,
+      parentTaskId: parentTaskId || null,
+      userId: String(userId || session.userId || ''),
+      tabId: Number.isInteger(session.tabId) ? session.tabId : null,
+      workflow: TASK_WORKFLOWS.AUTO_APPLY,
+      mode: resolvedMode,
+      portalId: session.portalId || '',
+      portalName: session.portalName || portalName || session.adapterName || '',
+      status: taskStatus,
+      stage: session.stage,
+      message: session.message || '',
+      jobContext: {
+        jobId: session.job?.id || '',
+        title: session.job?.title || '',
+        company: session.job?.company || '',
+        location: session.job?.location || '',
+        url: session.currentUrl || session.job?.url || '',
+        jobDescription: session.job?.jobDescription || '',
+      },
+      progress: {
+        current: session.stepCount || 0,
+        total: Math.max(session.stepCount || 0, 1),
+        filledCount: session.filledTotal || 0,
+        stepsCompleted: session.completedSteps?.length || 0,
+        submittedCount: session.submissionEvidence?.confirmed ? 1 : 0,
+      },
+      pauseReason: session.pauseReason || '',
+      error: session.stage === AGENT_STAGES.ERROR ? session.message || '' : '',
+      aiDecisions: (session.aiDecisions || []).slice(-10),
+      manualItems: (session.manualItems || []).slice(-8),
+      recovery: {
+        stepFingerprint:
+          session.clickedNextFingerprints?.[session.clickedNextFingerprints.length - 1] || '',
+        entryHops: session.entryHops || 0,
+        lastUrl: session.currentUrl || session.job?.url || '',
+        actionSignatures: (session.actionSignatures || []).slice(-40),
+        clickedNextFingerprints: (session.clickedNextFingerprints || []).slice(-40),
+      },
+      submissionEvidence: session.submissionEvidence,
+    });
+    onProgress(session);
+    return session;
+  };
 
   const recordDecision = async (decision, stepFp = '') => {
     const entry = {
@@ -144,16 +350,13 @@ export async function runAutonomousApplication(
     return entry;
   };
 
-  const emit = async (patch = {}) => {
-    session = { ...session, ...patch };
-    await saveSessionFn(session);
-    onProgress(session);
-    return session;
-  };
-
   const checkCancelled = async () => {
-    if (!shouldStop()) return false;
-    const reason = getStopReason() === AGENT_STAGES.PAUSED ? AGENT_STAGES.PAUSED : AGENT_STAGES.STOPPED;
+    const registrySignal = getTaskStopSignal(resolvedTaskId);
+    if (!shouldStop() && !registrySignal) return false;
+    const reason =
+      registrySignal === 'paused' || getStopReason() === AGENT_STAGES.PAUSED
+        ? AGENT_STAGES.PAUSED
+        : AGENT_STAGES.STOPPED;
     await emit({
       stage: reason,
       message:
@@ -165,7 +368,7 @@ export async function runAutonomousApplication(
   };
 
   try {
-    // STEP 1 — Open official job page (or reuse active tab on resume)
+    // STEP 1 — Target exact active tab (Assisted Apply) OR open official job URL (Autonomous Apply)
     let tabId = session.tabId;
     if (!tabId) {
       if (!session.job.url || !/^https?:\/\//i.test(session.job.url)) {
@@ -184,7 +387,10 @@ export async function runAutonomousApplication(
           message: 'Autonomous browser control requires running Autofy as a Chrome extension.',
         });
       }
-      const createdTab = await chromeApi.tabs.create({ url: session.job.url, active: true });
+      const createdTab = await chromeApi.tabs.create({
+        url: session.job.url,
+        active: resolvedMode === AUTO_APPLY_MODES.ASSISTED,
+      });
       tabId = createdTab?.id || null;
       if (!tabId) {
         return emit({
@@ -198,16 +404,15 @@ export async function runAutonomousApplication(
 
     if (await checkCancelled()) return session;
 
-    // Fetch saved Answer Memory once for the entire run
     const answerMemories = await fetchMemoriesFn();
-    let capturedJd = false;
+    let capturedJd = Boolean(session.job?.jobDescription && session.job.jobDescription.length >= 100);
     const allResults = [];
 
     // Main loop across entry navigation + multi-step form pages
     while (session.stepCount < MAX_AGENT_STEPS) {
       if (await checkCancelled()) return session;
 
-      // STEP 2 — Extract complete job description once (preserve context across steps)
+      // STEP 2 — Extract complete job description once (preserve context across redirects/steps)
       if (!capturedJd) {
         await emit({
           stage: AGENT_STAGES.ANALYSING_JOB,
@@ -244,7 +449,10 @@ export async function runAutonomousApplication(
       if (!state?.ok) {
         return emit({
           stage: AGENT_STAGES.PAUSED,
-          message: state?.error || 'Could not inspect this tab. Grant site access or sign in, then click Resume.',
+          pauseReason: 'access_required',
+          message:
+            state?.error ||
+            'Could not inspect this tab. Grant site access or sign in, then click Resume.',
         });
       }
 
@@ -258,13 +466,16 @@ export async function runAutonomousApplication(
       if (state.isUnsupported) {
         return emit({
           stage: AGENT_STAGES.UNSUPPORTED,
-          message: state.unsupportedNote || 'This platform does not support automated applications. Complete it manually.',
+          message:
+            state.unsupportedNote ||
+            'This platform does not support automated applications. Complete it manually.',
         });
       }
 
       if (state.captchaDetected) {
         return emit({
           stage: AGENT_STAGES.WAITING_FOR_CAPTCHA,
+          pauseReason: 'captcha',
           message: 'CAPTCHA or anti-bot check detected. Complete it on the page, then click Resume.',
         });
       }
@@ -337,8 +548,10 @@ export async function runAutonomousApplication(
       if (!state.hasApplicationForm) {
         if (session.entryHops >= MAX_ENTRY_HOPS) {
           return emit({
-            stage: AGENT_STAGES.PAUSED,
-            message: 'Could not open the application form automatically. Open the form manually on the page, then click Resume.',
+            stage: AGENT_STAGES.WAITING_FOR_USER_INFO,
+            pauseReason: 'form_not_found',
+            message:
+              'Could not open the application form automatically. Open the form manually on the page, then click Resume.',
           });
         }
 
@@ -353,14 +566,16 @@ export async function runAutonomousApplication(
         if (!applyRes?.ok) {
           return emit({
             stage: AGENT_STAGES.PAUSED,
-            message: applyRes?.message || 'Open the application form manually on the page, then click Resume.',
+            pauseReason: applyRes?.reason || 'apply_not_found',
+            message:
+              applyRes?.message || 'Open the application form manually on the page, then click Resume.',
           });
         }
 
         await emit({ entryHops: session.entryHops + 1 });
 
         if (applyRes.action === 'navigate_url' && applyRes.targetUrl && chromeApi?.tabs?.update) {
-          await chromeApi.tabs.update(tabId, { url: applyRes.targetUrl, active: true });
+          await chromeApi.tabs.update(tabId, { url: applyRes.targetUrl, active: resolvedMode === AUTO_APPLY_MODES.ASSISTED });
           await waitTabFn(tabId);
         } else {
           await sleepFn(900);
@@ -369,21 +584,31 @@ export async function runAutonomousApplication(
         continue;
       }
 
-      // STEP 5 — Build autofill plan & fill current step
+      // STEP 5 — Build autofill plan using shared Personal Answer Library + Answer Memory + Profile
       const fields = Array.isArray(state.scan?.fields) ? state.scan.fields : [];
       const hasFileField = fields.some((f) => f.type === 'file');
       const stepFp = state.scan?.stepInfo?.stepFingerprint || `step_${session.stepCount + 1}`;
 
       await emit({
         stage: AGENT_STAGES.FILLING_DETAILS,
-        message: 'Filling personal details...',
+        message: 'Filling details from profile, Answer Memory & library...',
         requiresFileUpload: session.requiresFileUpload || hasFileField,
       });
+
+      const personalLibrary = await Promise.resolve()
+        .then(() => fetchLibraryFn())
+        .catch(() => null);
 
       let plan = buildAutofillPlan({
         fields,
         profile,
         answerMemories,
+        personalLibrary,
+        jobContext: {
+          jobTitle: session.job?.title || '',
+          companyName: session.job?.company || '',
+          jobDescription: session.job?.jobDescription || '',
+        },
         hasUploadedResume: Boolean(resume),
       });
 
@@ -430,6 +655,50 @@ export async function runAutonomousApplication(
         }
       }
 
+      // STEP 5b — Attempt verified resume upload (preserving job-specific resume isolation)
+      const manualNotes = [];
+      if (hasFileField && resume) {
+        const docFields = findDocumentFields(fields);
+        if (docFields.resumeUploadFields.length > 0 && uploadResumeFn) {
+          await emit({
+            stage: AGENT_STAGES.UPLOADING_RESUME,
+            message: 'Uploading resume...',
+          });
+          const jobCtxId = createJobContextId({
+            url: currentUrl,
+            jobTitle: session.job?.title || '',
+            companyName: session.job?.company || '',
+            tabId,
+          });
+          const uploadOutcome = await uploadResumeFn({
+            userId,
+            jobContextId: jobCtxId,
+            originalResume: resume,
+            targetTabId: tabId,
+            resumeUploadFields: docFields.resumeUploadFields,
+            downloadOriginal: deps.downloadOriginal || downloadResumeFile,
+            downloadJobSpecific: deps.downloadJobSpecific || downloadOptimizedResumePdf,
+            uploadFile: deps.uploadFile || uploadFileOnTab,
+          }).catch(() => null);
+
+          if (uploadOutcome?.verified) {
+            stepFilledSummary.push({
+              fieldId: 'resume_upload',
+              label: `Resume (${uploadOutcome.fileName})`,
+              verified: true,
+            });
+          } else {
+            manualNotes.push(
+              `Attach your saved resume (${resume.originalFileName || 'Resume.pdf'}) manually on the page.`
+            );
+          }
+        } else {
+          manualNotes.push(
+            'Attach your saved resume file manually on the page (if blocked by browser security).'
+          );
+        }
+      }
+
       // STEP 7 (per step) — Verify actual webpage state after filling
       await emit({
         stage: AGENT_STAGES.VERIFYING,
@@ -441,10 +710,6 @@ export async function runAutonomousApplication(
 
       const validationErrors = verifiedState?.validation?.invalidFields || [];
       const emptyRequired = verifiedState?.validation?.emptyRequired || [];
-      const manualNotes = [];
-      if (hasFileField) {
-        manualNotes.push('Attach your saved resume file manually on the page (Chrome blocks silent local file uploads).');
-      }
       if (emptyRequired.length > 0) {
         manualNotes.push(`Required fields still empty: ${emptyRequired.slice(0, 4).join(', ')}`);
       }
@@ -472,7 +737,7 @@ export async function runAutonomousApplication(
         verificationStatus: validationErrors.length > 0 ? 'validation_errors' : 'verified',
       });
 
-      // STEP 8 — Stop before final Submit/Apply control
+      // STEP 8 — Stop STRICTLY before final Submit/Apply control
       const activeControls = verifiedState?.controls || state.controls;
       const isFinalStep =
         Boolean(verifiedState?.isFinalReviewStep) ||
@@ -495,6 +760,7 @@ export async function runAutonomousApplication(
         );
         return emit({
           stage: AGENT_STAGES.READY_FOR_REVIEW,
+          pauseReason: 'awaiting_user_submission',
           verificationStatus: validationErrors.length > 0 ? 'needs_review' : 'verified',
           message:
             nextFilledTotal > 0
@@ -511,15 +777,17 @@ export async function runAutonomousApplication(
       ) {
         return emit({
           stage: AGENT_STAGES.READY_FOR_REVIEW,
+          pauseReason: 'awaiting_user_submission',
           message: 'Stopped to avoid repeating the same step. Review the page and continue manually.',
         });
       }
 
       if (validationErrors.length > 0) {
         return emit({
-          stage: AGENT_STAGES.READY_FOR_REVIEW,
+          stage: AGENT_STAGES.WAITING_FOR_USER_INFO,
+          pauseReason: 'validation_errors',
           verificationStatus: 'validation_errors',
-          message: `Paused for review — fix validation error(s) before continuing: ${validationErrors.slice(0, 3).join(', ')}.`,
+          message: `Waiting for review — fix validation error(s) before continuing: ${validationErrors.slice(0, 3).join(', ')}.`,
         });
       }
 
@@ -538,6 +806,7 @@ export async function runAutonomousApplication(
       if (!nextRes?.ok) {
         return emit({
           stage: AGENT_STAGES.READY_FOR_REVIEW,
+          pauseReason: 'awaiting_user_submission',
           message: nextRes?.message || 'Review this step and click Next manually.',
         });
       }
@@ -550,6 +819,7 @@ export async function runAutonomousApplication(
 
     return emit({
       stage: AGENT_STAGES.READY_FOR_REVIEW,
+      pauseReason: 'awaiting_user_submission',
       message: `Completed ${session.stepCount} steps (${session.filledTotal} fields verified). Review and submit manually.`,
     });
   } catch (error) {
@@ -557,5 +827,7 @@ export async function runAutonomousApplication(
       stage: AGENT_STAGES.ERROR,
       message: error?.message || 'An unexpected error occurred during automation.',
     });
+  } finally {
+    releaseTaskLock(resolvedTaskId);
   }
 }

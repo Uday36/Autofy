@@ -814,3 +814,175 @@ export async function deleteUserAccount(confirmText) {
   }
   return result;
 }
+
+// --- Personal Answer Library (independent reusable knowledge graph) ---
+
+export function fetchLibraryQuestions({ q = '', category = '', page = 1, limit = 50 } = {}) {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (category && category !== 'all') params.set('category', category);
+  if (page > 1) params.set('page', String(page));
+  params.set('limit', String(limit));
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_QUESTIONS}?${params.toString()}`, {
+    method: 'GET',
+    timeoutMs: 12000,
+  });
+}
+
+export function createLibraryQuestion(payload) {
+  return authenticatedRequestJson(API_PATHS.PERSONAL_LIBRARY_QUESTIONS, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 12000,
+  });
+}
+
+export function fetchLibraryQuestionDetail(id) {
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_QUESTIONS}/${encodeURIComponent(id)}`, {
+    method: 'GET',
+    timeoutMs: 12000,
+  });
+}
+
+export function updateLibraryQuestion(id, patch) {
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_QUESTIONS}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: patch,
+    timeoutMs: 12000,
+  });
+}
+
+export function deleteLibraryQuestion(id) {
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_QUESTIONS}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    timeoutMs: 12000,
+  });
+}
+
+export function fetchLibraryAnswers({ q = '', category = '', answerType = '', page = 1, limit = 50 } = {}) {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (category && category !== 'all') params.set('category', category);
+  if (answerType && answerType !== 'all') params.set('answerType', answerType);
+  if (page > 1) params.set('page', String(page));
+  params.set('limit', String(limit));
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_ANSWERS}?${params.toString()}`, {
+    method: 'GET',
+    timeoutMs: 12000,
+  });
+}
+
+export function createLibraryAnswer(payload) {
+  return authenticatedRequestJson(API_PATHS.PERSONAL_LIBRARY_ANSWERS, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 12000,
+  });
+}
+
+export function fetchLibraryAnswerDetail(id) {
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_ANSWERS}/${encodeURIComponent(id)}`, {
+    method: 'GET',
+    timeoutMs: 12000,
+  });
+}
+
+export function updateLibraryAnswer(id, patch) {
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_ANSWERS}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: patch,
+    timeoutMs: 12000,
+  });
+}
+
+export function deleteLibraryAnswer(id) {
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_ANSWERS}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    timeoutMs: 12000,
+  });
+}
+
+export function linkLibraryAnswer({ questionId, answerId, priority = 5, contextOverride = '' }) {
+  return authenticatedRequestJson(API_PATHS.PERSONAL_LIBRARY_LINKS, {
+    method: 'POST',
+    body: { questionId, answerId, priority, contextOverride },
+    timeoutMs: 12000,
+  });
+}
+
+export function updateLibraryLink(linkId, patch) {
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_LINKS}/${encodeURIComponent(linkId)}`, {
+    method: 'PUT',
+    body: patch,
+    timeoutMs: 12000,
+  });
+}
+
+export function unlinkLibraryAnswer(questionId, answerId) {
+  return authenticatedRequestJson(
+    `${API_PATHS.PERSONAL_LIBRARY_LINKS}/${encodeURIComponent(questionId)}/${encodeURIComponent(answerId)}`,
+    { method: 'DELETE', timeoutMs: 12000 }
+  );
+}
+
+export function fetchPersonalLibrarySnapshot() {
+  return authenticatedRequestJson(API_PATHS.PERSONAL_LIBRARY_SNAPSHOT, {
+    method: 'GET',
+    timeoutMs: 6000,
+  });
+}
+
+export function retrievePersonalLibraryAnswers({ questionText, role = '', industry = '', limit = 8 }) {
+  return authenticatedRequestJson(API_PATHS.PERSONAL_LIBRARY_RETRIEVE, {
+    method: 'POST',
+    body: { questionText, role, industry, limit },
+    timeoutMs: 6000,
+  });
+}
+
+export function seedInitialPersonalLibrary() {
+  return authenticatedRequestJson(API_PATHS.PERSONAL_LIBRARY_SEED, {
+    method: 'POST',
+    body: {},
+    timeoutMs: 25000,
+  });
+}
+
+// ==========================================
+// Automation Tasks (Multi-Tab Activity Sync)
+// ==========================================
+
+export function fetchBackendAutomationTasks({ workflow = '', status = '', limit = 50 } = {}) {
+  const params = new URLSearchParams();
+  if (workflow) params.set('workflow', workflow);
+  if (status) params.set('status', status);
+  params.set('limit', String(limit));
+  return authenticatedRequestJson(`${API_PATHS.AGENT_TASKS}?${params.toString()}`, {
+    method: 'GET',
+    timeoutMs: 10000,
+  });
+}
+
+export function upsertBackendAutomationTask(payload) {
+  return authenticatedRequestJson(API_PATHS.AGENT_TASKS, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 10000,
+  });
+}
+
+export function patchAutomationTaskStatus(taskId, patch) {
+  return authenticatedRequestJson(`${API_PATHS.AGENT_TASKS}/${encodeURIComponent(taskId)}`, {
+    method: 'PATCH',
+    body: patch,
+    timeoutMs: 10000,
+  });
+}
+
+export function stopAllBackendAutomationTasks() {
+  return authenticatedRequestJson(API_PATHS.AGENT_TASKS_STOP_ALL, {
+    method: 'POST',
+    body: {},
+    timeoutMs: 10000,
+  });
+}

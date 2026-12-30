@@ -3,7 +3,10 @@ import { selectAdapterForUrl } from './adapters/index.js';
 import {
   clickApplyEntryControl,
   clickSafeNextStepControl,
+  detectPortalConnectionState,
+  detectSubmissionConfirmation,
   inspectAgentPageState,
+  runPortalSearchOnPage,
 } from './agent/pageActions.js';
 import { extractJobsFromPortalPage } from './discovery/portalExtractor.js';
 import {
@@ -501,6 +504,36 @@ import { createProgressOverlay } from './ui/progressOverlay.js';
         doc: globalThis.document,
         win: globalThis.window,
         url: globalThis.location?.href || '',
+      });
+      sendResponse(outcome);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_DETECT_SUBMISSION) {
+      const outcome = detectSubmissionConfirmation({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+      });
+      sendResponse({ ok: true, ...outcome });
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.PORTAL_CHECK_STATUS) {
+      const outcome = detectPortalConnectionState({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+      });
+      sendResponse({ ok: true, ...outcome });
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.PORTAL_SEARCH_JOBS) {
+      const outcome = runPortalSearchOnPage({
+        query: message?.query || '',
+        doc: globalThis.document,
+        win: globalThis.window,
       });
       sendResponse(outcome);
       return false;

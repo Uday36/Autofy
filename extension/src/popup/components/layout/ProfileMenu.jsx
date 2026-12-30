@@ -39,6 +39,7 @@ export default function ProfileMenu({
 
   const items = [
     { label: 'My Profile', action: () => onNavigate('profile', { profileTab: 'profile' }) },
+    { label: 'Answer Library', action: () => onNavigate('library') },
     { label: 'Saved Answers', action: () => onNavigate('profile', { profileTab: 'answers' }) },
     { label: 'Resume', action: () => onNavigate('profile', { profileTab: 'resume' }) },
     { label: 'Application History', action: () => (onOpenHistory ? onOpenHistory() : onNavigate('fill', { homeFeature: 'fill' })) },

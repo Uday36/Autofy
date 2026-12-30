@@ -28,6 +28,29 @@ import {
   linkOpenerTabContext,
 } from '../services/jobContextStore.js';
 import {
+  checkSubmissionConfirmationOnTab,
+  runAutonomousApplication,
+} from '../services/agentOrchestrator.js';
+import { runMultiPortalAutonomousApply } from '../services/autonomousApplyRunner.js';
+import {
+  findActiveTaskForTab,
+  listTasks,
+  pauseTask,
+  recoverInterruptedTasks,
+  stopAllTasks,
+  stopTask,
+  upsertTask,
+} from '../services/taskRegistry.js';
+import {
+  fetchCurrentResume,
+  fetchProfile,
+} from '../services/api.js';
+import {
+  AUTO_APPLY_MODES,
+  TASK_STATUSES,
+  TASK_WORKFLOWS,
+} from '../../../shared/constants.js';
+import {
   getFillSession,
   handleTabStepTransition,
   listFillSessions,
@@ -43,6 +66,7 @@ function initializeServiceWorker() {
   configureTrustedStorageAccess();
   configureSidePanelBehavior();
   recoverInterruptedFillSessions().catch(() => {});
+  recoverInterruptedTasks().catch(() => {});
 }
 
 async function autoInspectNewTab(tabId, url) {
@@ -134,6 +158,23 @@ if (chrome.tabs?.onUpdated?.addListener) {
       }
       if (changeInfo.status === 'complete' && /^https?:\/\//i.test(nextUrl)) {
         autoInspectNewTab(tabId, nextUrl).catch(() => {});
+        // Passive read-only submission confirmation check for tabs awaiting user Submit.
+        findActiveTaskForTab(tabId)
+          .then((task) => {
+            if (
+              task &&
+              task.workflow === TASK_WORKFLOWS.AUTO_APPLY &&
+              task.status === TASK_STATUSES.WAITING &&
+              task.pauseReason === 'awaiting_user_submission'
+            ) {
+              checkSubmissionConfirmationOnTab({
+                taskId: task.taskId,
+                tabId,
+                userId: task.userId,
+              }, { syncBackend: true }).catch(() => {});
+            }
+          })
+          .catch(() => {});
       }
       broadcastTabContextChanged({
         changeKind: changeInfo.url ? 'url_changed' : 'reloaded',
@@ -159,6 +200,16 @@ if (chrome.tabs?.onRemoved?.addListener) {
     clearTabState(tabId).catch(() => {});
     clearJobContextForTab(tabId).catch(() => {});
     removeFillSession(tabId).catch(() => {});
+    findActiveTaskForTab(tabId)
+      .then((task) => {
+        if (task && (task.status === TASK_STATUSES.RUNNING || task.status === TASK_STATUSES.WAITING)) {
+          pauseTask(task.taskId, {
+            reason: 'Tab was closed. Open the job link again to resume.',
+            syncBackend: true,
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
     broadcastTabContextChanged({
       changeKind: 'removed',
       tabId,
@@ -320,6 +371,260 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_CLEAR) {
     removeFillSession(message?.tabId)
       .then(() => sendResponse({ ok: true }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  // =========================================================================
+  // Application-Wide Multitasking Task Coordinator (MV3 Service Worker)
+  // Tasks survive tab switches and side-panel closing.
+  // =========================================================================
+  if (message?.type === EXTENSION_MESSAGES.TASK_LIST) {
+    getStoredSession()
+      .then(async (session) => {
+        const userId = message.userId || session?.user?.id || session?.user?._id || '';
+        const [tasks, fillSessions] = await Promise.all([
+          listTasks({ userId, workflow: message.workflow || '', status: message.status || '' }),
+          listFillSessions(),
+        ]);
+        // Surface live Fill Application sessions read-only alongside task registry items
+        // without touching FillScreen.jsx!
+        const existingTabIds = new Set(
+          tasks.filter((t) => t.workflow === TASK_WORKFLOWS.FILL_APPLICATION && t.tabId).map((t) => t.tabId)
+        );
+        const mappedFills = fillSessions
+          .filter((fs) => !existingTabIds.has(fs.tabId))
+          .map((fs) => ({
+            taskId: fs.sessionId || `fill_${fs.tabId}`,
+            userId: fs.userId || userId,
+            tabId: fs.tabId,
+            workflow: TASK_WORKFLOWS.FILL_APPLICATION,
+            mode: '',
+            portalName: (() => {
+              try { return new URL(fs.url).hostname.replace(/^www\./i, ''); } catch { return ''; }
+            })(),
+            status:
+              fs.lifecycleState === 'filling' || fs.lifecycleState === 'continuing' || fs.lifecycleState === 'detecting_next'
+                ? TASK_STATUSES.RUNNING
+                : fs.lifecycleState === 'waiting_user_input' || fs.lifecycleState === 'waiting_transition'
+                  ? TASK_STATUSES.WAITING
+                  : fs.lifecycleState === 'completed'
+                    ? TASK_STATUSES.COMPLETED
+                    : fs.lifecycleState === 'failed'
+                      ? TASK_STATUSES.FAILED
+                      : TASK_STATUSES.PAUSED,
+            stage: fs.lifecycleState || 'ready_to_fill',
+            message: fs.error || (fs.stepCount > 0 ? `Step ${fs.stepCount} processed` : 'Fill Application active'),
+            jobContext: {
+              title: fs.jobContext?.jobTitle || fs.detection?.jobTitle || '',
+              company: fs.jobContext?.companyName || fs.detection?.companyName || '',
+              url: fs.url || '',
+            },
+            progress: {
+              current: fs.stepCount || 0,
+              total: Math.max(fs.stepCount || 0, 1),
+              filledCount: (fs.fillResults || []).filter((r) => r?.verified && r?.outcome === 'filled').length,
+              stepsCompleted: fs.stepCount || 0,
+            },
+            updatedAt: fs.updatedAt,
+            updatedAtMs: fs.updatedAtMs || Date.parse(fs.updatedAt || 0),
+          }));
+        const combined = [...tasks, ...mappedFills].sort(
+          (a, b) => Number(b.updatedAtMs || Date.parse(b.updatedAt || 0)) - Number(a.updatedAtMs || Date.parse(a.updatedAt || 0))
+        );
+        sendResponse({ ok: true, tasks: combined });
+      })
+      .catch(() => sendResponse({ ok: true, tasks: [] }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.TASK_START_ASSISTED) {
+    getStoredSession()
+      .then(async (session) => {
+        const userId = message.userId || session?.user?.id || session?.user?._id || '';
+        const targetTabId = Number.isInteger(message.tabId) ? message.tabId : null;
+        if (!targetTabId && !message.job?.url) {
+          sendResponse({ ok: false, error: 'Open a job page tab first.' });
+          return;
+        }
+        const [profileRes, resumeRes] = await Promise.all([
+          message.profile ? Promise.resolve({ ok: true, data: { profile: message.profile } }) : fetchProfile(),
+          message.resume ? Promise.resolve({ ok: true, data: { resume: message.resume } }) : fetchCurrentResume(),
+        ]);
+        const taskId = message.taskId || `assisted_${targetTabId || 'tab'}_${Date.now()}`;
+        sendResponse({ ok: true, taskId, started: true });
+        runAutonomousApplication({
+          userId,
+          taskId,
+          mode: AUTO_APPLY_MODES.ASSISTED,
+          existingTabId: targetTabId,
+          job: message.job || {},
+          profile: profileRes?.ok ? profileRes.data?.profile || null : null,
+          resume: resumeRes?.ok ? resumeRes.data?.resume || null : null,
+          allowAiAnswers: Boolean(message.allowAiAnswers),
+          syncBackend: true,
+        }).catch(() => {});
+      })
+      .catch(() => sendResponse({ ok: false, error: 'Could not start Assisted Apply.' }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.TASK_START_AUTONOMOUS) {
+    getStoredSession()
+      .then(async (session) => {
+        const userId = message.userId || session?.user?.id || session?.user?._id || '';
+        const portalIds = Array.isArray(message.selectedPortalIds) ? message.selectedPortalIds : [];
+        if (portalIds.length === 0 && !message.job?.url) {
+          sendResponse({ ok: false, error: 'Select at least one portal.' });
+          return;
+        }
+        const [profileRes, resumeRes] = await Promise.all([
+          message.profile ? Promise.resolve({ ok: true, data: { profile: message.profile } }) : fetchProfile(),
+          message.resume ? Promise.resolve({ ok: true, data: { resume: message.resume } }) : fetchCurrentResume(),
+        ]);
+        const profile = profileRes?.ok ? profileRes.data?.profile || null : null;
+        const resume = resumeRes?.ok ? resumeRes.data?.resume || null : null;
+
+        if (message.job?.url && portalIds.length === 0) {
+          const taskId = message.taskId || `auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          sendResponse({ ok: true, taskId, started: true });
+          runAutonomousApplication({
+            userId,
+            taskId,
+            mode: AUTO_APPLY_MODES.AUTONOMOUS,
+            job: message.job,
+            profile,
+            resume,
+            allowAiAnswers: Boolean(message.allowAiAnswers),
+            syncBackend: true,
+          }).catch(() => {});
+          return;
+        }
+
+        sendResponse({ ok: true, started: true });
+        runMultiPortalAutonomousApply({
+          userId,
+          selectedPortalIds: portalIds,
+          applicationLimit: message.unlimited ? null : message.applicationLimit,
+          unlimited: Boolean(message.unlimited),
+          profile,
+          resume,
+          allowAiAnswers: Boolean(message.allowAiAnswers),
+          syncBackend: true,
+        }).catch(() => {});
+      })
+      .catch(() => sendResponse({ ok: false, error: 'Could not start Autonomous Apply.' }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.TASK_PAUSE) {
+    pauseTask(message?.taskId, {
+      reason: message?.reason || 'Paused by user.',
+      syncBackend: true,
+    })
+      .then((task) => sendResponse({ ok: Boolean(task), task }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.TASK_STOP) {
+    const taskId = message?.taskId;
+    if (typeof taskId === 'string' && taskId.startsWith('fs_')) {
+      const tabNum = Number(taskId.split('_')[1]);
+      if (Number.isInteger(tabNum) && tabNum > 0) {
+        requestStopFillSession(tabNum)
+          .then((session) => sendResponse({ ok: true, session }))
+          .catch(() => sendResponse({ ok: false }));
+        return true;
+      }
+    }
+    stopTask(taskId, {
+      reason: message?.reason || 'Stopped by user.',
+      syncBackend: true,
+    })
+      .then((task) => sendResponse({ ok: Boolean(task), task }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.TASK_STOP_ALL) {
+    Promise.all([
+      stopAllTasks({ userId: message?.userId || '', syncBackend: true }),
+      listFillSessions().then((sessions) =>
+        Promise.all(
+          sessions
+            .filter((s) => ['filling', 'continuing', 'detecting_next', 'waiting_transition', 'waiting_user_input'].includes(s.lifecycleState))
+            .map((s) => requestStopFillSession(s.tabId))
+        )
+      ),
+    ])
+      .then(([res]) => sendResponse({ ok: true, stoppedCount: res.stoppedCount }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.TASK_RESUME) {
+    const taskId = message?.taskId;
+    listTasks({ includeAllUsers: true })
+      .then(async (tasks) => {
+        const task = tasks.find((t) => t.taskId === taskId);
+        if (!task) {
+          sendResponse({ ok: false, error: 'Task not found.' });
+          return;
+        }
+        const [profileRes, resumeRes] = await Promise.all([fetchProfile(), fetchCurrentResume()]);
+        sendResponse({ ok: true, resumed: true, taskId });
+        runAutonomousApplication({
+          userId: task.userId,
+          taskId: task.taskId,
+          parentTaskId: task.parentTaskId || null,
+          mode: task.mode || AUTO_APPLY_MODES.AUTONOMOUS,
+          portalId: task.portalId || '',
+          portalName: task.portalName || '',
+          existingTabId: task.tabId,
+          existingSession: {
+            id: task.taskId,
+            taskId: task.taskId,
+            userId: task.userId,
+            tabId: task.tabId,
+            mode: task.mode || AUTO_APPLY_MODES.AUTONOMOUS,
+            portalId: task.portalId || '',
+            portalName: task.portalName || '',
+            job: task.jobContext || {},
+            currentUrl: task.recovery?.lastUrl || task.jobContext?.url || '',
+            stepCount: task.progress?.stepsCompleted || 0,
+            entryHops: task.recovery?.entryHops || 0,
+            filledTotal: task.progress?.filledCount || 0,
+            clickedNextFingerprints: task.recovery?.clickedNextFingerprints || [],
+            actionSignatures: task.recovery?.actionSignatures || [],
+            completedSteps: [],
+            filledValues: [],
+            aiDecisions: task.aiDecisions || [],
+            manualItems: task.manualItems || [],
+          },
+          profile: profileRes?.ok ? profileRes.data?.profile || null : null,
+          resume: resumeRes?.ok ? resumeRes.data?.resume || null : null,
+          allowAiAnswers: true,
+          syncBackend: true,
+        }).catch(() => {});
+      })
+      .catch(() => sendResponse({ ok: false, error: 'Could not resume task.' }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.TASK_CHECK_SUBMISSION) {
+    checkSubmissionConfirmationOnTab(
+      { taskId: message?.taskId, tabId: message?.tabId, userId: message?.userId || '' },
+      { syncBackend: true }
+    )
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false, confirmed: false }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.TASK_REGISTER || message?.type === EXTENSION_MESSAGES.TASK_UPDATE) {
+    upsertTask(message?.task || {}, { syncBackend: Boolean(message?.syncBackend) })
+      .then((task) => sendResponse({ ok: Boolean(task), task }))
       .catch(() => sendResponse({ ok: false }));
     return true;
   }

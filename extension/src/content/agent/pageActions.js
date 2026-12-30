@@ -399,3 +399,151 @@ export function clickSafeNextStepControl({
 
   return { ok: false, reason: 'unclickable', message: 'Next button could not be clicked.' };
 }
+
+const SUBMISSION_CONFIRMATION_PATTERN =
+  /\b(thank\s+you\s+for\s+(?:applying|your\s+application|submitting)|your\s+application\s+(?:has\s+been|was)\s+(?:submitted|received|sent)|application\s+(?:submitted|received|complete[d]?)\s*(?:successfully|!|\.|$)|successfully\s+applied|we(?:'ve|\s+have)\s+received\s+your\s+application|confirmation\s+(?:id|number|code)|applied\s+successfully)\b/i;
+
+/**
+ * Strictly read-only detection of genuine submission confirmation evidence.
+ * NEVER treats a filled application form or review page as submitted.
+ */
+export function detectSubmissionConfirmation({
+  doc = globalThis.document,
+  win = globalThis.window,
+  url = globalThis.location?.href || '',
+} = {}) {
+  const headings = safeQueryAll(doc, 'h1, h2, h3, [role="heading"], [role="alert"], [role="status"]')
+    .filter((el) => isVisible(el, win))
+    .map((el) => cleanSafeText(el.textContent || '', 160))
+    .filter(Boolean);
+
+  for (const h of headings) {
+    if (SUBMISSION_CONFIRMATION_PATTERN.test(h)) {
+      return {
+        confirmed: true,
+        confirmationText: h,
+        url: String(url || '').slice(0, 900),
+      };
+    }
+  }
+
+  // Only inspect broader body text when NO active editable submit form remains on screen.
+  const controls = inspectNavigationControls(doc, win);
+  const passwordInputs = safeQueryAll(doc, 'input[type="password"]').filter((el) =>
+    isVisible(el, win)
+  );
+  if (!controls.hasSubmitControl && passwordInputs.length === 0) {
+    const bodyText = cleanSafeText(doc?.body?.textContent || '', 2400);
+    const match = bodyText.match(SUBMISSION_CONFIRMATION_PATTERN);
+    if (match?.[0]) {
+      return {
+        confirmed: true,
+        confirmationText: cleanSafeText(match[0], 160),
+        url: String(url || '').slice(0, 900),
+      };
+    }
+  }
+
+  return {
+    confirmed: false,
+    confirmationText: '',
+    url: String(url || '').slice(0, 900),
+  };
+}
+
+/**
+ * Honest check of portal connection/session state on the current page.
+ * Never extracts cookies, passwords, or session tokens.
+ */
+export function detectPortalConnectionState({
+  doc = globalThis.document,
+  win = globalThis.window,
+  url = globalThis.location?.href || '',
+} = {}) {
+  if (detectCaptchaOnPage(doc, win)) {
+    return { status: 'captcha_required', message: 'Complete verification check on the portal.' };
+  }
+  const login = detectLoginWallOnPage(doc, win);
+  if (login.loginRequired) {
+    return { status: 'login_required', message: login.reason || 'Sign in required.' };
+  }
+
+  // Positive signed-in cues (visible profile/account/logout controls)
+  const navText = safeQueryAll(doc, 'a, button, [role="button"]')
+    .slice(0, 80)
+    .filter((el) => isVisible(el, win))
+    .map((el) => getClickableText(el))
+    .join(' ');
+  if (/\b(logout|log\s*out|sign\s*out|my\s+profile|my\s+applications|account\s+settings|applied\s+jobs)\b/i.test(navText)) {
+    return { status: 'connected', message: 'Signed in in this Chrome session.' };
+  }
+
+  // Public job board reachable without login wall
+  return { status: 'ready', message: 'Accessible in Chrome.', url };
+}
+
+/**
+ * Uses the portal's visible search input semantically (never hardcoded to one CSS class).
+ */
+export function runPortalSearchOnPage({
+  query = '',
+  doc = globalThis.document,
+  win = globalThis.window,
+} = {}) {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) {
+    return { ok: false, reason: 'empty_query', message: 'No search query provided.' };
+  }
+
+  const inputs = safeQueryAll(
+    doc,
+    'input[type="search"], input[type="text"], input:not([type])'
+  ).filter((el) => {
+    if (!isVisible(el, win)) return false;
+    const hint = `${el.getAttribute?.('placeholder') || ''} ${el.getAttribute?.('aria-label') || ''} ${el.getAttribute?.('name') || ''}`;
+    return /\b(search|job|skill|role|title|keyword|designation|position)\b/i.test(hint);
+  });
+
+  const target = inputs[0];
+  if (!target) {
+    return { ok: false, reason: 'no_search_input', message: 'No search box found on this page.' };
+  }
+
+  try {
+    target.focus?.();
+    const proto = win?.HTMLInputElement?.prototype;
+    const nativeSetter = proto ? Object.getOwnPropertyDescriptor(proto, 'value')?.set : null;
+    if (nativeSetter) {
+      nativeSetter.call(target, cleanQuery);
+    } else {
+      target.value = cleanQuery;
+    }
+    target.dispatchEvent?.(new Event('input', { bubbles: true }));
+    target.dispatchEvent?.(new Event('change', { bubbles: true }));
+  } catch {
+    return { ok: false, reason: 'input_failed', message: 'Could not enter search query.' };
+  }
+
+  const searchBtn = safeQueryAll(doc, 'button[type="submit"], button, [role="button"]').find(
+    (btn) => {
+      if (!isVisible(btn, win)) return false;
+      const label = getClickableText(btn);
+      if (FINAL_SUBMIT_DENYLIST.test(label)) return false;
+      return /\b(search|find\s+jobs|go)\b/i.test(label);
+    }
+  );
+
+  if (searchBtn && typeof searchBtn.click === 'function') {
+    searchBtn.click();
+    return { ok: true, action: 'searched_button', query: cleanQuery };
+  }
+
+  try {
+    target.dispatchEvent?.(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    target.dispatchEvent?.(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+    target.form?.requestSubmit?.();
+  } catch {
+    // Best-effort Enter submission.
+  }
+  return { ok: true, action: 'searched_enter', query: cleanQuery };
+}

@@ -80,6 +80,10 @@ describe('Phase 12 account data export & permanent deletion', () => {
           OptimizedModel: { find: () => fakeQuery([]) },
           CoverLetterModel: { find: () => fakeQuery([]) },
           AnswerMemoryModel: { find: () => fakeQuery([]) },
+          PersonalQuestionModel: { find: () => fakeQuery([]) },
+          PersonalAnswerModel: { find: () => fakeQuery([]) },
+          QuestionAnswerLinkModel: { find: () => fakeQuery([]) },
+          AutomationTaskModel: { find: () => fakeQuery([]) },
         }
       );
 
@@ -135,6 +139,10 @@ describe('Phase 12 account data export & permanent deletion', () => {
           OptimizedModel: makeDelModel('OptimizedResume'),
           CoverLetterModel: makeDelModel('CoverLetter'),
           AnswerMemoryModel: makeDelModel('AnswerMemory'),
+          PersonalQuestionModel: makeDelModel('PersonalQuestion'),
+          PersonalAnswerModel: makeDelModel('PersonalAnswer'),
+          QuestionAnswerLinkModel: makeDelModel('QuestionAnswerLink'),
+          AutomationTaskModel: makeDelModel('AutomationTask'),
           deleteFile: async (key) => {
             deletedFiles.push(key);
           },

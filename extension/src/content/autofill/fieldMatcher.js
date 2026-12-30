@@ -9,6 +9,7 @@ import {
   REPEATABLE_SECONDARY_INDEX_PATTERN,
 } from './autofillConstants.js';
 import { findBestSavedAnswerMatch, isBlockedFromLocalMemory } from '../../services/userAnswersStore.js';
+import { resolveFieldFromPersonalLibrary } from './personalLibraryResolver.js';
 import { buildProfileValueMap } from './valueResolver.js';
 import { arePhoneValuesEquivalent } from './phoneHelper.js';
 
@@ -373,6 +374,8 @@ export function buildAutofillPlan({
   fields = [],
   profile = null,
   answerMemories = [],
+  personalLibrary = null,
+  jobContext = {},
   hasUploadedResume = false,
   deferRepeatableSections = false,
 }) {
@@ -664,6 +667,80 @@ export function buildAutofillPlan({
         reason: 'Autofy does not guess employment, salary, work-auth, or demographic answers.',
       });
       continue;
+    }
+
+    // 3a. Shared Personal Answer Library lookup (approved, active, field-aware formatted answers).
+    // Strictly optional: skipped safely when library is null/empty or no confident match exists.
+    // Never runs on sensitive, legal, payment, password, or manual-only fields blocked above.
+    if (personalLibrary) {
+      const libHit = resolveFieldFromPersonalLibrary({
+        field,
+        librarySnapshot: personalLibrary,
+        jobContext,
+      });
+      if (libHit?.value) {
+        const currentValue = String(field.currentValue || '').trim();
+        const phoneEq =
+          currentValue && field.type === 'tel'
+            ? arePhoneValuesEquivalent(
+                currentValue,
+                libHit.value,
+                field.hasCountryCodeSibling
+                  ? { hasSibling: true, dialCode: field.detectedCountryCode || '' }
+                  : null
+              )
+            : null;
+
+        if (phoneEq?.countryMismatch) {
+          items.push({
+            fieldId: field.id,
+            label: field.label,
+            type: field.type,
+            category: field.category,
+            required: Boolean(field.required),
+            ...identityMeta,
+            status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+            proposedValue: '',
+            currentValue,
+            matchSource: 'personal_library',
+            confidence: 0,
+            approved: false,
+            allowOverwrite: false,
+            reason: phoneEq.reason,
+          });
+          continue;
+        }
+
+        const isSameVal =
+          currentValue &&
+          (currentValue.toLowerCase() === libHit.value.toLowerCase() || Boolean(phoneEq?.match));
+
+        items.push({
+          fieldId: field.id,
+          label: field.label,
+          type: field.type,
+          category: field.category,
+          required: Boolean(field.required),
+          ...identityMeta,
+          status: isSameVal
+            ? MATCH_STATUS.ALREADY_POPULATED
+            : currentValue
+              ? MATCH_STATUS.CONFLICT_EXISTING
+              : MATCH_STATUS.READY,
+          proposedValue: libHit.value,
+          currentValue,
+          matchSource: 'personal_library',
+          confidence: libHit.confidence,
+          approved: !currentValue,
+          allowOverwrite: false,
+          reason: isSameVal
+            ? 'Field already matches your Personal Answer Library.'
+            : currentValue
+              ? 'Already contains a different value. Approve explicitly to overwrite.'
+              : libHit.reason,
+        });
+        continue;
+      }
     }
 
     // 3b. Keep open-ended application questions strictly manual until AI Q&A opt-in is enabled.

@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AGENT_STAGES } from '../../../../../shared/constants.js';
+import {
+  AGENT_STAGES,
+  EXTENSION_MESSAGES,
+  TASK_STATUSES,
+} from '../../../../../shared/constants.js';
 import { BROWSER_DISCOVERY_PORTALS } from '../../../content/discovery/portalExtractor.js';
 import { runAutonomousApplication } from '../../../services/agentOrchestrator.js';
 import {
@@ -25,6 +29,14 @@ import {
   runBrowserDiscovery,
   saveBrowserDiscoveryState,
 } from '../../../services/browserDiscoveryAgent.js';
+import { getActivePageContext } from '../../../services/pageContext.js';
+import {
+  BUILT_IN_PORTALS,
+  addCustomPortal,
+  getAllPortals,
+  loadPortalStatuses,
+  removeCustomPortal,
+} from '../../../services/portalRegistry.js';
 import {
   getHiddenJobKeys,
   getSavedJobs,
@@ -47,6 +59,8 @@ import {
   IconSearch,
 } from '../ui/Icons.jsx';
 import AgentProgressCard from './AgentProgressCard.jsx';
+import CentralActivityPanel from './CentralActivityPanel.jsx';
+import PortalSelectionPanel from './PortalSelectionPanel.jsx';
 
 const FEED_TABS = [
   { id: 'for_you', label: 'For you' },
@@ -114,9 +128,222 @@ export default function AutoApplyScreen({
   const stopFlagRef = useRef(false);
   const stopReasonRef = useRef(AGENT_STAGES.STOPPED);
 
+  // Dual-mode Auto Apply & Multi-Task Activity state
+  const [showAutonomousPanel, setShowAutonomousPanel] = useState(false);
+  const [showActivityPanel, setShowActivityPanel] = useState(false);
+  const [allPortals, setAllPortals] = useState([...BUILT_IN_PORTALS]);
+  const [portalStatuses, setPortalStatuses] = useState({});
+  const [autonomousPortalIds, setAutonomousPortalIds] = useState(['naukri', 'unstop', 'internshala']);
+  const [applicationLimit, setApplicationLimit] = useState(10);
+  const [unlimitedMode, setUnlimitedMode] = useState(true);
+  const [startingAssisted, setStartingAssisted] = useState(false);
+  const [startingAutonomous, setStartingAutonomous] = useState(false);
+  const [tasks, setTasks] = useState([]);
+
   const [loadingJobs, setLoadingJobs] = useState(true);
   const [errorMessage, setErrorMessage] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
+
+  const refreshTasks = useCallback(async () => {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: EXTENSION_MESSAGES.TASK_LIST,
+        userId,
+      });
+      if (res?.ok && Array.isArray(res.tasks)) {
+        setTasks(res.tasks);
+      }
+    } catch {
+      // Service worker may be waking up.
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId) return undefined;
+    Promise.all([
+      getAllPortals(userId),
+      loadPortalStatuses(userId),
+    ]).then(([list, statuses]) => {
+      setAllPortals(list);
+      setPortalStatuses(statuses);
+    });
+    refreshTasks();
+
+    if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return undefined;
+    const onMsg = (msg) => {
+      if (msg?.type === EXTENSION_MESSAGES.TASK_UPDATED || msg?.type === EXTENSION_MESSAGES.FILL_SESSION_UPDATED) {
+        refreshTasks();
+      }
+    };
+    chrome.runtime.onMessage.addListener(onMsg);
+    return () => chrome.runtime.onMessage.removeListener(onMsg);
+  }, [userId, refreshTasks]);
+
+  const handleStartAssistedApply = async () => {
+    if (startingAssisted) return;
+    setStartingAssisted(true);
+    setErrorMessage('');
+    setInfoMessage('');
+    try {
+      const ctx = await getActivePageContext().catch(() => null);
+      if (!ctx || ctx.pageType !== 'web' || !Number.isInteger(ctx.tabId)) {
+        setErrorMessage('Open a job listing or application page in Chrome first.');
+        return;
+      }
+      if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+        setErrorMessage('Assisted Apply requires running Autofy as a Chrome extension.');
+        return;
+      }
+      const res = await chrome.runtime.sendMessage({
+        type: EXTENSION_MESSAGES.TASK_START_ASSISTED,
+        userId,
+        tabId: ctx.tabId,
+        job: { url: ctx.url || '' },
+        profile,
+        resume,
+        allowAiAnswers,
+      });
+      if (!res?.ok) {
+        setErrorMessage(res?.error || 'Could not start Assisted Apply.');
+        return;
+      }
+      setInfoMessage('Assisted Apply started on this tab. It will stop before final Submit.');
+      setShowActivityPanel(true);
+      refreshTasks();
+    } finally {
+      setStartingAssisted(false);
+    }
+  };
+
+  const handleStartMultiPortalAutonomous = async () => {
+    if (startingAutonomous || autonomousPortalIds.length === 0) return;
+    setStartingAutonomous(true);
+    setErrorMessage('');
+    setInfoMessage('');
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+        setErrorMessage('Autonomous Apply requires running Autofy as a Chrome extension.');
+        return;
+      }
+      const res = await chrome.runtime.sendMessage({
+        type: EXTENSION_MESSAGES.TASK_START_AUTONOMOUS,
+        userId,
+        selectedPortalIds: autonomousPortalIds,
+        applicationLimit: unlimitedMode ? null : applicationLimit,
+        unlimited: unlimitedMode,
+        profile,
+        resume,
+        allowAiAnswers,
+      });
+      if (!res?.ok) {
+        setErrorMessage(res?.error || 'Could not start Autonomous Apply.');
+        return;
+      }
+      setShowAutonomousPanel(false);
+      setShowActivityPanel(true);
+      setInfoMessage(
+        `Autonomous Apply started across ${autonomousPortalIds.length} portal${autonomousPortalIds.length === 1 ? '' : 's'} (${unlimitedMode ? 'Unlimited' : `Limit: ${applicationLimit}`}).`
+      );
+      refreshTasks();
+    } finally {
+      setStartingAutonomous(false);
+    }
+  };
+
+  const handleToggleAutonomousPortal = (portalId) => {
+    setAutonomousPortalIds((prev) =>
+      prev.includes(portalId) ? prev.filter((id) => id !== portalId) : [...prev, portalId]
+    );
+  };
+
+  const handleOpenPortalLogin = async (portal) => {
+    const target = portal?.loginUrl || portal?.homeUrl;
+    if (!target || typeof chrome === 'undefined' || !chrome.tabs?.create) return;
+    try {
+      await chrome.tabs.create({ url: target, active: true });
+      setInfoMessage(`Opened ${portal.name}. Sign in directly in Chrome — Autofy never asks for passwords.`);
+    } catch {
+      setErrorMessage(`Could not open ${portal.name}.`);
+    }
+  };
+
+  const handleAddCustomPortal = async ({ name, url }) => {
+    const res = await addCustomPortal(userId, { name, url });
+    if (res?.ok) {
+      const updated = await getAllPortals(userId);
+      setAllPortals(updated);
+      setAutonomousPortalIds((prev) => Array.from(new Set([...prev, res.portal.id])));
+      setInfoMessage(`Added ${res.portal.name}.`);
+    }
+    return res;
+  };
+
+  const handleRemoveCustomPortal = async (portalId) => {
+    await removeCustomPortal(userId, portalId);
+    const updated = await getAllPortals(userId);
+    setAllPortals(updated);
+    setAutonomousPortalIds((prev) => prev.filter((id) => id !== portalId));
+  };
+
+  const handlePauseTask = async (taskId) => {
+    await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_PAUSE, taskId }).catch(() => {});
+    refreshTasks();
+  };
+
+  const handleResumeTask = async (taskId) => {
+    await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_RESUME, taskId }).catch(() => {});
+    refreshTasks();
+  };
+
+  const handleStopTask = async (taskId) => {
+    await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_STOP, taskId }).catch(() => {});
+    refreshTasks();
+  };
+
+  const handleStopAllTasks = async () => {
+    stopReasonRef.current = AGENT_STAGES.STOPPED;
+    stopFlagRef.current = true;
+    await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_STOP_ALL, userId }).catch(() => {});
+    setInfoMessage('Stopped all active automation tasks. Task history is preserved.');
+    refreshTasks();
+  };
+
+  const handleCheckSubmission = async (task) => {
+    if (!task?.taskId || !Number.isInteger(task?.tabId)) return;
+    const res = await chrome.runtime?.sendMessage?.({
+      type: EXTENSION_MESSAGES.TASK_CHECK_SUBMISSION,
+      taskId: task.taskId,
+      tabId: task.tabId,
+      userId,
+    }).catch(() => null);
+    if (res?.confirmed) {
+      setInfoMessage('Submission confirmed from page evidence.');
+    } else {
+      setInfoMessage('No confirmation message detected yet. Click Submit on the page first.');
+    }
+    refreshTasks();
+  };
+
+  const handleFocusTaskTab = async (tabId) => {
+    if (!Number.isInteger(tabId) || !chrome?.tabs?.update) return;
+    try {
+      await chrome.tabs.update(tabId, { active: true });
+    } catch {
+      setErrorMessage('That tab is no longer open.');
+    }
+  };
+
+  const activeTaskCount = useMemo(
+    () =>
+      tasks.filter(
+        (t) =>
+          t.status === TASK_STATUSES.RUNNING ||
+          t.status === TASK_STATUSES.WAITING ||
+          t.status === TASK_STATUSES.PAUSED
+      ).length,
+    [tasks]
+  );
 
   const loadJobs = useCallback(
     async ({
@@ -556,6 +783,87 @@ export default function AutoApplyScreen({
         <Banner tone="success" message={infoMessage} onDismiss={() => setInfoMessage('')} />
       )}
 
+      {/* Dual-Mode Auto Apply Bar (LEFT: Assisted Apply | RIGHT: Autonomous Apply) */}
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          disabled={startingAssisted}
+          onClick={handleStartAssistedApply}
+          className="h-9 flex-1 rounded-[5px] border border-[#15453b] bg-white px-2.5 text-[11.5px] font-semibold text-[#15453b] transition hover:bg-[#edf6ef] disabled:opacity-50"
+        >
+          {startingAssisted ? 'Starting...' : 'Assisted Apply'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setShowAutonomousPanel((prev) => !prev);
+            setShowActivityPanel(false);
+          }}
+          aria-expanded={showAutonomousPanel}
+          className={`h-9 flex-1 rounded-[5px] px-2.5 text-[11.5px] font-semibold transition ${
+            showAutonomousPanel
+              ? 'bg-[#0e2f29] text-white'
+              : 'bg-[#15453b] text-white hover:bg-[#0f352d]'
+          }`}
+        >
+          Autonomous Apply
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setShowActivityPanel((prev) => !prev);
+            setShowAutonomousPanel(false);
+            refreshTasks();
+          }}
+          aria-expanded={showActivityPanel}
+          aria-label="Toggle task activity"
+          className={`flex h-9 shrink-0 items-center gap-1 rounded-[5px] border px-2 text-[11px] font-semibold transition ${
+            showActivityPanel || activeTaskCount > 0
+              ? 'border-[#15453b] bg-[#edf6ef] text-[#15453b]'
+              : 'border-[#d8d1c4] bg-white text-[#4c5652] hover:bg-[#faf8f4]'
+          }`}
+        >
+          <span>Tasks</span>
+          {activeTaskCount > 0 && (
+            <span className="rounded-full bg-[#15453b] px-1.5 py-[1px] text-[10px] leading-none text-white">
+              {activeTaskCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {showAutonomousPanel && (
+        <PortalSelectionPanel
+          portals={allPortals}
+          portalStatuses={portalStatuses}
+          selectedPortalIds={autonomousPortalIds}
+          applicationLimit={applicationLimit}
+          unlimited={unlimitedMode}
+          starting={startingAutonomous}
+          onTogglePortal={handleToggleAutonomousPortal}
+          onOpenPortalLogin={handleOpenPortalLogin}
+          onAddCustomPortal={handleAddCustomPortal}
+          onRemoveCustomPortal={handleRemoveCustomPortal}
+          onChangeLimit={setApplicationLimit}
+          onChangeUnlimited={setUnlimitedMode}
+          onStartAutonomous={handleStartMultiPortalAutonomous}
+          onClose={() => setShowAutonomousPanel(false)}
+        />
+      )}
+
+      {showActivityPanel && (
+        <CentralActivityPanel
+          tasks={tasks}
+          onPauseTask={handlePauseTask}
+          onResumeTask={handleResumeTask}
+          onStopTask={handleStopTask}
+          onStopAll={handleStopAllTasks}
+          onCheckSubmission={handleCheckSubmission}
+          onFocusTab={handleFocusTaskTab}
+          onClose={() => setShowActivityPanel(false)}
+        />
+      )}
+
       {/* Live Autonomous Agent Progress Card */}
       <AgentProgressCard
         session={agentSession}
@@ -563,6 +871,11 @@ export default function AutoApplyScreen({
         onPause={handlePause}
         onStop={handleStop}
         onResume={handleResume}
+        onCheckSubmission={
+          agentSession?.taskId && agentSession?.tabId
+            ? () => handleCheckSubmission({ taskId: agentSession.taskId, tabId: agentSession.tabId })
+            : undefined
+        }
         onOpenFillReview={() => onStartFillOnNewTab && onStartFillOnNewTab()}
         onDismiss={handleDismissSession}
       />

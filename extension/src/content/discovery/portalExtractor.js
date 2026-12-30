@@ -272,6 +272,39 @@ export function extractJobsFromPortalPage({
     }
   }
 
+  // Generic semantic fallback for user-added custom career pages and ATS boards.
+  if (extracted.length === 0 && !login.loginRequired) {
+    const jobLinks = Array.from(
+      doc?.querySelectorAll?.(
+        'a[href*="/job"], a[href*="/jobs/"], a[href*="/career"], a[href*="/position"], a[href*="/opening"], a[href*="greenhouse.io"], a[href*="lever.co"], a[href*="ashbyhq.com"], a[href*="myworkdayjobs.com"]'
+      ) || []
+    ).slice(0, 40);
+    const hostFallback = safeHost(url).replace(/^www\./i, '').split('.')[0] || 'Career page';
+    for (const linkEl of jobLinks) {
+      const title = cleanSafeText(linkEl?.textContent || linkEl?.getAttribute?.('aria-label') || '', 160);
+      const applyUrl = resolveHttpUrl(linkEl?.getAttribute?.('href') || '', url);
+      if (!title || title.length < 4 || title.length > 140 || !applyUrl) continue;
+      if (/^(jobs|careers|apply|view all|back|home|login|sign in)$/i.test(title)) continue;
+      if (seenUrls.has(applyUrl.toLowerCase())) continue;
+      seenUrls.add(applyUrl.toLowerCase());
+      extracted.push({
+        sourceId: resolvedId,
+        externalId: applyUrl,
+        title,
+        company: hostFallback.charAt(0).toUpperCase() + hostFallback.slice(1),
+        location: 'See listing',
+        workMode: inferWorkModeText(title),
+        jobType: '',
+        salary: '',
+        descriptionExcerpt: '',
+        postedAt: null,
+        closesAt: null,
+        applyUrl,
+        sourceUrl: url,
+      });
+    }
+  }
+
   // If login wall is visible and no public listings are accessible, pause for user login.
   if (extracted.length === 0 && login.loginRequired) {
     return {

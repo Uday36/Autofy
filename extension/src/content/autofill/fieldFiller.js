@@ -11,7 +11,7 @@ import { formatPhoneForElement, isPhoneField } from './phoneHelper.js';
 
 const SELECT_SYNONYM_GROUPS = [
   // Degrees
-  ['btech', 'b tech', 'bachelor of technology'],
+  ['btech', 'b tech', 'bachelor of technology', "bachelor's degree", 'bachelors degree', 'bachelor degree', 'undergraduate'],
   ['be', 'b e', 'bachelor of engineering'],
   ['bs', 'b s', 'bsc', 'b sc', 'bachelor of science'],
   ['ba', 'b a', 'bachelor of arts'],

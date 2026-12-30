@@ -48,6 +48,7 @@ import HomeScreen from './components/home/HomeScreen.jsx';
 import AppHeader from './components/layout/AppHeader.jsx';
 import BottomNav from './components/layout/BottomNav.jsx';
 import ProfileMenu from './components/layout/ProfileMenu.jsx';
+import PersonalLibraryScreen from './components/library/PersonalLibraryScreen.jsx';
 import ProfileHubScreen from './components/profile/ProfileHubScreen.jsx';
 import SettingsScreen from './components/settings/SettingsScreen.jsx';
 import Banner from './components/ui/Banner.jsx';
@@ -1093,6 +1094,12 @@ export default function App() {
               profile={summaryData.profile}
               initialJobDescription={pastedJd}
               onBack={goBack}
+              onUnauthorized={handleUnauthorized}
+              onClearGlobalBanners={clearGlobalBanners}
+            />
+          ) : activeView === 'library' ? (
+            <PersonalLibraryScreen
+              user={authState.user}
               onUnauthorized={handleUnauthorized}
               onClearGlobalBanners={clearGlobalBanners}
             />

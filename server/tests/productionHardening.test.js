@@ -287,6 +287,10 @@ describe('Priority 5 exportVersion, deletion ordering & empty dir cleanup', () =
           OptimizedModel: { find: () => createLeanQuery([]) },
           CoverLetterModel: { find: () => createLeanQuery([]) },
           AnswerMemoryModel: { find: () => createLeanQuery([]) },
+          PersonalQuestionModel: { find: () => createLeanQuery([]) },
+          PersonalAnswerModel: { find: () => createLeanQuery([]) },
+          QuestionAnswerLinkModel: { find: () => createLeanQuery([]) },
+          AutomationTaskModel: { find: () => createLeanQuery([]) },
         }
       );
       assert.equal(exported.exportVersion, '1.0');
@@ -321,6 +325,10 @@ describe('Priority 5 exportVersion, deletion ordering & empty dir cleanup', () =
           OptimizedModel: makeModel('optimized'),
           CoverLetterModel: makeModel('coverLetter'),
           AnswerMemoryModel: makeModel('answerMemory'),
+          PersonalQuestionModel: makeModel('personalQuestion'),
+          PersonalAnswerModel: makeModel('personalAnswer'),
+          QuestionAnswerLinkModel: makeModel('questionAnswerLink'),
+          AutomationTaskModel: makeModel('automationTask'),
           deleteFile: async () => {
             order.push('file');
             throw new Error('transient disk error must not undo completed DB delete');

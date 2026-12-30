@@ -1,10 +1,14 @@
 import mongoose from 'mongoose';
 import { AnswerMemory, toPublicAnswerMemory } from '../models/AnswerMemory.js';
+import { AutomationTask, toPublicAutomationTask } from '../models/AutomationTask.js';
 import { CoverLetter, toPublicCoverLetter } from '../models/CoverLetter.js';
 import { EmailOtp } from '../models/EmailOtp.js';
 import { JobAnalysis, toPublicJobAnalysis } from '../models/JobAnalysis.js';
 import { OptimizedResume, toPublicOptimizedResume } from '../models/OptimizedResume.js';
+import { PersonalAnswer, toPublicPersonalAnswer } from '../models/PersonalAnswer.js';
+import { PersonalQuestion, toPublicPersonalQuestion } from '../models/PersonalQuestion.js';
 import { ProfessionalProfile, toPublicProfile } from '../models/ProfessionalProfile.js';
+import { QuestionAnswerLink, toPublicQuestionAnswerLink } from '../models/QuestionAnswerLink.js';
 import { Resume, toPublicResume } from '../models/Resume.js';
 import { Session } from '../models/Session.js';
 import { User, toPublicUser } from '../models/User.js';
@@ -33,20 +37,39 @@ export async function exportUserData(
     OptimizedModel = OptimizedResume,
     CoverLetterModel = CoverLetter,
     AnswerMemoryModel = AnswerMemory,
+    PersonalQuestionModel = PersonalQuestion,
+    PersonalAnswerModel = PersonalAnswer,
+    QuestionAnswerLinkModel = QuestionAnswerLink,
+    AutomationTaskModel = AutomationTask,
   } = {}
 ) {
   assertDatabaseConnected();
 
-  const [userDoc, profileDoc, resumeDoc, analyses, optimizedResumes, coverLetters, answerMemories] =
-    await Promise.all([
-      UserModel.findById(userId).lean(),
-      ProfileModel.findOne({ userId }).lean(),
-      ResumeModel.findOne({ userId }).lean(),
-      AnalysisModel.find({ userId }).sort({ createdAt: -1 }).lean(),
-      OptimizedModel.find({ userId }).sort({ createdAt: -1 }).lean(),
-      CoverLetterModel.find({ userId }).sort({ createdAt: -1 }).lean(),
-      AnswerMemoryModel.find({ userId }).sort({ updatedAt: -1 }).lean(),
-    ]);
+  const [
+    userDoc,
+    profileDoc,
+    resumeDoc,
+    analyses,
+    optimizedResumes,
+    coverLetters,
+    answerMemories,
+    personalQuestions,
+    personalAnswers,
+    questionAnswerLinks,
+    automationTasks,
+  ] = await Promise.all([
+    UserModel.findById(userId).lean(),
+    ProfileModel.findOne({ userId }).lean(),
+    ResumeModel.findOne({ userId }).lean(),
+    AnalysisModel.find({ userId }).sort({ createdAt: -1 }).lean(),
+    OptimizedModel.find({ userId }).sort({ createdAt: -1 }).lean(),
+    CoverLetterModel.find({ userId }).sort({ createdAt: -1 }).lean(),
+    AnswerMemoryModel.find({ userId }).sort({ updatedAt: -1 }).lean(),
+    PersonalQuestionModel.find({ userId }).sort({ updatedAt: -1 }).lean(),
+    PersonalAnswerModel.find({ userId }).sort({ updatedAt: -1 }).lean(),
+    QuestionAnswerLinkModel.find({ userId }).lean(),
+    AutomationTaskModel.find({ userId }).sort({ lastActivityAt: -1 }).lean(),
+  ]);
 
   if (!userDoc) {
     throw new AppError(404, 'Account not found.', { code: 'USER_NOT_FOUND' });
@@ -63,6 +86,12 @@ export async function exportUserData(
     optimizedResumes: (optimizedResumes || []).map(toPublicOptimizedResume),
     coverLetters: (coverLetters || []).map(toPublicCoverLetter),
     answerMemories: (answerMemories || []).map(toPublicAnswerMemory),
+    personalAnswerLibrary: {
+      questions: (personalQuestions || []).map((q) => toPublicPersonalQuestion(q)),
+      answers: (personalAnswers || []).map((a) => toPublicPersonalAnswer(a)),
+      links: (questionAnswerLinks || []).map((l) => toPublicQuestionAnswerLink(l)),
+    },
+    automationTasks: (automationTasks || []).map((t) => toPublicAutomationTask(t)),
   };
 }
 
@@ -83,6 +112,10 @@ export async function deleteUserAccount(
     OptimizedModel = OptimizedResume,
     CoverLetterModel = CoverLetter,
     AnswerMemoryModel = AnswerMemory,
+    PersonalQuestionModel = PersonalQuestion,
+    PersonalAnswerModel = PersonalAnswer,
+    QuestionAnswerLinkModel = QuestionAnswerLink,
+    AutomationTaskModel = AutomationTask,
     deleteFile = deleteResumeFile,
   } = {}
 ) {
@@ -99,6 +132,10 @@ export async function deleteUserAccount(
   const storedFileKey = resumeDoc?.storedFileKey || null;
 
   await Promise.all([
+    AutomationTaskModel.deleteMany({ userId }),
+    QuestionAnswerLinkModel.deleteMany({ userId }),
+    PersonalQuestionModel.deleteMany({ userId }),
+    PersonalAnswerModel.deleteMany({ userId }),
     AnswerMemoryModel.deleteMany({ userId }),
     CoverLetterModel.deleteMany({ userId }),
     OptimizedModel.deleteMany({ userId }),
