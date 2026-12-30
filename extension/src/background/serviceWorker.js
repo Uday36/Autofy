@@ -31,9 +31,22 @@ import {
   checkSubmissionConfirmationOnTab,
   runAutonomousApplication,
 } from '../services/agentOrchestrator.js';
-import { runMultiPortalAutonomousApply } from '../services/autonomousApplyRunner.js';
+import { runMultiPortalAutonomousApply, runPortalAutonomousWorker } from '../services/autonomousApplyRunner.js';
+import { invalidatePersonalLibraryCache } from '../services/personalLibraryClient.js';
+import { getPreferences } from '../services/preferences.js';
+import { canAutoFillAiAnswers } from '../popup/utils/fillWorkflow.js';
+import {
+  AUTO_EMAIL_SEND_DELAY_MS,
+  executeQueueSendBatch,
+  loadAutoEmailState,
+  partitionEmailQueue,
+  saveAutoEmailState,
+} from '../popup/utils/emailHelpers.js';
+import { findPortalById, getAllPortals } from '../services/portalRegistry.js';
+import { deriveSearchFromProfile } from '../services/browserDiscoveryAgent.js';
 import {
   findActiveTaskForTab,
+  getTask,
   listTasks,
   pauseTask,
   recoverInterruptedTasks,
@@ -326,113 +339,119 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ ok: false, error: 'Valid tabId is required.' });
       return false;
     }
-    runBackgroundFillCycle({
-      tabId,
-      userId: message.userId || '',
-      url: message.url || '',
-      jobContext: message.jobContext || null,
-      jobContextId: message.jobContextId || null,
-      allowAiAnswers: Boolean(message.allowAiAnswers),
-      isContinuation: Boolean(message.isContinuation),
-    })
-      .then((res) => sendResponse(res))
+    getStoredSession()
+      .then((session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.' });
+          return null;
+        }
+        return runBackgroundFillCycle({
+          tabId,
+          userId,
+          url: message.url || '',
+          jobContext: message.jobContext || null,
+          jobContextId: message.jobContextId || null,
+          allowAiAnswers: Boolean(message.allowAiAnswers),
+          isContinuation: Boolean(message.isContinuation),
+        });
+      })
+      .then((res) => {
+        if (res !== null) sendResponse(res);
+      })
       .catch(() => sendResponse({ ok: false, error: 'Background fill session failed.' }));
     return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_GET) {
-    getFillSession(message?.tabId, { expectedUrl: message?.url || '' })
+    getStoredSession()
+      .then((session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        return getFillSession(message?.tabId, { expectedUrl: message?.url || '', userId });
+      })
       .then((session) => sendResponse({ ok: true, session }))
       .catch(() => sendResponse({ ok: false, session: null }));
     return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_LIST) {
-    listFillSessions()
+    getStoredSession()
+      .then((session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        return listFillSessions({ userId });
+      })
       .then((sessions) => sendResponse({ ok: true, sessions }))
       .catch(() => sendResponse({ ok: true, sessions: [] }));
     return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_STOP) {
-    requestStopFillSession(message?.tabId)
+    getStoredSession()
+      .then((session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        return requestStopFillSession(message?.tabId, { userId });
+      })
       .then((session) => sendResponse({ ok: true, session }))
       .catch(() => sendResponse({ ok: false }));
     return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_UPDATE) {
-    upsertFillSession(message?.tabId, message?.patch || {})
-      .then((session) => sendResponse({ ok: true, session }))
+    getStoredSession()
+      .then((session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401 });
+          return null;
+        }
+        return upsertFillSession(message?.tabId, { ...(message?.patch || {}), userId });
+      })
+      .then((session) => {
+        if (session !== null) sendResponse({ ok: true, session });
+      })
       .catch(() => sendResponse({ ok: false }));
     return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.FILL_SESSION_CLEAR) {
-    removeFillSession(message?.tabId)
-      .then(() => sendResponse({ ok: true }))
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401 });
+          return;
+        }
+        const existing = await getFillSession(message?.tabId, { userId });
+        if (existing) {
+          await removeFillSession(message?.tabId);
+        }
+        sendResponse({ ok: true });
+      })
       .catch(() => sendResponse({ ok: false }));
     return true;
   }
 
   // =========================================================================
-  // Application-Wide Multitasking Task Coordinator (MV3 Service Worker)
-  // Tasks survive tab switches and side-panel closing.
+  // Auto Apply Task Coordinator (MV3 Service Worker)
+  // STRICT FEATURE ISOLATION:
+  // - Manages ONLY `TASK_WORKFLOWS.AUTO_APPLY` tasks for the authenticated user.
+  // - NEVER aggregates, pauses, or stops Fill Application or Auto Email sessions.
+  // - Always respects live user AI consent preferences (`aiAnswersOptIn`).
   // =========================================================================
   if (message?.type === EXTENSION_MESSAGES.TASK_LIST) {
     getStoredSession()
       .then(async (session) => {
-        const userId = message.userId || session?.user?.id || session?.user?._id || '';
-        const [tasks, fillSessions] = await Promise.all([
-          listTasks({ userId, workflow: message.workflow || '', status: message.status || '' }),
-          listFillSessions(),
-        ]);
-        // Surface live Fill Application sessions read-only alongside task registry items
-        // without touching FillScreen.jsx!
-        const existingTabIds = new Set(
-          tasks.filter((t) => t.workflow === TASK_WORKFLOWS.FILL_APPLICATION && t.tabId).map((t) => t.tabId)
-        );
-        const mappedFills = fillSessions
-          .filter((fs) => !existingTabIds.has(fs.tabId))
-          .map((fs) => ({
-            taskId: fs.sessionId || `fill_${fs.tabId}`,
-            userId: fs.userId || userId,
-            tabId: fs.tabId,
-            workflow: TASK_WORKFLOWS.FILL_APPLICATION,
-            mode: '',
-            portalName: (() => {
-              try { return new URL(fs.url).hostname.replace(/^www\./i, ''); } catch { return ''; }
-            })(),
-            status:
-              fs.lifecycleState === 'filling' || fs.lifecycleState === 'continuing' || fs.lifecycleState === 'detecting_next'
-                ? TASK_STATUSES.RUNNING
-                : fs.lifecycleState === 'waiting_user_input' || fs.lifecycleState === 'waiting_transition'
-                  ? TASK_STATUSES.WAITING
-                  : fs.lifecycleState === 'completed'
-                    ? TASK_STATUSES.COMPLETED
-                    : fs.lifecycleState === 'failed'
-                      ? TASK_STATUSES.FAILED
-                      : TASK_STATUSES.PAUSED,
-            stage: fs.lifecycleState || 'ready_to_fill',
-            message: fs.error || (fs.stepCount > 0 ? `Step ${fs.stepCount} processed` : 'Fill Application active'),
-            jobContext: {
-              title: fs.jobContext?.jobTitle || fs.detection?.jobTitle || '',
-              company: fs.jobContext?.companyName || fs.detection?.companyName || '',
-              url: fs.url || '',
-            },
-            progress: {
-              current: fs.stepCount || 0,
-              total: Math.max(fs.stepCount || 0, 1),
-              filledCount: (fs.fillResults || []).filter((r) => r?.verified && r?.outcome === 'filled').length,
-              stepsCompleted: fs.stepCount || 0,
-            },
-            updatedAt: fs.updatedAt,
-            updatedAtMs: fs.updatedAtMs || Date.parse(fs.updatedAt || 0),
-          }));
-        const combined = [...tasks, ...mappedFills].sort(
-          (a, b) => Number(b.updatedAtMs || Date.parse(b.updatedAt || 0)) - Number(a.updatedAtMs || Date.parse(a.updatedAt || 0))
-        );
-        sendResponse({ ok: true, tasks: combined });
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.', tasks: [] });
+          return;
+        }
+        const tasks = await listTasks({
+          userId,
+          workflow: TASK_WORKFLOWS.AUTO_APPLY,
+          status: message.status || '',
+        });
+        sendResponse({ ok: true, tasks });
       })
       .catch(() => sendResponse({ ok: true, tasks: [] }));
     return true;
@@ -441,16 +460,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === EXTENSION_MESSAGES.TASK_START_ASSISTED) {
     getStoredSession()
       .then(async (session) => {
-        const userId = message.userId || session?.user?.id || session?.user?._id || '';
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.' });
+          return;
+        }
         const targetTabId = Number.isInteger(message.tabId) ? message.tabId : null;
         if (!targetTabId && !message.job?.url) {
           sendResponse({ ok: false, error: 'Open a job page tab first.' });
           return;
         }
-        const [profileRes, resumeRes] = await Promise.all([
+        const [profileRes, resumeRes, prefs] = await Promise.all([
           message.profile ? Promise.resolve({ ok: true, data: { profile: message.profile } }) : fetchProfile(),
           message.resume ? Promise.resolve({ ok: true, data: { resume: message.resume } }) : fetchCurrentResume(),
+          getPreferences({ userId }),
         ]);
+        if (profileRes?.status === 401 || resumeRes?.status === 401) {
+          sendResponse({ ok: false, status: 401, error: 'Your session expired. Please sign in again.' });
+          return;
+        }
+        const effectiveAllowAi = Boolean(message.allowAiAnswers) && canAutoFillAiAnswers(prefs);
         const taskId = message.taskId || `assisted_${targetTabId || 'tab'}_${Date.now()}`;
         sendResponse({ ok: true, taskId, started: true });
         runAutonomousApplication({
@@ -461,7 +490,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           job: message.job || {},
           profile: profileRes?.ok ? profileRes.data?.profile || null : null,
           resume: resumeRes?.ok ? resumeRes.data?.resume || null : null,
-          allowAiAnswers: Boolean(message.allowAiAnswers),
+          allowAiAnswers: effectiveAllowAi,
           syncBackend: true,
         }).catch(() => {});
       })
@@ -472,18 +501,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === EXTENSION_MESSAGES.TASK_START_AUTONOMOUS) {
     getStoredSession()
       .then(async (session) => {
-        const userId = message.userId || session?.user?.id || session?.user?._id || '';
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.' });
+          return;
+        }
         const portalIds = Array.isArray(message.selectedPortalIds) ? message.selectedPortalIds : [];
         if (portalIds.length === 0 && !message.job?.url) {
           sendResponse({ ok: false, error: 'Select at least one portal.' });
           return;
         }
-        const [profileRes, resumeRes] = await Promise.all([
+        const [profileRes, resumeRes, prefs] = await Promise.all([
           message.profile ? Promise.resolve({ ok: true, data: { profile: message.profile } }) : fetchProfile(),
           message.resume ? Promise.resolve({ ok: true, data: { resume: message.resume } }) : fetchCurrentResume(),
+          getPreferences({ userId }),
         ]);
+        if (profileRes?.status === 401 || resumeRes?.status === 401) {
+          sendResponse({ ok: false, status: 401, error: 'Your session expired. Please sign in again.' });
+          return;
+        }
         const profile = profileRes?.ok ? profileRes.data?.profile || null : null;
         const resume = resumeRes?.ok ? resumeRes.data?.resume || null : null;
+        const effectiveAllowAi = Boolean(message.allowAiAnswers) && canAutoFillAiAnswers(prefs);
 
         if (message.job?.url && portalIds.length === 0) {
           const taskId = message.taskId || `auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -495,7 +534,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             job: message.job,
             profile,
             resume,
-            allowAiAnswers: Boolean(message.allowAiAnswers),
+            allowAiAnswers: effectiveAllowAi,
             syncBackend: true,
           }).catch(() => {});
           return;
@@ -509,7 +548,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           unlimited: Boolean(message.unlimited),
           profile,
           resume,
-          allowAiAnswers: Boolean(message.allowAiAnswers),
+          allowAiAnswers: effectiveAllowAi,
           syncBackend: true,
         }).catch(() => {});
       })
@@ -518,64 +557,151 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === EXTENSION_MESSAGES.TASK_PAUSE) {
-    pauseTask(message?.taskId, {
-      reason: message?.reason || 'Paused by user.',
-      syncBackend: true,
-    })
-      .then((task) => sendResponse({ ok: Boolean(task), task }))
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.' });
+          return;
+        }
+        const existing = await getTask(message?.taskId, { userId });
+        if (!existing || existing.workflow !== TASK_WORKFLOWS.AUTO_APPLY) {
+          sendResponse({ ok: false, error: 'Auto Apply task not found.' });
+          return;
+        }
+        const task = await pauseTask(message.taskId, {
+          userId,
+          reason: message?.reason || 'Paused by user.',
+          syncBackend: true,
+        });
+        sendResponse({ ok: Boolean(task), task });
+      })
       .catch(() => sendResponse({ ok: false }));
     return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.TASK_STOP) {
-    const taskId = message?.taskId;
-    if (typeof taskId === 'string' && taskId.startsWith('fs_')) {
-      const tabNum = Number(taskId.split('_')[1]);
-      if (Number.isInteger(tabNum) && tabNum > 0) {
-        requestStopFillSession(tabNum)
-          .then((session) => sendResponse({ ok: true, session }))
-          .catch(() => sendResponse({ ok: false }));
-        return true;
-      }
-    }
-    stopTask(taskId, {
-      reason: message?.reason || 'Stopped by user.',
-      syncBackend: true,
-    })
-      .then((task) => sendResponse({ ok: Boolean(task), task }))
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.' });
+          return;
+        }
+        const existing = await getTask(message?.taskId, { userId });
+        if (!existing || existing.workflow !== TASK_WORKFLOWS.AUTO_APPLY) {
+          sendResponse({ ok: false, error: 'Auto Apply task not found.' });
+          return;
+        }
+        const task = await stopTask(message.taskId, {
+          userId,
+          reason: message?.reason || 'Stopped by user.',
+          syncBackend: true,
+        });
+        sendResponse({ ok: Boolean(task), task });
+      })
       .catch(() => sendResponse({ ok: false }));
     return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.TASK_STOP_ALL) {
-    Promise.all([
-      stopAllTasks({ userId: message?.userId || '', syncBackend: true }),
-      listFillSessions().then((sessions) =>
-        Promise.all(
-          sessions
-            .filter((s) => ['filling', 'continuing', 'detecting_next', 'waiting_transition', 'waiting_user_input'].includes(s.lifecycleState))
-            .map((s) => requestStopFillSession(s.tabId))
-        )
-      ),
-    ])
-      .then(([res]) => sendResponse({ ok: true, stoppedCount: res.stoppedCount }))
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.' });
+          return;
+        }
+        // Strictly stop ONLY this user's Auto Apply tasks — NEVER Fill Application or Auto Email!
+        const res = await stopAllTasks({
+          userId,
+          workflow: TASK_WORKFLOWS.AUTO_APPLY,
+          syncBackend: true,
+        });
+        sendResponse({ ok: true, stoppedCount: res.stoppedCount });
+      })
       .catch(() => sendResponse({ ok: false }));
     return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.TASK_RESUME) {
     const taskId = message?.taskId;
-    listTasks({ includeAllUsers: true })
-      .then(async (tasks) => {
-        const task = tasks.find((t) => t.taskId === taskId);
-        if (!task) {
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.' });
+          return;
+        }
+        const task = await getTask(taskId, { userId });
+        if (!task || task.workflow !== TASK_WORKFLOWS.AUTO_APPLY) {
           sendResponse({ ok: false, error: 'Task not found.' });
           return;
         }
-        const [profileRes, resumeRes] = await Promise.all([fetchProfile(), fetchCurrentResume()]);
-        sendResponse({ ok: true, resumed: true, taskId });
+        const [profileRes, resumeRes, prefs] = await Promise.all([
+          fetchProfile(),
+          fetchCurrentResume(),
+          getPreferences({ userId }),
+        ]);
+        if (profileRes?.status === 401 || resumeRes?.status === 401) {
+          sendResponse({ ok: false, status: 401, error: 'Your session expired. Please sign in again.' });
+          return;
+        }
+        const profile = profileRes?.ok ? profileRes.data?.profile || null : null;
+        const resume = resumeRes?.ok ? resumeRes.data?.resume || null : null;
+        // NEVER hardcode allowAiAnswers: true! Respect BOTH the live user opt-in and task setting.
+        const allowedAiNow = Boolean(task.allowAiAnswers) && canAutoFillAiAnswers(prefs);
+
+        // Route multi-portal parent tasks back to runMultiPortalAutonomousApply (never single-job!).
+        if (task.taskId.startsWith('auto_run_')) {
+          sendResponse({ ok: true, resumed: true, taskId, kind: 'multi_portal' });
+          runMultiPortalAutonomousApply({
+            userId,
+            selectedPortalIds: task.selectedPortalIds || [],
+            applicationLimit: task.progress?.unlimited ? null : task.progress?.targetLimit,
+            unlimited: Boolean(task.progress?.unlimited),
+            profile,
+            resume,
+            allowAiAnswers: allowedAiNow,
+            syncBackend: true,
+            existingParentTask: task,
+          }).catch(() => {});
+          return;
+        }
+
+        // Route individual portal worker tasks back to runPortalAutonomousWorker!
+        if (task.taskId.startsWith('portal_') && task.portalId) {
+          const portals = await getAllPortals(userId);
+          const portal = findPortalById(task.portalId, portals);
+          if (!portal) {
+            sendResponse({ ok: false, error: 'Portal configuration not found.' });
+            return;
+          }
+          const { query, location } = deriveSearchFromProfile(profile, resume);
+          const seenJobUrls = new Set(task.recovery?.processedJobUrls || []);
+          sendResponse({ ok: true, resumed: true, taskId, kind: 'portal_worker' });
+          runPortalAutonomousWorker({
+            parentTaskId: task.parentTaskId || task.taskId,
+            portal,
+            userId,
+            query,
+            location,
+            applicationLimit: task.progress?.unlimited ? null : task.progress?.targetLimit,
+            unlimited: Boolean(task.progress?.unlimited),
+            profile,
+            resume,
+            allowAiAnswers: allowedAiNow,
+            seenJobUrls,
+            sessionStartMs: Date.parse(task.createdAt || '') || Date.now(),
+            syncBackend: true,
+            existingPortalTask: task,
+          }).catch(() => {});
+          return;
+        }
+
+        sendResponse({ ok: true, resumed: true, taskId, kind: 'single_job' });
         runAutonomousApplication({
-          userId: task.userId,
+          userId,
           taskId: task.taskId,
           parentTaskId: task.parentTaskId || null,
           mode: task.mode || AUTO_APPLY_MODES.AUTONOMOUS,
@@ -585,7 +711,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           existingSession: {
             id: task.taskId,
             taskId: task.taskId,
-            userId: task.userId,
+            userId,
             tabId: task.tabId,
             mode: task.mode || AUTO_APPLY_MODES.AUTONOMOUS,
             portalId: task.portalId || '',
@@ -602,9 +728,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             aiDecisions: task.aiDecisions || [],
             manualItems: task.manualItems || [],
           },
-          profile: profileRes?.ok ? profileRes.data?.profile || null : null,
-          resume: resumeRes?.ok ? resumeRes.data?.resume || null : null,
-          allowAiAnswers: true,
+          profile,
+          resume,
+          allowAiAnswers: allowedAiNow,
           syncBackend: true,
         }).catch(() => {});
       })
@@ -613,18 +739,42 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message?.type === EXTENSION_MESSAGES.TASK_CHECK_SUBMISSION) {
-    checkSubmissionConfirmationOnTab(
-      { taskId: message?.taskId, tabId: message?.tabId, userId: message?.userId || '' },
-      { syncBackend: true }
-    )
-      .then((res) => sendResponse(res))
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, confirmed: false });
+          return;
+        }
+        const existing = await getTask(message?.taskId, { userId });
+        if (!existing || existing.workflow !== TASK_WORKFLOWS.AUTO_APPLY) {
+          sendResponse({ ok: false, confirmed: false });
+          return;
+        }
+        const res = await checkSubmissionConfirmationOnTab(
+          { taskId: existing.taskId, tabId: message?.tabId ?? existing.tabId, userId },
+          { syncBackend: true }
+        );
+        sendResponse(res);
+      })
       .catch(() => sendResponse({ ok: false, confirmed: false }));
     return true;
   }
 
   if (message?.type === EXTENSION_MESSAGES.TASK_REGISTER || message?.type === EXTENSION_MESSAGES.TASK_UPDATE) {
-    upsertTask(message?.task || {}, { syncBackend: Boolean(message?.syncBackend) })
-      .then((task) => sendResponse({ ok: Boolean(task), task }))
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401 });
+          return;
+        }
+        const task = await upsertTask(
+          { ...(message?.task || {}), userId },
+          { syncBackend: Boolean(message?.syncBackend) }
+        );
+        sendResponse({ ok: Boolean(task), task });
+      })
       .catch(() => sendResponse({ ok: false }));
     return true;
   }
@@ -749,6 +899,155 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === EXTENSION_MESSAGES.GMAIL_SEND_BATCH) {
+    // Independent Auto Email background batch runner — survives side-panel closing.
+    // Runs strictly AFTER explicit user click on "Send Email" / "Send All Emails (N)".
+    // Completely isolated from Fill Application and Auto Apply task registries.
+    if (!isTrustedExtensionSender(sender)) {
+      sendResponse({ ok: false, error: 'Email batch request was rejected.' });
+      return false;
+    }
+    const targetIds = Array.isArray(message?.targetIds) ? message.targetIds : [];
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.' });
+          return;
+        }
+        const saved = await loadAutoEmailState(userId);
+        const startQueue =
+          Array.isArray(message?.queue) && message.queue.length > 0
+            ? message.queue
+            : saved?.queue || [];
+        const sentKeyHistory = Array.isArray(message?.sentKeyHistory)
+          ? message.sentKeyHistory
+          : saved?.sentKeyHistory || [];
+        const startBatchSentCount =
+          Number.isInteger(message?.batchSentCount)
+            ? message.batchSentCount
+            : saved?.batchSentCount || 0;
+
+        if (!targetIds.length || !startQueue.length) {
+          sendResponse({ ok: false, error: 'No pending emails to send.' });
+          return;
+        }
+
+        const broadcastEmailUpdate = (payload) => {
+          try {
+            const p = chrome.runtime.sendMessage({
+              type: EXTENSION_MESSAGES.AUTO_EMAIL_UPDATED,
+              userId,
+              ...payload,
+            });
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {
+            // Side panel may be closed — state is safely persisted!
+          }
+        };
+
+        // Acknowledge immediately so closing the side panel never aborts the batch!
+        sendResponse({ ok: true, accepted: true, total: targetIds.length });
+
+        const serverStatus = await fetchGmailServerStatus();
+        const sendOneItem = async (item) => {
+          if (serverStatus?.ok) {
+            if (!serverStatus.data?.connected) {
+              return {
+                ok: false,
+                status: 403,
+                code: serverStatus.data?.needsReconnect ? 'GMAIL_RECONNECT_REQUIRED' : 'GMAIL_NOT_CONNECTED',
+                needsReauth: true,
+                error: 'Gmail is not connected yet. Click Connect Gmail once before sending.',
+              };
+            }
+            return sendGmailEmail({
+              recipientEmail: item.recipientEmail,
+              subject: item.subject,
+              body: item.body,
+              attachResume: Boolean(item.attachResume),
+              idempotencyKey: item.idempotencyKey,
+            });
+          }
+          const tokenRes = await requestGmailSendToken({ userId, allowInteractive: false });
+          if (!tokenRes.ok || !tokenRes.accessToken) {
+            return {
+              ok: false,
+              status: 403,
+              code: tokenRes.code || 'GMAIL_AUTH_FAILED',
+              needsReauth: Boolean(tokenRes.needsReauth),
+              error: tokenRes.error || 'Gmail authorization was not completed.',
+            };
+          }
+          return sendGmailEmail({
+            recipientEmail: item.recipientEmail,
+            subject: item.subject,
+            body: item.body,
+            gmailAccessToken: tokenRes.accessToken,
+            attachResume: Boolean(item.attachResume),
+            idempotencyKey: item.idempotencyKey,
+          });
+        };
+
+        const result = await executeQueueSendBatch({
+          queue: startQueue,
+          targetIds,
+          sentKeyHistory,
+          delayMs: AUTO_EMAIL_SEND_DELAY_MS,
+          sendOne: sendOneItem,
+          onProgress: (progress) => {
+            broadcastEmailUpdate({ sending: true, sendProgress: progress });
+          },
+          onItemUpdate: (nextQueue) => {
+            saveAutoEmailState(userId, {
+              ...(saved || {}),
+              queue: nextQueue,
+              batchSentCount: startBatchSentCount,
+              sentKeyHistory,
+              lastBatchSuccess: null,
+            }).catch(() => {});
+            broadcastEmailUpdate({ sending: true, queue: nextQueue });
+          },
+        });
+
+        const newlySentSet = new Set(result.newlySentIds);
+        const remainingQueue = result.queue.filter((item) => !newlySentSet.has(item.id));
+        const updatedSentCount = startBatchSentCount + result.newlySentIds.length;
+        const updatedKeyHistory = Array.from(
+          new Set([...sentKeyHistory, ...result.newlySentKeys])
+        ).slice(-100);
+        const allDone = remainingQueue.length === 0 && updatedSentCount > 0;
+        const successPayload = allDone ? { count: updatedSentCount, sentAt: Date.now() } : null;
+        const remPart = partitionEmailQueue(remainingQueue);
+
+        const nextState = {
+          ...(saved || {}),
+          queue: allDone ? [] : remainingQueue,
+          batchSentCount: allDone ? 0 : updatedSentCount,
+          sentKeyHistory: updatedKeyHistory,
+          lastBatchSuccess: successPayload,
+        };
+        await saveAutoEmailState(userId, nextState);
+        broadcastEmailUpdate({
+          sending: false,
+          sendProgress: null,
+          queue: nextState.queue,
+          batchSentCount: nextState.batchSentCount,
+          sentKeyHistory: updatedKeyHistory,
+          lastBatchSuccess: successPayload,
+          unauthorizedHit: result.unauthorizedHit,
+          unauthorizedError: result.unauthorizedError,
+          gmailAuthFailed: result.gmailAuthFailed,
+          gmailAuthError: result.gmailAuthError,
+          rateLimited: result.rateLimited,
+          remainingFailedCount: remPart.failed.length,
+          remainingUncertainCount: remPart.uncertain.length,
+        });
+      })
+      .catch(() => sendResponse({ ok: false, error: 'Could not start email send batch.' }));
+    return true;
+  }
+
   if (message?.type === EXTENSION_MESSAGES.GMAIL_SEND_EMAIL) {
     if (!isTrustedExtensionSender(sender)) {
       sendResponse({ ok: false, error: 'Email send request was rejected.' });
@@ -870,6 +1169,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message?.type === EXTENSION_MESSAGES.SIGN_OUT) {
     invalidateGmailToken();
+    invalidatePersonalLibraryCache();
     logoutCurrentSession()
       .then((result) => sendResponse(result))
       .catch(() =>

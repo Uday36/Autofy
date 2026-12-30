@@ -214,6 +214,7 @@ describe('Priority 11 — Card-free MongoDB GridFS private resume storage', () =
           PersonalAnswerModel: noopDelete(),
           QuestionAnswerLinkModel: noopDelete(),
           AutomationTaskModel: noopDelete(),
+          EmailSendRecordModel: noopDelete(),
           deleteFile: async (key) => deletedKeys.push(key),
         }
       );

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { TASK_STATUSES, TASK_WORKFLOWS } from '../../../../../shared/constants.js';
+import { TASK_STATUSES } from '../../../../../shared/constants.js';
 
 const STATUS_BADGE = {
   [TASK_STATUSES.RUNNING]: { label: 'Running', cls: 'bg-[#edf7f0] text-[#14532d]' },
@@ -11,10 +11,9 @@ const STATUS_BADGE = {
   [TASK_STATUSES.STOPPED]: { label: 'Stopped', cls: 'bg-[#f1ede2] text-[#5c6562]' },
 };
 
-const WORKFLOW_LABEL = {
-  [TASK_WORKFLOWS.FILL_APPLICATION]: 'Fill Application',
-  [TASK_WORKFLOWS.AUTO_EMAIL]: 'Auto Email',
-  [TASK_WORKFLOWS.AUTO_APPLY]: 'Auto Apply',
+const MODE_LABEL = {
+  assisted: 'Assisted Apply',
+  autonomous: 'Autonomous Apply',
 };
 
 function formatTimeAgo(iso) {
@@ -49,16 +48,16 @@ export default function CentralActivityPanel({
 
   return (
     <section
-      aria-label="Central task activity"
+      aria-label="Auto Apply tasks"
       className="space-y-2.5 rounded-[6px] border border-[#d8d1c4] bg-white p-3 shadow-[0_1px_3px_rgba(16,55,48,0.05)]"
     >
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="text-[12.5px] font-bold text-[#18221f]">
-            Activity & Tasks {tasks.length > 0 ? `(${tasks.length})` : ''}
+            Auto Apply Tasks {tasks.length > 0 ? `(${tasks.length})` : ''}
           </h3>
           <p className="text-[10.5px] text-[#5c6562]">
-            Concurrent tasks across Fill, Email, and Auto Apply tabs.
+            Independent Assisted & Autonomous Apply runs across tabs.
           </p>
         </div>
 
@@ -118,10 +117,10 @@ export default function CentralActivityPanel({
         <ul className="max-h-[280px] space-y-2 overflow-y-auto pr-0.5">
           {tasks.map((task) => {
             const badge = STATUS_BADGE[task.status] || STATUS_BADGE[TASK_STATUSES.PAUSED];
-            const wfLabel = WORKFLOW_LABEL[task.workflow] || 'Task';
+            const modeLabel = MODE_LABEL[task.mode] || 'Auto Apply';
             const titleLine = [task.jobContext?.title, task.jobContext?.company]
               .filter(Boolean)
-              .join(' · ') || task.portalName || wfLabel;
+              .join(' · ') || task.portalName || modeLabel;
             const isRunning = task.status === TASK_STATUSES.RUNNING;
             const isWaiting = task.status === TASK_STATUSES.WAITING;
             const isPaused = task.status === TASK_STATUSES.PAUSED;
@@ -137,8 +136,7 @@ export default function CentralActivityPanel({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1">
                       <span className="rounded bg-[#15453b]/10 px-1.5 py-[1px] text-[10px] font-semibold text-[#15453b]">
-                        {wfLabel}
-                        {task.mode ? ` · ${task.mode === 'assisted' ? 'Assisted' : 'Auto'}` : ''}
+                        {modeLabel}
                       </span>
                       <span className={`rounded-full px-1.5 py-[1px] text-[10px] font-semibold ${badge.cls}`}>
                         {badge.label}
@@ -204,7 +202,7 @@ export default function CentralActivityPanel({
                       </button>
                     )}
 
-                    {(isPaused || isWaiting) && onResumeTask && task.workflow === TASK_WORKFLOWS.AUTO_APPLY && (
+                    {(isPaused || isWaiting) && onResumeTask && (
                       <button
                         type="button"
                         onClick={() => onResumeTask(task.taskId)}

@@ -3,6 +3,7 @@ import { AnswerMemory, toPublicAnswerMemory } from '../models/AnswerMemory.js';
 import { AutomationTask, toPublicAutomationTask } from '../models/AutomationTask.js';
 import { CoverLetter, toPublicCoverLetter } from '../models/CoverLetter.js';
 import { EmailOtp } from '../models/EmailOtp.js';
+import { EmailSendRecord } from '../models/EmailSendRecord.js';
 import { JobAnalysis, toPublicJobAnalysis } from '../models/JobAnalysis.js';
 import { OptimizedResume, toPublicOptimizedResume } from '../models/OptimizedResume.js';
 import { PersonalAnswer, toPublicPersonalAnswer } from '../models/PersonalAnswer.js';
@@ -116,6 +117,7 @@ export async function deleteUserAccount(
     PersonalAnswerModel = PersonalAnswer,
     QuestionAnswerLinkModel = QuestionAnswerLink,
     AutomationTaskModel = AutomationTask,
+    EmailSendRecordModel = EmailSendRecord,
     deleteFile = deleteResumeFile,
   } = {}
 ) {
@@ -133,6 +135,7 @@ export async function deleteUserAccount(
 
   await Promise.all([
     AutomationTaskModel.deleteMany({ userId }),
+    EmailSendRecordModel.deleteMany({ userId }),
     QuestionAnswerLinkModel.deleteMany({ userId }),
     PersonalQuestionModel.deleteMany({ userId }),
     PersonalAnswerModel.deleteMany({ userId }),

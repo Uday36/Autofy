@@ -266,6 +266,7 @@ describe('Personal Answer Library — M:N Model, Ownership Isolation & Cleanup',
         PersonalAnswerModel: models.AnswerModel,
         QuestionAnswerLinkModel: models.LinkModel,
         AutomationTaskModel: { deleteMany: async () => ({}) },
+        EmailSendRecordModel: { deleteMany: async () => ({}) },
         deleteFile: async () => {},
       }
     );

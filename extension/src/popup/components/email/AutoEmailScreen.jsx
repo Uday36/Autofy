@@ -114,6 +114,48 @@ export default function AutoEmailScreen({
     };
   }, [userId]);
 
+  // Listen for independent Auto Email background batch progress & completion updates.
+  useEffect(() => {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return undefined;
+    const onMsg = (msg) => {
+      if (msg?.type !== EXTENSION_MESSAGES.AUTO_EMAIL_UPDATED) return;
+      if (userId && msg.userId && msg.userId !== userId) return;
+      if (Array.isArray(msg.queue)) setQueue(msg.queue);
+      if (msg.sending) {
+        setBusy('send');
+        if (msg.sendProgress) setSendProgress(msg.sendProgress);
+        return;
+      }
+      sendingRef.current = false;
+      setBusy(null);
+      setSendProgress(null);
+      if (Number.isInteger(msg.batchSentCount)) {
+        setBatchSentCount(msg.batchSentCount);
+        batchSentCountRef.current = msg.batchSentCount;
+      }
+      if (Array.isArray(msg.sentKeyHistory)) {
+        setSentKeyHistory(msg.sentKeyHistory);
+        sentKeyHistoryRef.current = msg.sentKeyHistory;
+      }
+      if (msg.lastBatchSuccess) {
+        setLastBatchSuccess(msg.lastBatchSuccess);
+        setExpandedIds([]);
+      }
+      if (msg.unauthorizedHit && onUnauthorized) {
+        onUnauthorized(msg.unauthorizedError);
+      } else if (msg.gmailAuthFailed) {
+        setGmailConnected(false);
+        setErrorMessage(msg.gmailAuthError || 'Gmail authorization expired. Reconnect Gmail.');
+      } else if (msg.rateLimited) {
+        setErrorMessage('Gmail rate limit reached. Retry remaining emails shortly.');
+      } else if (msg.remainingUncertainCount > 0 && msg.remainingFailedCount === 0) {
+        setErrorMessage('Some deliveries could not be confirmed. Check your Sent folder before retrying.');
+      }
+    };
+    chrome.runtime.onMessage.addListener(onMsg);
+    return () => chrome.runtime.onMessage.removeListener(onMsg);
+  }, [userId, onUnauthorized]);
+
   // Restore non-secret queue state across side panel close/reopen, refresh & navigation.
   useEffect(() => {
     let active = true;
@@ -484,6 +526,7 @@ export default function AutoEmailScreen({
     }
 
     sendingRef.current = true;
+    let delegatedToBackground = false;
     setBusy('send');
     setLastBatchSuccess(null);
     setSendProgress({ current: 1, total: targetIds.length, email: '', id: '' });
@@ -499,6 +542,29 @@ export default function AutoEmailScreen({
           return;
         }
         setGmailConnected(true);
+      }
+
+      // Delegate confirmed send batch to background service worker so closing the
+      // side panel mid-batch never aborts delivery. Keeps Auto Email strictly independent.
+      const batchAck = await chrome.runtime
+        .sendMessage({
+          type: EXTENSION_MESSAGES.GMAIL_SEND_BATCH,
+          queue: queueRef.current,
+          targetIds,
+          sentKeyHistory: sentKeyHistoryRef.current,
+          batchSentCount: batchSentCountRef.current,
+        })
+        .catch(() => null);
+      if (batchAck?.ok && batchAck.accepted) {
+        delegatedToBackground = true;
+        return;
+      }
+      if (batchAck?.status === 401 && onUnauthorized) {
+        sendingRef.current = false;
+        setSendProgress(null);
+        setBusy(null);
+        onUnauthorized(batchAck.error);
+        return;
       }
 
       const result = await executeQueueSendBatch({
@@ -614,9 +680,11 @@ export default function AutoEmailScreen({
     } catch {
       setErrorMessage('Unable to reach Gmail right now. Check your Sent folder before retrying.');
     } finally {
-      sendingRef.current = false;
-      setSendProgress(null);
-      setBusy(null);
+      if (!delegatedToBackground) {
+        sendingRef.current = false;
+        setSendProgress(null);
+        setBusy(null);
+      }
     }
   };
 

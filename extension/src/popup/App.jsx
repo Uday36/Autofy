@@ -32,6 +32,7 @@ import {
 } from '../services/jobContextStore.js';
 import { getActivePageContext } from '../services/pageContext.js';
 import { requestSiteAccessPermission } from '../services/permissions.js';
+import { invalidatePersonalLibraryCache } from '../services/personalLibraryClient.js';
 import {
   closeAssistantWindow,
   isRunningInSidePanel,
@@ -129,6 +130,7 @@ export default function App() {
   }, []);
 
   const handleUnauthorized = useCallback((message) => {
+    invalidatePersonalLibraryCache();
     setAuthState({ loading: false, authenticated: false, user: null });
     setActiveView('fill');
     setHomeFeature(null);
@@ -175,8 +177,13 @@ export default function App() {
   useEffect(() => {
     loadSession();
     checkHealth();
-    getPreferences().then(setPreferences);
   }, [loadSession, checkHealth]);
+
+  useEffect(() => {
+    const uid = authState.user?.id || authState.user?._id || '';
+    invalidatePersonalLibraryCache();
+    getPreferences({ userId: uid }).then(setPreferences);
+  }, [authState.user?.id, authState.user?._id]);
 
   const openApplicationFound = useCallback(async ({ tabId, url, detection }) => {
     if (!isDetectedApplicationForm(detection)) return false;
@@ -620,16 +627,18 @@ export default function App() {
       safePartial.autofillMode = AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE;
     }
 
-    const updated = await savePreferences(safePartial);
+    const uid = authState.user?.id || authState.user?._id || '';
+    const updated = await savePreferences(safePartial, { userId: uid });
     setPreferences(updated);
   };
 
   const handleAcceptConsent = async () => {
+    const uid = authState.user?.id || authState.user?._id || '';
     const updated = await savePreferences({
       autofillConsentGranted: true,
       autofillMode: AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS,
       aiAnswersOptIn: AI_ANSWERS_AVAILABLE,
-    });
+    }, { userId: uid });
     setPreferences(updated);
     setSuccessMessage(
       AI_ANSWERS_AVAILABLE
@@ -760,6 +769,7 @@ export default function App() {
 
     try {
       await logoutCurrentSession();
+      invalidatePersonalLibraryCache();
       setAuthState({
         loading: false,
         authenticated: false,

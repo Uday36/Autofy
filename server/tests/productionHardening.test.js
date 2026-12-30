@@ -329,6 +329,7 @@ describe('Priority 5 exportVersion, deletion ordering & empty dir cleanup', () =
           PersonalAnswerModel: makeModel('personalAnswer'),
           QuestionAnswerLinkModel: makeModel('questionAnswerLink'),
           AutomationTaskModel: makeModel('automationTask'),
+          EmailSendRecordModel: makeModel('emailSendRecord'),
           deleteFile: async () => {
             order.push('file');
             throw new Error('transient disk error must not undo completed DB delete');

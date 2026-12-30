@@ -172,7 +172,7 @@ export default function AutoApplyScreen({
 
     if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return undefined;
     const onMsg = (msg) => {
-      if (msg?.type === EXTENSION_MESSAGES.TASK_UPDATED || msg?.type === EXTENSION_MESSAGES.FILL_SESSION_UPDATED) {
+      if (msg?.type === EXTENSION_MESSAGES.TASK_UPDATED) {
         refreshTasks();
       }
     };
@@ -287,17 +287,21 @@ export default function AutoApplyScreen({
   };
 
   const handlePauseTask = async (taskId) => {
-    await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_PAUSE, taskId }).catch(() => {});
+    await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_PAUSE, taskId, userId }).catch(() => {});
     refreshTasks();
   };
 
   const handleResumeTask = async (taskId) => {
-    await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_RESUME, taskId }).catch(() => {});
+    const res = await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_RESUME, taskId, userId }).catch(() => null);
+    if (res?.status === 401 && onUnauthorized) {
+      onUnauthorized(res.error);
+      return;
+    }
     refreshTasks();
   };
 
   const handleStopTask = async (taskId) => {
-    await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_STOP, taskId }).catch(() => {});
+    await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_STOP, taskId, userId }).catch(() => {});
     refreshTasks();
   };
 
@@ -305,7 +309,7 @@ export default function AutoApplyScreen({
     stopReasonRef.current = AGENT_STAGES.STOPPED;
     stopFlagRef.current = true;
     await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_STOP_ALL, userId }).catch(() => {});
-    setInfoMessage('Stopped all active automation tasks. Task history is preserved.');
+    setInfoMessage('Stopped all active Auto Apply tasks. Task history is preserved.');
     refreshTasks();
   };
 
@@ -517,10 +521,57 @@ export default function AutoApplyScreen({
       return;
     }
 
-    stopFlagRef.current = false;
-    stopReasonRef.current = AGENT_STAGES.STOPPED;
     setErrorMessage('');
     setInfoMessage('');
+
+    // Prefer durable MV3 service worker execution so closing the side panel or switching
+    // tabs never kills an accepted Auto Apply task!
+    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      if (existingSession?.taskId) {
+        const res = await chrome.runtime
+          .sendMessage({
+            type: EXTENSION_MESSAGES.TASK_RESUME,
+            taskId: existingSession.taskId,
+            userId,
+          })
+          .catch(() => null);
+        if (res?.status === 401 && onUnauthorized) {
+          onUnauthorized(res.error);
+          return;
+        }
+        if (res?.ok) {
+          setShowActivityPanel(true);
+          refreshTasks();
+          return;
+        }
+      } else {
+        const res = await chrome.runtime
+          .sendMessage({
+            type: EXTENSION_MESSAGES.TASK_START_AUTONOMOUS,
+            userId,
+            selectedPortalIds: [],
+            job,
+            profile,
+            resume,
+            allowAiAnswers,
+          })
+          .catch(() => null);
+        if (res?.status === 401 && onUnauthorized) {
+          onUnauthorized(res.error);
+          return;
+        }
+        if (res?.ok) {
+          setAppliedUrls((prev) => new Set([...prev, String(job.url || '').toLowerCase()]));
+          setShowActivityPanel(true);
+          setInfoMessage('Auto Apply started in background. It will stop before final Submit.');
+          refreshTasks();
+          return;
+        }
+      }
+    }
+
+    stopFlagRef.current = false;
+    stopReasonRef.current = AGENT_STAGES.STOPPED;
     setAgentRunning(true);
 
     if (!existingSession && userId) {

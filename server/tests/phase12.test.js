@@ -143,6 +143,7 @@ describe('Phase 12 account data export & permanent deletion', () => {
           PersonalAnswerModel: makeDelModel('PersonalAnswer'),
           QuestionAnswerLinkModel: makeDelModel('QuestionAnswerLink'),
           AutomationTaskModel: makeDelModel('AutomationTask'),
+          EmailSendRecordModel: makeDelModel('EmailSendRecord'),
           deleteFile: async (key) => {
             deletedFiles.push(key);
           },

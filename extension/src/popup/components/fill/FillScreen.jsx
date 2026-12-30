@@ -214,7 +214,7 @@ export default function FillScreen({
   useEffect(() => {
     refreshSavedMemories();
     if (userId) {
-      loadPersonalLibrarySafe().then((snap) => setPersonalLibrary(snap));
+      loadPersonalLibrarySafe({ userId }).then((snap) => setPersonalLibrary(snap));
     } else {
       setPersonalLibrary(null);
     }
@@ -868,6 +868,14 @@ export default function FillScreen({
       const planRes = await prepareAutofillPlan({
         fields: detection.fields,
         hasUploadedResume: hasResume,
+        userId,
+        answerMemories: savedMemories,
+        personalLibrary: personalLibrary || (await loadPersonalLibrarySafe({ userId })),
+        jobContext: {
+          jobTitle: jobMeta?.jobTitle || detection?.jobTitle || selectedJob?.title || '',
+          companyName: jobMeta?.companyName || detection?.companyName || selectedJob?.company || '',
+          jobDescription: fillContext?.extractedJd || '',
+        },
       });
       if (!planRes.ok) {
         if (planRes.status === 401 && onUnauthorized) {
@@ -1038,7 +1046,7 @@ export default function FillScreen({
         fields: currentDetection.fields || [],
         profile,
         answerMemories: savedMemories,
-        personalLibrary: personalLibrary || (await loadPersonalLibrarySafe()),
+        personalLibrary: personalLibrary || (await loadPersonalLibrarySafe({ userId })),
         jobContext: {
           jobTitle: jobMeta?.jobTitle || currentDetection?.jobTitle || selectedJob?.title || '',
           companyName: jobMeta?.companyName || currentDetection?.companyName || selectedJob?.company || '',
@@ -1151,6 +1159,78 @@ export default function FillScreen({
       const payload = buildDirectAutofillPayload(effectivePlan, {
         allowAiAnswers: aiAutoFillEnabled,
       });
+      // Delegate standard step execution to durable MV3 service worker when no cover letter
+      // field needs inline popup handling so closing the side panel never aborts step 1!
+      if (
+        !docFields.hasCoverLetterField &&
+        typeof chrome !== 'undefined' &&
+        chrome.runtime?.sendMessage
+      ) {
+        const bgStart = await chrome.runtime
+          .sendMessage({
+            type: EXTENSION_MESSAGES.FILL_SESSION_START,
+            tabId: targetTabId,
+            userId,
+            url: pageContext?.url || currentDetection?.stepInfo?.sanitizedUrl || '',
+            jobContext: {
+              jobTitle: jobMeta?.jobTitle || currentDetection?.jobTitle || selectedJob?.title || '',
+              companyName: jobMeta?.companyName || currentDetection?.companyName || selectedJob?.company || '',
+              location: jobMeta?.location || selectedJob?.location || '',
+              jobDescription: fillContext?.extractedJd || '',
+            },
+            jobContextId: activeJobContextId,
+            allowAiAnswers: aiAutoFillEnabled,
+            isContinuation: false,
+          })
+          .catch(() => null);
+
+        if (bgStart && !bgStart.busy) {
+          if (!bgStart.ok) {
+            if (activeTabIdRef.current === targetTabId) {
+              setErrorMessage(bgStart.error || 'Autofill failed.');
+            }
+            return;
+          }
+          const bgResults = Array.isArray(bgStart.results) ? bgStart.results : [];
+          const bgSummary = bgStart.summary || bgStart.session?.lastSummary || null;
+          if (mpSessionRef.current && stepKeyNow && activeTabIdRef.current === targetTabId) {
+            const updatedSession = recordStepFillOutcome(
+              mpSessionRef.current,
+              stepKeyNow,
+              bgResults,
+              { stoppedEarly: Boolean(bgSummary?.stoppedEarly) }
+            );
+            await commitSession(updatedSession);
+          }
+          if (activeTabIdRef.current === targetTabId) {
+            setTabLifecycleState(bgStart.session?.lifecycleState || null);
+            setFillResults(bgResults);
+            setLastSummary(bgSummary);
+            setRepeatableSummary(bgStart.repeatableSummary || bgStart.session?.repeatableSummary || null);
+            if (Array.isArray(bgStart.session?.docNotices) && bgStart.session.docNotices.length > 0) {
+              setInfoMessage(bgStart.session.docNotices.join(' '));
+            }
+            setLiveProgress(null);
+          }
+          const isFinalBg =
+            Boolean(currentDetection?.stepInfo?.hasSubmitControl) &&
+            !currentDetection?.stepInfo?.hasNextControl;
+          const bgStatus = bgSummary?.stoppedEarly
+            ? APPLICATION_STATUS.PAUSED
+            : bgResults.some((r) => r.outcome === 'failed_verification' || r.outcome === 'manual_action_required')
+              ? APPLICATION_STATUS.NEEDS_ATTENTION
+              : isFinalBg || bgResults.some((r) => r.verified)
+                ? APPLICATION_STATUS.READY_TO_REVIEW
+                : APPLICATION_STATUS.NEEDS_ATTENTION;
+          await recordHistorySnapshot({
+            planSnapshot: effectivePlan,
+            resultsSnapshot: bgResults,
+            status: bgStatus,
+          });
+          return;
+        }
+      }
+
       // Register background Fill session BEFORE execution so switching tabs or closing
       // the side panel mid-run never drops progress or multi-step continuation.
       if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {

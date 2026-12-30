@@ -471,6 +471,7 @@ describe('Priority 3 batch generation, AnswerMemory CRUD & ownership', () => {
           PersonalAnswerModel: noopDelete,
           QuestionAnswerLinkModel: noopDelete,
           AutomationTaskModel: noopDelete,
+          EmailSendRecordModel: noopDelete,
           deleteFile: async () => {},
         }
       );

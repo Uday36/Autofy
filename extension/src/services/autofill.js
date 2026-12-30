@@ -1,7 +1,9 @@
 import { EXTENSION_MESSAGES } from '../../../shared/constants.js';
 import { buildAutofillPlan } from '../content/autofill/fieldMatcher.js';
-import { fetchProfile } from './api.js';
+import { fetchAnswerMemories, fetchProfile } from './api.js';
 import { ensureContentScript } from './formDetection.js';
+import { loadPersonalLibrarySafe } from './personalLibraryClient.js';
+import { getLocalSavedAnswers } from './userAnswersStore.js';
 
 function getChromeApi() {
   return typeof globalThis.chrome !== 'undefined' ? globalThis.chrome : undefined;
@@ -11,8 +13,32 @@ function getChromeApi() {
  * Loads the authenticated user's latest saved profile from GET /api/profile
  * and builds an autofill review plan against the Phase 6 detected fields.
  */
-export async function prepareAutofillPlan({ fields = [], hasUploadedResume = false }) {
-  const profileResult = await fetchProfile();
+export async function prepareAutofillPlan({
+  fields = [],
+  hasUploadedResume = false,
+  userId = '',
+  answerMemories = null,
+  personalLibrary = undefined,
+  jobContext = {},
+}) {
+  const [profileResult, resolvedLibrary, resolvedMemories] = await Promise.all([
+    fetchProfile(),
+    personalLibrary !== undefined
+      ? Promise.resolve(personalLibrary)
+      : loadPersonalLibrarySafe({ userId }).catch(() => null),
+    Array.isArray(answerMemories)
+      ? Promise.resolve(answerMemories)
+      : Promise.all([
+          userId ? getLocalSavedAnswers(userId).catch(() => []) : Promise.resolve([]),
+          fetchAnswerMemories(100).catch(() => null),
+        ]).then(([localList, remoteRes]) => {
+          const remoteList =
+            remoteRes?.ok && Array.isArray(remoteRes.data?.items)
+              ? remoteRes.data.items
+              : [];
+          return [...remoteList, ...localList];
+        }),
+  ]);
   if (!profileResult.ok) {
     return {
       ok: false,
@@ -25,6 +51,9 @@ export async function prepareAutofillPlan({ fields = [], hasUploadedResume = fal
   const plan = buildAutofillPlan({
     fields,
     profile,
+    answerMemories: resolvedMemories,
+    personalLibrary: resolvedLibrary,
+    jobContext,
     hasUploadedResume,
   });
 

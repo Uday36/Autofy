@@ -123,11 +123,17 @@ export function isTabFillRunning(tabId) {
   return activeLocks.has(tabId);
 }
 
-export async function getFillSession(tabId, { expectedUrl = '', chromeApi = getChromeApi() } = {}) {
+export async function getFillSession(
+  tabId,
+  { expectedUrl = '', userId = '', chromeApi = getChromeApi() } = {}
+) {
   if (!Number.isInteger(tabId) || tabId <= 0) return null;
   const all = await readAllSessions(chromeApi);
   const session = all[String(tabId)] || null;
   if (!session) return null;
+  if (userId && session.userId && session.userId !== String(userId)) {
+    return null;
+  }
   if (expectedUrl) {
     const expectedOrigin = deriveOriginFromUrl(expectedUrl);
     if (expectedOrigin && session.origin && session.origin !== expectedOrigin) {
@@ -137,11 +143,11 @@ export async function getFillSession(tabId, { expectedUrl = '', chromeApi = getC
   return session;
 }
 
-export async function listFillSessions({ chromeApi = getChromeApi() } = {}) {
+export async function listFillSessions({ userId = '', chromeApi = getChromeApi() } = {}) {
   const all = await readAllSessions(chromeApi);
-  return Object.values(all).sort(
-    (a, b) => Number(b.updatedAtMs || 0) - Number(a.updatedAtMs || 0)
-  );
+  return Object.values(all)
+    .filter((s) => !userId || !s.userId || s.userId === String(userId))
+    .sort((a, b) => Number(b.updatedAtMs || 0) - Number(a.updatedAtMs || 0));
 }
 
 export async function upsertFillSession(
@@ -188,9 +194,25 @@ export async function upsertFillSession(
       }
     : prev;
 
+  const mergedFingerprints = Array.isArray(patch.processedStepFingerprints)
+    ? Array.from(
+        new Set([
+          ...(Array.isArray(base.processedStepFingerprints) ? base.processedStepFingerprints : []),
+          ...patch.processedStepFingerprints,
+        ])
+      ).slice(-30)
+    : Array.isArray(base.processedStepFingerprints)
+      ? base.processedStepFingerprints
+      : [];
+
   const next = {
     ...base,
     ...patch,
+    processedStepFingerprints: mergedFingerprints,
+    stepCount:
+      patch.stepCount !== undefined
+        ? Math.max(Number(base.stepCount) || 0, Number(patch.stepCount) || 0, mergedFingerprints.length)
+        : Math.max(Number(base.stepCount) || 0, mergedFingerprints.length),
     tabId,
     url: nextUrl,
     origin: nextOrigin,
@@ -244,11 +266,15 @@ export async function recoverInterruptedFillSessions({ chromeApi = getChromeApi(
   return { recovered };
 }
 
-export async function requestStopFillSession(tabId, { chromeApi = getChromeApi() } = {}) {
+export async function requestStopFillSession(
+  tabId,
+  { userId = '', chromeApi = getChromeApi() } = {}
+) {
   if (!Number.isInteger(tabId) || tabId <= 0) return null;
+  const existing = await getFillSession(tabId, { userId, chromeApi });
+  if (userId && !existing) return null;
   stopRequestedTabs.add(tabId);
   await stopAutofillOnTab(tabId).catch(() => {});
-  const existing = await getFillSession(tabId, { chromeApi });
   if (!existing) return null;
   return upsertFillSession(
     tabId,

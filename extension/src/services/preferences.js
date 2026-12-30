@@ -1,6 +1,7 @@
 import { AUTOFILL_MODES } from '../../../shared/constants.js';
 
-const PREFERENCES_KEY = 'autofy_ui_preferences';
+const LEGACY_PREFERENCES_KEY = 'autofy_ui_preferences';
+const PREFERENCES_KEY_PREFIX = 'autofy_ui_preferences:';
 
 const VALID_AUTOFILL_MODES = new Set(Object.values(AUTOFILL_MODES));
 
@@ -12,7 +13,7 @@ export const DEFAULT_PREFERENCES = Object.freeze({
   aiAnswersOptIn: false,
 });
 
-let memoryPreferences = { ...DEFAULT_PREFERENCES };
+const memoryPreferencesByKey = new Map();
 
 function getChromeApi(overrideChrome) {
   return overrideChrome || (typeof globalThis.chrome !== 'undefined' ? globalThis.chrome : undefined);
@@ -20,6 +21,11 @@ function getChromeApi(overrideChrome) {
 
 function hasChromeStorage(chromeApi) {
   return Boolean(chromeApi?.storage && chromeApi.storage.local);
+}
+
+function storageKeyFor(userId = '') {
+  const safe = String(userId || '').trim();
+  return safe ? `${PREFERENCES_KEY_PREFIX}${safe}` : LEGACY_PREFERENCES_KEY;
 }
 
 /**
@@ -46,32 +52,45 @@ export function normalizeAutofillPreferences(raw = {}) {
   };
 }
 
-export async function getPreferences({ chromeApi = getChromeApi() } = {}) {
+export async function getPreferences({ userId = '', chromeApi = getChromeApi() } = {}) {
+  const key = storageKeyFor(userId);
   if (!hasChromeStorage(chromeApi)) {
-    return normalizeAutofillPreferences(memoryPreferences);
+    const raw =
+      memoryPreferencesByKey.get(key) ||
+      (userId ? memoryPreferencesByKey.get(LEGACY_PREFERENCES_KEY) : null) ||
+      DEFAULT_PREFERENCES;
+    return normalizeAutofillPreferences(raw);
   }
 
   try {
-    const result = await chromeApi.storage.local.get(PREFERENCES_KEY);
+    const keysToRead = userId ? [key, LEGACY_PREFERENCES_KEY] : [LEGACY_PREFERENCES_KEY];
+    const result = await chromeApi.storage.local.get(keysToRead);
+    const stored = result?.[key] || (userId ? result?.[LEGACY_PREFERENCES_KEY] : null);
+    // Safe backward-compatible migration: copy legacy preferences once into user-scoped key
+    // without deleting legacy data immediately so existing consent is preserved.
+    if (userId && !result?.[key] && result?.[LEGACY_PREFERENCES_KEY]) {
+      chromeApi.storage.local.set({ [key]: result[LEGACY_PREFERENCES_KEY] }).catch(() => {});
+    }
     return normalizeAutofillPreferences({
       ...DEFAULT_PREFERENCES,
-      ...(result?.[PREFERENCES_KEY] || {}),
+      ...(stored || {}),
     });
   } catch {
     return { ...DEFAULT_PREFERENCES };
   }
 }
 
-export async function savePreferences(partial = {}, { chromeApi = getChromeApi() } = {}) {
-  const current = await getPreferences({ chromeApi });
+export async function savePreferences(partial = {}, { userId = '', chromeApi = getChromeApi() } = {}) {
+  const key = storageKeyFor(userId);
+  const current = await getPreferences({ userId, chromeApi });
   const next = normalizeAutofillPreferences({
     ...current,
     ...partial,
   });
 
-  memoryPreferences = next;
+  memoryPreferencesByKey.set(key, next);
   if (hasChromeStorage(chromeApi)) {
-    await chromeApi.storage.local.set({ [PREFERENCES_KEY]: next });
+    await chromeApi.storage.local.set({ [key]: next });
   }
   return next;
 }

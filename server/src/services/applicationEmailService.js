@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { RESUME_MIME_TYPES } from '../../../shared/constants.js';
+import { EmailSendRecord } from '../models/EmailSendRecord.js';
 import { ProfessionalProfile } from '../models/ProfessionalProfile.js';
 import { Resume } from '../models/Resume.js';
 import { AppError } from '../utils/appError.js';
@@ -210,8 +211,9 @@ function extractMetricsSet(text = '') {
 }
 
 const GMAIL_SEND_ENDPOINT = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
-const SEND_IDEMPOTENCY_TTL_MS = 5 * 60 * 1000;
-const recentSendMap = new Map(); // `${userId}:${idempotencyKey}` -> { status: 'in_flight'|'sent', expiresAt, result? }
+const SEND_IDEMPOTENCY_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const IN_FLIGHT_LEASE_MS = 2 * 60 * 1000;
+const recentSendMap = new Map(); // Fallback strictly for unit tests without active MongoDB db handle
 
 function pruneRecentSends(nowMs = Date.now()) {
   for (const [k, entry] of recentSendMap.entries()) {
@@ -506,6 +508,7 @@ export async function sendGmailEmail(
   },
   {
     ResumeModel = Resume,
+    SendRecordModel = EmailSendRecord,
     openStream = openResumeReadStream,
     fetchImpl = globalThis.fetch,
     resolveServerToken = getValidServerGmailAccessToken,
@@ -513,12 +516,56 @@ export async function sendGmailEmail(
 ) {
   assertDatabaseConnected();
 
-  const cleanKey = String(idempotencyKey || '').trim();
+  const cleanKey = String(idempotencyKey || '').trim().slice(0, 160);
   const cacheKey = cleanKey ? `${String(userId)}:${cleanKey}` : '';
   const nowMs = Date.now();
+  const usePersistentIdempotency = Boolean(
+    cleanKey &&
+      SendRecordModel &&
+      (SendRecordModel !== EmailSendRecord || Boolean(mongoose.connection.db))
+  );
   pruneRecentSends(nowMs);
 
-  if (cacheKey && recentSendMap.has(cacheKey)) {
+  // Persistent MongoDB idempotency survives Render restarts/cold starts and horizontal scaling.
+  if (usePersistentIdempotency) {
+    const existing = await SendRecordModel.findOne({ userId, idempotencyKey: cleanKey }).lean();
+    if (existing) {
+      if (existing.status === 'sent' && existing.messageId) {
+        return {
+          sent: true,
+          messageId: existing.messageId,
+          threadId: existing.threadId || null,
+          attachedResume: Boolean(existing.attachedResume),
+          fileName: existing.fileName || null,
+          sentAt: existing.sentAt ? new Date(existing.sentAt).toISOString() : new Date(nowMs).toISOString(),
+          duplicatePrevented: true,
+        };
+      }
+      if (
+        existing.status === 'in_flight' &&
+        existing.expiresAt &&
+        new Date(existing.expiresAt).getTime() > nowMs
+      ) {
+        throw new AppError(409, 'This email is already being sent. Please wait a moment.', {
+          code: 'DUPLICATE_SEND_IN_PROGRESS',
+        });
+      }
+    }
+    try {
+      await SendRecordModel.create({
+        userId,
+        idempotencyKey: cleanKey,
+        status: 'in_flight',
+        expiresAt: new Date(nowMs + IN_FLIGHT_LEASE_MS),
+      });
+    } catch (err) {
+      if (err?.code === 11000) {
+        throw new AppError(409, 'This email is already being sent. Please wait a moment.', {
+          code: 'DUPLICATE_SEND_IN_PROGRESS',
+        });
+      }
+    }
+  } else if (cacheKey && recentSendMap.has(cacheKey)) {
     const existing = recentSendMap.get(cacheKey);
     if (existing.status === 'sent' && existing.result) {
       return { ...existing.result, duplicatePrevented: true };
@@ -526,12 +573,10 @@ export async function sendGmailEmail(
     throw new AppError(409, 'This email is already being sent. Please wait a moment.', {
       code: 'DUPLICATE_SEND_IN_PROGRESS',
     });
-  }
-
-  if (cacheKey) {
+  } else if (cacheKey) {
     recentSendMap.set(cacheKey, {
       status: 'in_flight',
-      expiresAt: nowMs + SEND_IDEMPOTENCY_TTL_MS,
+      expiresAt: nowMs + IN_FLIGHT_LEASE_MS,
     });
   }
 
@@ -649,7 +694,22 @@ export async function sendGmailEmail(
       sentAt: new Date().toISOString(),
     };
 
-    if (cacheKey) {
+    if (usePersistentIdempotency) {
+      await SendRecordModel.updateOne(
+        { userId, idempotencyKey: cleanKey },
+        {
+          $set: {
+            status: 'sent',
+            messageId: result.messageId,
+            threadId: result.threadId,
+            attachedResume: result.attachedResume,
+            fileName: result.fileName,
+            sentAt: new Date(result.sentAt),
+            expiresAt: new Date(Date.now() + SEND_IDEMPOTENCY_TTL_MS),
+          },
+        }
+      ).catch(() => {});
+    } else if (cacheKey) {
       recentSendMap.set(cacheKey, {
         status: 'sent',
         expiresAt: Date.now() + SEND_IDEMPOTENCY_TTL_MS,
@@ -659,6 +719,12 @@ export async function sendGmailEmail(
 
     return result;
   } catch (error) {
+    const isAmbiguousDelivery =
+      error?.code === 'GMAIL_TIMEOUT' ||
+      error?.code === 'GMAIL_UNCONFIRMED_SEND';
+    if (usePersistentIdempotency && !isAmbiguousDelivery) {
+      await SendRecordModel.deleteOne({ userId, idempotencyKey: cleanKey, status: 'in_flight' }).catch(() => {});
+    }
     if (cacheKey && recentSendMap.get(cacheKey)?.status === 'in_flight') {
       recentSendMap.delete(cacheKey);
     }

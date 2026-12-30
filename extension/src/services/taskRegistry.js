@@ -16,9 +16,16 @@ const STALE_RUNNING_MS = 5 * 60 * 1000; // 5 minutes without heartbeat -> stale
 
 // In-memory coordination signals (never sole source of truth for durability).
 let memoryTasks = {};
+let writeLockChain = Promise.resolve();
 const pauseRequests = new Set();
 const stopRequests = new Set();
 const activeTaskLocks = new Set();
+
+function withWriteLock(fn) {
+  const next = writeLockChain.then(fn, fn);
+  writeLockChain = next.catch(() => {});
+  return next;
+}
 
 function getChromeApi(override) {
   return override || (typeof globalThis.chrome !== 'undefined' ? globalThis.chrome : undefined);
@@ -172,6 +179,8 @@ export function createTaskRecord({
   jobContext = null,
   progress = {},
   recovery = {},
+  allowAiAnswers = false,
+  selectedPortalIds = null,
   nowMs = Date.now(),
 } = {}) {
   const nowIso = new Date(nowMs).toISOString();
@@ -187,6 +196,8 @@ export function createTaskRecord({
     status,
     stage,
     message,
+    allowAiAnswers: Boolean(allowAiAnswers),
+    ...(Array.isArray(selectedPortalIds) ? { selectedPortalIds: [...selectedPortalIds] } : {}),
     jobContext: jobContext
       ? {
           jobId: String(jobContext.jobId || jobContext.id || ''),
@@ -222,6 +233,9 @@ export function createTaskRecord({
         : [],
       clickedNextFingerprints: Array.isArray(recovery.clickedNextFingerprints)
         ? recovery.clickedNextFingerprints.slice(-40)
+        : [],
+      processedJobUrls: Array.isArray(recovery.processedJobUrls)
+        ? recovery.processedJobUrls.slice(-100)
         : [],
     },
     submissionEvidence: {
@@ -275,20 +289,25 @@ export function getTaskStopSignal(taskId) {
   return null;
 }
 
-export async function getTask(taskId, { chromeApi = getChromeApi() } = {}) {
+export async function getTask(taskId, { userId = '', chromeApi = getChromeApi() } = {}) {
   if (!taskId) return null;
   const all = await readAllTasks(chromeApi);
-  return all[taskId] || null;
+  const task = all[taskId] || null;
+  if (!task) return null;
+  if (userId && task.userId && task.userId !== String(userId)) {
+    return null;
+  }
+  return task;
 }
 
 export async function listTasks(
-  { userId = '', workflow = '', status = '', tabId = null, includeAllUsers = false } = {},
+  { userId = '', workflow = '', status = '', tabId = null } = {},
   { chromeApi = getChromeApi() } = {}
 ) {
   const all = await readAllTasks(chromeApi);
   let items = Object.values(all);
-  if (!includeAllUsers && userId) {
-    items = items.filter((t) => !t.userId || t.userId === String(userId));
+  if (userId) {
+    items = items.filter((t) => t.userId === String(userId));
   }
   if (workflow) items = items.filter((t) => t.workflow === workflow);
   if (status) items = items.filter((t) => t.status === status);
@@ -320,49 +339,52 @@ export async function upsertTask(
   { chromeApi = getChromeApi(), nowMs = Date.now(), broadcast = true, syncBackend = false } = {}
 ) {
   if (!taskInput?.taskId) return null;
-  const all = await readAllTasks(chromeApi);
-  const prev = all[taskInput.taskId] || null;
-  const base = prev || createTaskRecord({ ...taskInput, nowMs });
+  const next = await withWriteLock(async () => {
+    const all = await readAllTasks(chromeApi);
+    const prev = all[taskInput.taskId] || null;
+    const base = prev || createTaskRecord({ ...taskInput, nowMs });
 
-  const mergedProgress = {
-    ...(base.progress || {}),
-    ...(taskInput.progress || {}),
-  };
-  const mergedRecovery = {
-    ...(base.recovery || {}),
-    ...(taskInput.recovery || {}),
-  };
-  const mergedJobContext =
-    taskInput.jobContext === undefined
-      ? base.jobContext
-      : taskInput.jobContext
-        ? { ...(base.jobContext || {}), ...taskInput.jobContext }
-        : null;
-  const mergedSubmission =
-    taskInput.submissionEvidence
-      ? { ...(base.submissionEvidence || {}), ...taskInput.submissionEvidence }
-      : base.submissionEvidence;
+    const mergedProgress = {
+      ...(base.progress || {}),
+      ...(taskInput.progress || {}),
+    };
+    const mergedRecovery = {
+      ...(base.recovery || {}),
+      ...(taskInput.recovery || {}),
+    };
+    const mergedJobContext =
+      taskInput.jobContext === undefined
+        ? base.jobContext
+        : taskInput.jobContext
+          ? { ...(base.jobContext || {}), ...taskInput.jobContext }
+          : null;
+    const mergedSubmission =
+      taskInput.submissionEvidence
+        ? { ...(base.submissionEvidence || {}), ...taskInput.submissionEvidence }
+        : base.submissionEvidence;
 
-  // Never allow status='submitted' without confirmed submission evidence!
-  let nextStatus = taskInput.status !== undefined ? taskInput.status : base.status;
-  if (nextStatus === TASK_STATUSES.SUBMITTED && !mergedSubmission?.confirmed) {
-    nextStatus = TASK_STATUSES.WAITING;
-  }
+    // Never allow status='submitted' without confirmed submission evidence!
+    let nextStatus = taskInput.status !== undefined ? taskInput.status : base.status;
+    if (nextStatus === TASK_STATUSES.SUBMITTED && !mergedSubmission?.confirmed) {
+      nextStatus = TASK_STATUSES.WAITING;
+    }
 
-  const next = {
-    ...base,
-    ...taskInput,
-    status: nextStatus,
-    progress: mergedProgress,
-    recovery: mergedRecovery,
-    jobContext: mergedJobContext,
-    submissionEvidence: mergedSubmission,
-    updatedAtMs: nowMs,
-    updatedAt: new Date(nowMs).toISOString(),
-  };
+    const updated = {
+      ...base,
+      ...taskInput,
+      status: nextStatus,
+      progress: mergedProgress,
+      recovery: mergedRecovery,
+      jobContext: mergedJobContext,
+      submissionEvidence: mergedSubmission,
+      updatedAtMs: nowMs,
+      updatedAt: new Date(nowMs).toISOString(),
+    };
 
-  all[next.taskId] = next;
-  await writeAllTasks(all, chromeApi);
+    all[updated.taskId] = updated;
+    await writeAllTasks(all, chromeApi);
+    return updated;
+  });
   if (broadcast) broadcastTaskUpdated(next, chromeApi);
   if (syncBackend) safeSyncTaskToBackend(next, { syncBackend: true });
   return next;
@@ -370,9 +392,9 @@ export async function upsertTask(
 
 export async function pauseTask(
   taskId,
-  { reason = 'Paused by user.', chromeApi = getChromeApi(), syncBackend = false } = {}
+  { userId = '', reason = 'Paused by user.', chromeApi = getChromeApi(), syncBackend = false } = {}
 ) {
-  const existing = await getTask(taskId, { chromeApi });
+  const existing = await getTask(taskId, { userId, chromeApi });
   if (!existing) return null;
   requestTaskPauseSignal(taskId);
   if (
@@ -409,9 +431,9 @@ export async function pauseTask(
 
 export async function stopTask(
   taskId,
-  { reason = 'Stopped by user.', chromeApi = getChromeApi(), syncBackend = false } = {}
+  { userId = '', reason = 'Stopped by user.', chromeApi = getChromeApi(), syncBackend = false } = {}
 ) {
-  const existing = await getTask(taskId, { chromeApi });
+  const existing = await getTask(taskId, { userId, chromeApi });
   if (!existing) return null;
   requestTaskStopSignal(taskId);
   if (existing.status === TASK_STATUSES.SUBMITTED) {
@@ -447,33 +469,38 @@ export async function stopTask(
  */
 export async function stopAllTasks({
   userId = '',
+  workflow = '',
   chromeApi = getChromeApi(),
   syncBackend = false,
 } = {}) {
-  const all = await readAllTasks(chromeApi);
-  const nowMs = Date.now();
-  const nowIso = new Date(nowMs).toISOString();
-  let stoppedCount = 0;
+  const stoppedCount = await withWriteLock(async () => {
+    const all = await readAllTasks(chromeApi);
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    let count = 0;
 
-  for (const task of Object.values(all)) {
-    if (userId && task.userId && task.userId !== String(userId)) continue;
-    if (
-      task.status === TASK_STATUSES.RUNNING ||
-      task.status === TASK_STATUSES.WAITING ||
-      task.status === TASK_STATUSES.PAUSED
-    ) {
-      requestTaskStopSignal(task.taskId);
-      task.status = TASK_STATUSES.STOPPED;
-      task.stage = 'stopped';
-      task.message = 'Stopped by user (Stop All).';
-      task.pauseReason = '';
-      task.updatedAtMs = nowMs;
-      task.updatedAt = nowIso;
-      stoppedCount += 1;
+    for (const task of Object.values(all)) {
+      if (userId && task.userId !== String(userId)) continue;
+      if (workflow && task.workflow !== workflow) continue;
+      if (
+        task.status === TASK_STATUSES.RUNNING ||
+        task.status === TASK_STATUSES.WAITING ||
+        task.status === TASK_STATUSES.PAUSED
+      ) {
+        requestTaskStopSignal(task.taskId);
+        task.status = TASK_STATUSES.STOPPED;
+        task.stage = 'stopped';
+        task.message = 'Stopped by user (Stop All).';
+        task.pauseReason = '';
+        task.updatedAtMs = nowMs;
+        task.updatedAt = nowIso;
+        count += 1;
+      }
     }
-  }
 
-  await writeAllTasks(all, chromeApi);
+    await writeAllTasks(all, chromeApi);
+    return count;
+  });
   broadcastTaskUpdated(null, chromeApi);
 
   if (syncBackend) {
@@ -564,6 +591,7 @@ export async function clearTaskHistory(
 
 export function __resetTaskRegistryForTests() {
   memoryTasks = {};
+  writeLockChain = Promise.resolve();
   pauseRequests.clear();
   stopRequests.clear();
   activeTaskLocks.clear();

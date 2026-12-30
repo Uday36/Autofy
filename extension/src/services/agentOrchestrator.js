@@ -32,7 +32,7 @@ import {
   buildApplicationRecord,
   saveApplicationRecord,
 } from './applicationHistory.js';
-import { executeAutofillOnTab, uploadFileOnTab } from './autofill.js';
+import { executeAutofillOnTab, executeRepeatableSectionsOnTab, uploadFileOnTab } from './autofill.js';
 import { ensureContentScript } from './formDetection.js';
 import { createJobContextId } from './jobDocumentStore.js';
 import { waitForStepTransitionOnTab } from './multipageSession.js';
@@ -319,6 +319,7 @@ export async function runAutonomousApplication(
       },
       pauseReason: session.pauseReason || '',
       error: session.stage === AGENT_STAGES.ERROR ? session.message || '' : '',
+      allowAiAnswers: Boolean(allowAiAnswers),
       aiDecisions: (session.aiDecisions || []).slice(-10),
       manualItems: (session.manualItems || []).slice(-8),
       recovery: {
@@ -599,6 +600,13 @@ export async function runAutonomousApplication(
         .then(() => fetchLibraryFn())
         .catch(() => null);
 
+      const hasMultiEntries = Boolean(
+        (profile?.education?.length || 0) > 0 ||
+        (profile?.experience?.length || 0) + (profile?.internships?.length || 0) > 0 ||
+        (profile?.projects?.length || 0) > 0 ||
+        (profile?.certifications?.length || 0) > 0
+      );
+
       let plan = buildAutofillPlan({
         fields,
         profile,
@@ -610,6 +618,7 @@ export async function runAutonomousApplication(
           jobDescription: session.job?.jobDescription || '',
         },
         hasUploadedResume: Boolean(resume),
+        deferRepeatableSections: hasMultiEntries,
       });
 
       const aiQuestions = allowAiAnswers ? selectEligibleAiQuestions(plan) : [];
@@ -697,6 +706,12 @@ export async function runAutonomousApplication(
             'Attach your saved resume file manually on the page (if blocked by browser security).'
           );
         }
+      }
+
+      // STEP 5c — Dynamically expand & populate repeatable sections when profile has entries
+      if (hasMultiEntries && !(await checkCancelled()) && (deps.executeRepeatableSections || typeof chromeApi?.runtime?.id === 'string')) {
+        const execRepFn = deps.executeRepeatableSections || executeRepeatableSectionsOnTab;
+        await execRepFn(tabId, profile).catch(() => null);
       }
 
       // STEP 7 (per step) — Verify actual webpage state after filling
@@ -823,6 +838,20 @@ export async function runAutonomousApplication(
       message: `Completed ${session.stepCount} steps (${session.filledTotal} fields verified). Review and submit manually.`,
     });
   } catch (error) {
+    await saveHistoryFn(
+      buildApplicationRecord({
+        userId,
+        workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
+        url: session.currentUrl || session.job?.url || '',
+        companyName: session.job?.company || '',
+        jobTitle: session.job?.title || '',
+        location: session.job?.location || '',
+        status: APPLICATION_STATUS.NEEDS_ATTENTION,
+        resume,
+        plan: [],
+        fillResults: [],
+      })
+    ).catch(() => {});
     return emit({
       stage: AGENT_STAGES.ERROR,
       message: error?.message || 'An unexpected error occurred during automation.',
