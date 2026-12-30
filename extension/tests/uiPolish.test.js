@@ -213,4 +213,30 @@ describe('Priority 7 P0 + P1 regression checks', () => {
     assert.doesNotMatch(authSrc, /href="#"/);
     assert.doesNotMatch(authSrc, /text-\[[89]px\]/);
   });
+
+  it('uses one permanent unified top navbar with clickable logo, icon-only Back arrow, and no Home button', () => {
+    const appSrc = readPopupFile('App.jsx');
+    const headerSrc = readPopupFile('components/layout/AppHeader.jsx');
+
+    // No separate Home button or legacy variant fork
+    assert.doesNotMatch(headerSrc, /IconHome|showHomeButton|<span>Home<\/span>/);
+    assert.doesNotMatch(headerSrc, /variant === 'brand'/);
+
+    // Clickable logo/name navigates Home
+    assert.match(headerSrc, /onClick=\{onHome\}/);
+    assert.match(headerSrc, /<IconLogo/);
+
+    // Icon-only back arrow shown conditionally
+    assert.match(headerSrc, /showBack && onBack/);
+    assert.match(headerSrc, /<IconArrowLeft/);
+    assert.match(headerSrc, /aria-label="Go back"/);
+    assert.doesNotMatch(headerSrc, /<span>Back<\/span>/);
+
+    // App maintains history stack and wires goBack / goHome globally
+    assert.match(appSrc, /const \[navHistory, setNavHistory\] = useState\(\[\]\)/);
+    assert.match(appSrc, /showBack=\{isSignedIn && \(!isHomeView \|\| navHistory\.length > 0\)\}/);
+    assert.match(appSrc, /onBack=\{goBack\}/);
+    assert.match(appSrc, /onHome=\{isSignedIn \? goHome : null\}/);
+    assert.doesNotMatch(appSrc, /showHomeButton/);
+  });
 });

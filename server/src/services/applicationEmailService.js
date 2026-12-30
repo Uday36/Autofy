@@ -6,7 +6,208 @@ import { AppError } from '../utils/appError.js';
 import { runGeminiApplicationEmail } from './aiProviderService.js';
 import { buildVerifiedCandidateSnapshot } from './applicationAnswerGuardService.js';
 import { getValidServerGmailAccessToken } from './gmailConnectionService.js';
+import { parseJobDescriptionHints, sanitizeUntrustedText } from './jobDescriptionParser.js';
 import { openResumeReadStream } from './storageService.js';
+
+const EMAIL_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'our', 'will', 'are',
+  'have', 'has', 'was', 'were', 'been', 'into', 'using', 'based', 'work', 'role',
+  'team', 'experience', 'knowledge', 'understanding', 'strong', 'good', 'able',
+  'full', 'time', 'part', 'build', 'built', 'years', 'year', 'skills', 'required',
+  'preferred', 'plus', 'great', 'working', 'company', 'help', 'make', 'new', 'job',
+]);
+
+const METRIC_TOKEN_REGEX =
+  /(?:\$\s?\d[\d,.]*\s*[kKmMbB]?|\b\d[\d,.]*\s*(?:%|x\b|\+|ms\b|s\b|k\b|m\b|users?\b|requests?\b|clients?\b))/gi;
+
+function escapeRegex(value = '') {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function containsWholeTerm(haystack = '', term = '') {
+  const cleanTerm = String(term || '').trim();
+  if (!cleanTerm || cleanTerm.length < 2) return false;
+  const re = new RegExp(`(?<![A-Za-z0-9_+#])${escapeRegex(cleanTerm)}(?![A-Za-z0-9_+#])`, 'i');
+  return re.test(String(haystack || ''));
+}
+
+function tokenizeKeywords(text = '') {
+  return new Set(
+    String(text || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9.+#/\s-]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !EMAIL_STOP_WORDS.has(w))
+  );
+}
+
+function scoreOverlap(itemText = '', jdTokens = new Set(), matchedSkillList = []) {
+  if (!itemText) return 0;
+  let score = 0;
+  const lower = itemText.toLowerCase();
+  for (const sk of matchedSkillList) {
+    if (containsWholeTerm(lower, sk)) score += 3;
+  }
+  const itemTokens = tokenizeKeywords(itemText);
+  for (const tok of itemTokens) {
+    if (jdTokens.has(tok)) score += 1;
+  }
+  return score;
+}
+
+function expandSkillEntries(rawList = []) {
+  const out = [];
+  const seen = new Set();
+  for (const rawEntry of Array.isArray(rawList) ? rawList : []) {
+    const str = String(rawEntry || '').trim();
+    if (!str) continue;
+    const parts = str.split(/[,;|]+/).map((p) => p.trim()).filter(Boolean);
+    const tokens = parts.length > 1 && parts.every((p) => p.length <= 40) ? parts : [str];
+    for (const tok of tokens) {
+      const key = tok.toLowerCase();
+      if (!tok || seen.has(key)) continue;
+      seen.add(key);
+      out.push(tok);
+    }
+  }
+  return out;
+}
+
+/**
+ * Deterministically extracts structured JD context and ranks the candidate's
+ * real verified profile/resume evidence against that specific job description.
+ * Never fabricates skills, experience, projects, or metrics.
+ */
+export function buildJobToCandidateAlignment({
+  jobDescription = '',
+  jobTitle = '',
+  companyName = '',
+  snapshot = {},
+  resumeRawText = '',
+} = {}) {
+  const parsed = parseJobDescriptionHints(jobDescription, { jobTitle, companyName });
+  const info = parsed.jobInfo || {};
+  const requiredSkills = expandSkillEntries(info.requiredSkills);
+  const preferredSkills = expandSkillEntries(info.preferredSkills);
+  const hasSubstantialJd = Boolean(
+    String(jobDescription || '').trim().length >= 80 ||
+      info.responsibilities?.length > 0 ||
+      requiredSkills.length > 0
+  );
+
+  const jdContext = {
+    jobTitle: info.jobTitle || jobTitle || '',
+    companyName: info.companyName || companyName || '',
+    location: info.location || '',
+    employmentType: info.employmentType || '',
+    experienceRequirements: info.experienceRequirements || '',
+    requiredSkills,
+    preferredSkills,
+    responsibilities: info.responsibilities || [],
+    hasSubstantialJd,
+  };
+
+  const jdCorpus = [
+    jdContext.jobTitle,
+    ...jdContext.requiredSkills,
+    ...jdContext.preferredSkills,
+    ...jdContext.responsibilities,
+    parsed.sanitizedText,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const jdTokens = tokenizeKeywords(jdCorpus);
+
+  // Match verified candidate skills literally appearing in the JD.
+  const matchedSkills = (snapshot.skills || []).filter((skill) =>
+    containsWholeTerm(jdCorpus, skill)
+  );
+
+  // Identify explicitly listed JD skills absent from verified candidate evidence (never claim these!).
+  const candidateCorpus = [
+    ...(snapshot.skills || []),
+    snapshot.summary || '',
+    ...(snapshot.experience || []).flatMap((e) => [e.jobTitle, ...(e.responsibilities || [])]),
+    ...(snapshot.resumeExperience || []),
+    ...(snapshot.projects || []).flatMap((p) => [p.name, p.description, ...(p.technologies || [])]),
+    ...(snapshot.resumeProjects || []),
+    resumeRawText || '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const allJdSkillCandidates = [...requiredSkills, ...preferredSkills];
+  const missingSkills = [];
+  const seenMissing = new Set();
+  for (const sk of allJdSkillCandidates) {
+    const clean = String(sk || '').trim();
+    if (!clean || clean.length > 40) continue;
+    const key = clean.toLowerCase();
+    if (seenMissing.has(key)) continue;
+    if (!containsWholeTerm(candidateCorpus, clean)) {
+      seenMissing.add(key);
+      missingSkills.push(clean);
+    }
+    if (missingSkills.length >= 12) break;
+  }
+
+  // Rank structured experience & internships by JD relevance.
+  const rankedExp = (snapshot.experience || [])
+    .map((exp, idx) => {
+      const text = [exp.jobTitle, exp.company, ...(exp.responsibilities || [])].join(' ');
+      return { exp, score: scoreOverlap(text, jdTokens, matchedSkills), idx };
+    })
+    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+
+  const relevantExperience = rankedExp
+    .slice(0, 3)
+    .map((r) => r.exp);
+
+  // Rank structured projects by JD relevance.
+  const rankedProjects = (snapshot.projects || [])
+    .map((proj, idx) => {
+      const text = [proj.name, proj.description, ...(proj.technologies || [])].join(' ');
+      return { proj, score: scoreOverlap(text, jdTokens, matchedSkills), idx };
+    })
+    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+
+  const relevantProjects = rankedProjects
+    .slice(0, 3)
+    .map((r) => r.proj);
+
+  // Also rank raw parsed experience & project bullets from Resume.parsedData.
+  const resumeExperienceHighlights = (snapshot.resumeExperience || [])
+    .map((text, idx) => ({ text, score: scoreOverlap(text, jdTokens, matchedSkills), idx }))
+    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+    .slice(0, 4)
+    .map((r) => r.text);
+
+  const resumeProjectHighlights = (snapshot.resumeProjects || [])
+    .map((text, idx) => ({ text, score: scoreOverlap(text, jdTokens, matchedSkills), idx }))
+    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+    .slice(0, 4)
+    .map((r) => r.text);
+
+  return {
+    jdContext,
+    matchedEvidence: {
+      matchedSkills: matchedSkills.slice(0, 15),
+      missingSkills,
+      relevantExperience,
+      relevantProjects,
+      resumeExperienceHighlights,
+      resumeProjectHighlights,
+      education: (snapshot.education || []).slice(0, 2),
+      achievements: (snapshot.achievements || []).slice(0, 4),
+    },
+  };
+}
+
+function extractMetricsSet(text = '') {
+  const matches = String(text || '').match(METRIC_TOKEN_REGEX) || [];
+  return new Set(matches.map((m) => m.toLowerCase().replace(/\s+/g, '')));
+}
 
 const GMAIL_SEND_ENDPOINT = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
 const SEND_IDEMPOTENCY_TTL_MS = 5 * 60 * 1000;
@@ -181,17 +382,32 @@ export async function generateApplicationEmail(
 
   const [profileDoc, resumeDoc] = await Promise.all([
     ProfileModel.findOne({ userId }).lean(),
-    ResumeModel.findOne({ userId }).select('+storedFileKey').lean(),
+    ResumeModel.findOne({ userId }).select('+storedFileKey +rawText').lean(),
   ]);
 
+  const resumeRawText = sanitizeUntrustedText(String(resumeDoc?.rawText || ''), 5000);
   const snapshot = buildVerifiedCandidateSnapshot(profileDoc, resumeDoc?.parsedData || null);
-  if (!snapshot.hasEvidence) {
+  if (!snapshot.hasEvidence && !resumeRawText) {
     throw new AppError(
       400,
       'Upload a resume or complete your profile before generating an application email.',
       { code: 'INSUFFICIENT_PROFILE_DATA' }
     );
   }
+
+  // Include numeric metrics literally present in uploaded raw resume text so real metrics aren't falsely flagged.
+  const combinedAllowedMetrics = new Set([
+    ...(snapshot.allowedMetrics || []),
+    ...extractMetricsSet(resumeRawText),
+  ]);
+
+  const { jdContext, matchedEvidence } = buildJobToCandidateAlignment({
+    jobDescription,
+    jobTitle,
+    companyName,
+    snapshot,
+    resumeRawText,
+  });
 
   const combinedSourceText = `${jobDescription}\n${notes}`;
   const regexEmails = extractContactEmailsFromText(combinedSourceText);
@@ -206,11 +422,14 @@ export async function generateApplicationEmail(
   const hasResume = Boolean(resumeDoc?.storedFileKey);
   const aiResult = await aiRunner({
     recipientEmail: manualEmails[0] || regexEmails[0] || '',
-    jobTitle,
-    companyName,
+    jobTitle: jdContext.jobTitle || jobTitle,
+    companyName: jdContext.companyName || companyName,
     jobDescription,
     notes,
     snapshot,
+    jdContext,
+    matchedEvidence,
+    resumeRawText,
     hasResume,
   });
 
@@ -225,14 +444,26 @@ export async function generateApplicationEmail(
 
   const extractedRecipientEmails = Array.from(new Set([...regexEmails, ...verifiedAiEmails])).slice(0, 10);
 
+  // Flag any numeric metrics generated in the email body that are not verified in profile/resume/JD.
+  const warnings = Array.isArray(aiResult.warnings) ? [...aiResult.warnings] : [];
+  const jdMetrics = extractMetricsSet(jobDescription);
+  const generatedMetrics = extractMetricsSet(aiResult.body || '');
+  for (const metric of generatedMetrics) {
+    if (!combinedAllowedMetrics.has(metric) && !jdMetrics.has(metric)) {
+      warnings.push(
+        `Metric "${metric}" was not found in your saved profile or resume — review before sending.`
+      );
+    }
+  }
+
   return {
     subject: sanitizeHeaderValue(aiResult.subject),
     body: String(aiResult.body || '').trim(),
     evidenceSources: aiResult.evidenceSources || [],
-    warnings: aiResult.warnings || [],
+    warnings: warnings.slice(0, 6),
     extracted: {
-      jobTitle: String(aiResult.extractedJobTitle || jobTitle || '').trim(),
-      companyName: String(aiResult.extractedCompanyName || companyName || '').trim(),
+      jobTitle: String(aiResult.extractedJobTitle || jdContext.jobTitle || jobTitle || '').trim(),
+      companyName: String(aiResult.extractedCompanyName || jdContext.companyName || companyName || '').trim(),
       recipientEmails: extractedRecipientEmails,
     },
     resolvedRecipients: manualEmails.length > 0 ? manualEmails : extractedRecipientEmails,

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   APP_NAME,
-  APP_SUBTITLE,
   AUTOFILL_MODES,
   EXTENSION_MESSAGES,
 } from '../../../shared/constants.js';
@@ -58,21 +57,6 @@ import {
   isDetectedApplicationForm,
 } from './utils/fillWorkflow.js';
 
-const VIEW_META = {
-  fill: { title: APP_NAME, subtitle: 'AI job application assistant', showBack: false },
-  docs: { title: 'Docs', subtitle: 'Analysis, optimized resume & cover letter', showBack: false },
-  profile: { title: 'Profile', subtitle: 'Details, resume & saved answers', showBack: false },
-  settings: { title: 'Settings', subtitle: 'Permissions, account & privacy', showBack: false },
-};
-
-const HOME_FEATURE_META = {
-  job: { title: APP_NAME, subtitle: 'Job analysis & resume choice', showBack: true },
-  found: { title: APP_NAME, subtitle: 'Application form found', showBack: true },
-  fill: { title: 'Fill Application', subtitle: 'Resume, profile & AI autofill', showBack: true },
-  email: { title: 'Auto Email', subtitle: '', showBack: true },
-  apply: { title: 'Auto Apply', subtitle: 'Job discovery & apply', showBack: true },
-};
-
 export default function App() {
   const [authState, setAuthState] = useState({
     loading: true,
@@ -82,6 +66,9 @@ export default function App() {
 
   const [activeView, setActiveView] = useState('fill'); // 'fill' | 'docs' | 'profile' | 'settings'
   const [homeFeature, setHomeFeature] = useState(null); // null | 'job' | 'found' | 'fill' | 'email' | 'apply'
+  const [navHistory, setNavHistory] = useState([]); // Stack of { activeView, homeFeature, profileInitialTab }
+  const navHistoryRef = useRef([]);
+  navHistoryRef.current = navHistory;
   const [selectedJob, setSelectedJob] = useState(null);
   const [fillSessionContext, setFillSessionContext] = useState(null);
   const [activeJobContext, setActiveJobContext] = useState(null);
@@ -105,6 +92,8 @@ export default function App() {
   waitingForFormRef.current = waitingForForm;
   const [profileInitialTab, setProfileInitialTab] = useState('profile');
   const [historyOpenSignal, setHistoryOpenSignal] = useState(0);
+  const profileInitialTabRef = useRef('profile');
+  profileInitialTabRef.current = profileInitialTab;
   const inSidePanel = isRunningInSidePanel();
   const [emailStep, setEmailStep] = useState('email'); // 'email' | 'otp'
   const [email, setEmail] = useState('');
@@ -141,6 +130,8 @@ export default function App() {
   const handleUnauthorized = useCallback((message) => {
     setAuthState({ loading: false, authenticated: false, user: null });
     setActiveView('fill');
+    setHomeFeature(null);
+    setNavHistory([]);
     setSummaryData({ loading: false, resume: null, profile: null });
     setErrorMessage(message || 'Your session expired. Please sign in again.');
   }, []);
@@ -270,6 +261,18 @@ export default function App() {
     setWaitingForForm(false);
     setFillSessionContext(ctxObj);
     setSelectedJob(mergedJob);
+    setNavHistory((prev) => {
+      const current = {
+        activeView: activeViewRef.current,
+        homeFeature: homeFeatureRef.current,
+        profileInitialTab: profileInitialTabRef.current,
+      };
+      const last = prev[prev.length - 1];
+      if (last && last.activeView === current.activeView && last.homeFeature === current.homeFeature && last.profileInitialTab === current.profileInitialTab) {
+        return prev;
+      }
+      return [...prev.slice(-19), current];
+    });
     setHomeFeature('found');
     return true;
   }, []);
@@ -499,35 +502,108 @@ export default function App() {
     setSuccessMessage('');
   }, []);
 
+  const pushNavEntry = useCallback((view = activeViewRef.current, feature = homeFeatureRef.current, tab = profileInitialTabRef.current) => {
+    setNavHistory((prev) => {
+      const last = prev[prev.length - 1];
+      if (
+        last &&
+        last.activeView === view &&
+        last.homeFeature === feature &&
+        last.profileInitialTab === tab
+      ) {
+        return prev;
+      }
+      return [...prev.slice(-19), { activeView: view, homeFeature: feature, profileInitialTab: tab }];
+    });
+  }, []);
+
+  const dismissActiveDetection = useCallback(() => {
+    if (fillSessionContext?.detectionKey) {
+      setDismissedDetectionKey(fillSessionContext.detectionKey);
+    } else if (activeJobContext?.fingerprint) {
+      setDismissedDetectionKey(`job::${activeJobContext.tabId || 'tab'}::${activeJobContext.fingerprint}`);
+      if (activeJobContext.tabId) {
+        clearJobContextForTab(activeJobContext.tabId).catch(() => {});
+      }
+    }
+  }, [fillSessionContext, activeJobContext]);
+
+  const goHome = useCallback(() => {
+    clearGlobalBanners();
+    dismissActiveDetection();
+    setNavHistory([]);
+    setActiveView('fill');
+    setHomeFeature(null);
+    setSelectedJob(null);
+    setFillSessionContext(null);
+    setActiveJobContext(null);
+    setWaitingForForm(false);
+  }, [clearGlobalBanners, dismissActiveDetection]);
+
+  const goBack = useCallback(() => {
+    clearGlobalBanners();
+    const stack = navHistoryRef.current;
+    if (stack.length === 0) {
+      dismissActiveDetection();
+      setNavHistory([]);
+      setActiveView('fill');
+      setHomeFeature(null);
+      setSelectedJob(null);
+      setFillSessionContext(null);
+      setActiveJobContext(null);
+      setWaitingForForm(false);
+      return;
+    }
+    const nextStack = stack.slice(0, -1);
+    const target = stack[stack.length - 1];
+    setNavHistory(nextStack);
+    if (target.activeView === 'fill' && !target.homeFeature) {
+      dismissActiveDetection();
+      setSelectedJob(null);
+      setFillSessionContext(null);
+      setActiveJobContext(null);
+      setWaitingForForm(false);
+    }
+    if (target.activeView === 'profile' && target.profileInitialTab) {
+      setProfileInitialTab(target.profileInitialTab);
+    }
+    setActiveView(target.activeView);
+    setHomeFeature(target.homeFeature ?? null);
+  }, [clearGlobalBanners, dismissActiveDetection]);
+
   const navigate = useCallback((nextView, options = {}) => {
     clearGlobalBanners();
+    const targetFeature = nextView === 'fill' ? (options?.homeFeature ?? null) : null;
+    const nextProfileTab =
+      nextView === 'profile' && options?.profileTab
+        ? options.profileTab
+        : profileInitialTabRef.current;
+
+    if (nextView === 'fill' && !targetFeature) {
+      goHome();
+      return;
+    }
+
+    const isDifferentRoute =
+      nextView !== activeViewRef.current ||
+      targetFeature !== homeFeatureRef.current ||
+      (nextView === 'profile' && nextProfileTab !== profileInitialTabRef.current);
+
+    if (isDifferentRoute) {
+      pushNavEntry(activeViewRef.current, homeFeatureRef.current, profileInitialTabRef.current);
+    }
+
     if (nextView === 'profile' && options?.profileTab) {
       setProfileInitialTab(options.profileTab);
     }
     if (nextView === 'fill') {
-      const targetFeature = options?.homeFeature ?? null;
-      if (!targetFeature && fillSessionContext?.detectionKey) {
-        // User explicitly navigated back to Home from this form — do not bounce them back immediately.
-        setDismissedDetectionKey(fillSessionContext.detectionKey);
-      } else if (!targetFeature && activeJobContext?.fingerprint) {
-        setDismissedDetectionKey(`job::${activeJobContext.tabId || 'tab'}::${activeJobContext.fingerprint}`);
-        if (activeJobContext.tabId) {
-          clearJobContextForTab(activeJobContext.tabId).catch(() => {});
-        }
-      }
       setHomeFeature(targetFeature);
-      if (!targetFeature) {
-        setSelectedJob(null);
-        setFillSessionContext(null);
-        setActiveJobContext(null);
-        setWaitingForForm(false);
-      }
     }
     if (nextView === 'docs' && options?.initialJobDescription !== undefined) {
       setPastedJd(options.initialJobDescription);
     }
     setActiveView(nextView);
-  }, [clearGlobalBanners, fillSessionContext]);
+  }, [clearGlobalBanners, goHome, pushNavEntry]);
 
   const handleUpdatePreference = async (partial) => {
     const safePartial = { ...partial };
@@ -694,6 +770,7 @@ export default function App() {
       setEmailStep('email');
       setActiveView('fill');
       setHomeFeature(null);
+      setNavHistory([]);
       setSelectedJob(null);
       setPastedJd('');
       setCooldown(0);
@@ -708,11 +785,6 @@ export default function App() {
   const isJobView = isSignedIn && activeView === 'fill' && homeFeature === 'job';
   const isFoundView = isSignedIn && activeView === 'fill' && homeFeature === 'found';
   const isFillView = isSignedIn && activeView === 'fill' && homeFeature === 'fill';
-  const currentMeta = isSignedIn
-    ? activeView === 'fill' && homeFeature
-      ? HOME_FEATURE_META[homeFeature] || VIEW_META.fill
-      : VIEW_META[activeView] || VIEW_META.fill
-    : { title: APP_NAME, subtitle: APP_SUBTITLE, showBack: false };
 
   const headerBadge = authState.loading
     ? { label: 'Checking', tone: 'slate' }
@@ -751,13 +823,9 @@ export default function App() {
     <div className={containerClass}>
       {!showAuthCanvas && (
         <AppHeader
-          variant={isHomeView || isJobView || isFoundView || isFillView ? 'brand' : 'default'}
-          title={currentMeta.title}
-          subtitle={currentMeta.subtitle}
-          showBack={!isHomeView && !isJobView && !isFoundView && !isFillView && isSignedIn}
-          showHomeButton={isJobView || isFoundView || isFillView}
-          onBack={() => navigate('fill')}
-          onHome={() => navigate('fill')}
+          showBack={isSignedIn && (!isHomeView || navHistory.length > 0)}
+          onBack={goBack}
+          onHome={isSignedIn ? goHome : null}
           badgeLabel={headerBadge?.label}
           badgeTone={headerBadge?.tone}
           inSidePanel={inSidePanel}
@@ -865,6 +933,7 @@ export default function App() {
               formDetected={false}
               onStartFillNormal={(ctx) => {
                 clearGlobalBanners();
+                pushNavEntry();
                 setFillSessionContext({
                   tabId: ctx?.tabId || activeTabIdRef.current,
                   url: ctx?.sourceUrl || ctx?.url || '',
@@ -887,6 +956,7 @@ export default function App() {
                 jobContext: ctx,
               }) => {
                 clearGlobalBanners();
+                pushNavEntry();
                 setFillSessionContext({
                   tabId: ctx?.tabId || activeTabIdRef.current,
                   url: ctx?.sourceUrl || ctx?.url || '',
@@ -921,7 +991,7 @@ export default function App() {
                   if (updated) setActiveJobContext(updated);
                 }
               }}
-              onBackToHome={() => navigate('fill')}
+              onBackToHome={goHome}
               onChangeResume={() => navigate('profile', { profileTab: 'resume' })}
               onUnauthorized={handleUnauthorized}
             />
@@ -932,6 +1002,7 @@ export default function App() {
               fillContext={fillSessionContext}
               onFillApplication={(ctx) => {
                 clearGlobalBanners();
+                pushNavEntry();
                 setFillSessionContext({ ...ctx, autoStartFill: true });
                 if (ctx?.job) setSelectedJob(ctx.job);
                 setHomeFeature('fill');
@@ -969,7 +1040,7 @@ export default function App() {
               resume={summaryData.resume}
               profile={summaryData.profile}
               preferences={preferences}
-              onStartFillOnNewTab={() => setHomeFeature('fill')}
+              onStartFillOnNewTab={() => navigate('fill', { homeFeature: 'fill' })}
               onPasteJobDescription={(jdText) => {
                 navigate('docs', { initialJobDescription: jdText || '' });
               }}
@@ -1001,11 +1072,13 @@ export default function App() {
                 } else {
                   setActiveJobContext(merged);
                 }
+                pushNavEntry();
                 setWaitingForForm(false);
                 setHomeFeature('job');
               }}
               onStartFillApplication={async () => {
                 clearGlobalBanners();
+                pushNavEntry();
                 setFillSessionContext(null);
                 setSelectedJob(null);
                 setHomeFeature('fill');
@@ -1019,7 +1092,7 @@ export default function App() {
               resume={summaryData.resume}
               profile={summaryData.profile}
               initialJobDescription={pastedJd}
-              onBack={() => navigate('fill')}
+              onBack={goBack}
               onUnauthorized={handleUnauthorized}
               onClearGlobalBanners={clearGlobalBanners}
             />
@@ -1027,7 +1100,7 @@ export default function App() {
             <ProfileHubScreen
               user={authState.user}
               initialTab={profileInitialTab}
-              onBack={() => navigate('fill')}
+              onBack={goBack}
               onUnauthorized={handleUnauthorized}
               onClearGlobalBanners={clearGlobalBanners}
             />
@@ -1054,16 +1127,8 @@ export default function App() {
               ? homeFeature
               : null
           }
-          onOpenAutoEmail={() => {
-            clearGlobalBanners();
-            setActiveView('fill');
-            setHomeFeature('email');
-          }}
-          onOpenAutoApply={() => {
-            clearGlobalBanners();
-            setActiveView('fill');
-            setHomeFeature('apply');
-          }}
+          onOpenAutoEmail={() => navigate('fill', { homeFeature: 'email' })}
+          onOpenAutoApply={() => navigate('fill', { homeFeature: 'apply' })}
         />
       )}
     </div>

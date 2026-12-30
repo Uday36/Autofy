@@ -7,6 +7,7 @@ import { RESUME_MIME_TYPES } from '../../shared/constants.js';
 import { createApp } from '../src/app.js';
 import {
   __resetEmailSendIdempotencyForTests,
+  buildJobToCandidateAlignment,
   buildMimeMessageWithAttachment,
   extractContactEmailsFromText,
   generateApplicationEmail,
@@ -141,7 +142,7 @@ describe('Auto Email service, MIME builder, direct Gmail send & auth guards', ()
         }
       );
 
-      assert.equal(genSelectedFields, '+storedFileKey');
+      assert.equal(genSelectedFields, '+storedFileKey +rawText');
       assert.equal(emailRes.resume.available, true);
       assert.equal(emailRes.resume.fileName, 'Jane_Doe_CV.pdf');
 
@@ -526,6 +527,177 @@ describe('Auto Email service, MIME builder, direct Gmail send & auth guards', ()
         (err) => err.statusCode === 403 && err.code === 'GMAIL_RECONNECT_REQUIRED'
       );
       assert.ok(storedDoc.revokedAt instanceof Date);
+    })
+  );
+
+  it(
+    'aligns real JD requirements with ranked resume/profile evidence, passes rawText, avoids Java/JavaScript collision, and flags unverified metrics',
+    withConnectedDb(async () => {
+      const jd = [
+        'Role: Backend Developer',
+        'Company: Zenith Labs',
+        'Location: Bengaluru',
+        'Responsibilities:',
+        '- Design and scale Node.js REST APIs with MongoDB.',
+        '- Optimize database queries and webhook reliability.',
+        'Required:',
+        '- Node.js, MongoDB, Java, Docker',
+      ].join('\n');
+
+      const snapshot = {
+        fullName: 'Aarav Patel',
+        skills: ['JavaScript', 'Node.js', 'MongoDB', 'React'],
+        experience: [
+          {
+            jobTitle: 'UI Intern',
+            company: 'Pixel Studio',
+            responsibilities: ['Styled marketing pages with CSS and Figma'],
+          },
+          {
+            jobTitle: 'Backend Intern',
+            company: 'FinStack',
+            responsibilities: ['Built Node.js REST APIs backed by MongoDB and handled webhooks'],
+          },
+        ],
+        projects: [
+          {
+            name: 'Portfolio Site',
+            description: 'Static landing page',
+            technologies: ['HTML', 'CSS'],
+          },
+          {
+            name: 'OrderFlow API',
+            description: 'REST API for order queues using Node.js and MongoDB',
+            technologies: ['Node.js', 'MongoDB'],
+          },
+        ],
+        resumeExperience: [],
+        resumeProjects: [],
+        education: [{ institution: 'IIT Indore', degree: 'B.Tech', field: 'CS' }],
+        achievements: ['Winner, Smart India Hackathon 2025'],
+        hasEvidence: true,
+        allowedMetrics: new Set(['40%']),
+      };
+
+      const aligned = buildJobToCandidateAlignment({
+        jobDescription: jd,
+        snapshot,
+        resumeRawText: 'OrderFlow API reduced latency by 40% using Node.js and MongoDB.',
+      });
+
+      assert.equal(aligned.jdContext.jobTitle, 'Backend Developer');
+      assert.equal(aligned.jdContext.companyName, 'Zenith Labs');
+      assert.equal(aligned.jdContext.hasSubstantialJd, true);
+      assert.ok(aligned.matchedEvidence.matchedSkills.includes('Node.js'));
+      assert.ok(aligned.matchedEvidence.matchedSkills.includes('MongoDB'));
+      // "Java" must NOT match "JavaScript"
+      assert.ok(aligned.matchedEvidence.missingSkills.includes('Java'));
+      assert.ok(aligned.matchedEvidence.missingSkills.includes('Docker'));
+      // Matching Backend Intern & OrderFlow API must rank #1
+      assert.equal(aligned.matchedEvidence.relevantExperience[0].company, 'FinStack');
+      assert.equal(aligned.matchedEvidence.relevantProjects[0].name, 'OrderFlow API');
+
+      let capturedArgs = null;
+      const genRes = await generateApplicationEmail(
+        {
+          userId: '507f1f77bcf86cd799439011',
+          jobDescription: jd,
+          notes: 'Available to join in June.',
+        },
+        {
+          ProfileModel: {
+            findOne: () => ({
+              lean: async () => ({
+                personal: { fullName: 'Aarav Patel', email: 'aarav@example.com' },
+                skills: { technical: ['JavaScript', 'Node.js', 'MongoDB'] },
+                experience: snapshot.experience,
+                projects: snapshot.projects,
+                education: snapshot.education,
+                achievements: snapshot.achievements,
+              }),
+            }),
+          },
+          ResumeModel: {
+            findOne: () => ({
+              select() { return this; },
+              lean: async () => ({
+                storedFileKey: 'gridfs:u/cv.pdf',
+                originalFileName: 'Aarav_Patel_Resume.pdf',
+                mimeType: RESUME_MIME_TYPES.PDF,
+                rawText: 'Built OrderFlow API reducing latency by 40% with Node.js and MongoDB.',
+                parsedData: {},
+              }),
+            }),
+          },
+          aiRunner: async (args) => {
+            capturedArgs = args;
+            return {
+              provider: 'gemini',
+              model: 'gemini-3.5-flash-lite',
+              subject: 'Application for Backend Developer — Aarav Patel',
+              body: 'Hi Zenith Labs team, I built OrderFlow API with Node.js and MongoDB cutting latency by 40% and improving throughput by 99%.',
+              extractedJobTitle: '',
+              extractedCompanyName: '',
+              extractedRecipientEmails: [],
+              evidenceSources: ['profile.projects', 'resume.rawText'],
+              warnings: [],
+            };
+          },
+        }
+      );
+
+      assert.equal(capturedArgs.jdContext.jobTitle, 'Backend Developer');
+      assert.equal(capturedArgs.jdContext.companyName, 'Zenith Labs');
+      assert.match(capturedArgs.resumeRawText, /OrderFlow API/);
+      assert.equal(capturedArgs.notes, 'Available to join in June.');
+      // Falls back to deterministic JD hints when AI omits them
+      assert.equal(genRes.extracted.jobTitle, 'Backend Developer');
+      assert.equal(genRes.extracted.companyName, 'Zenith Labs');
+      // 40% is verified (no warning), 99% is unverified (flagged!)
+      assert.equal(genRes.warnings.some((w) => w.includes('40%')), false);
+      assert.equal(genRes.warnings.some((w) => w.includes('99%')), true);
+    })
+  );
+
+  it(
+    'works when Resume.parsedData is empty but rawText contains real resume details',
+    withConnectedDb(async () => {
+      const res = await generateApplicationEmail(
+        {
+          userId: '507f1f77bcf86cd799439011',
+          jobDescription: 'Hiring Frontend Developer.',
+        },
+        {
+          ProfileModel: { findOne: () => ({ lean: async () => null }) },
+          ResumeModel: {
+            findOne: () => ({
+              select() { return this; },
+              lean: async () => ({
+                storedFileKey: 'gridfs:u/raw.pdf',
+                originalFileName: 'Resume.pdf',
+                mimeType: RESUME_MIME_TYPES.PDF,
+                rawText: 'React and TypeScript developer with 2 internships building web apps.',
+                parsedData: {},
+              }),
+            }),
+          },
+          aiRunner: async ({ resumeRawText, jdContext }) => {
+            assert.match(resumeRawText, /React and TypeScript/);
+            assert.equal(jdContext.hasSubstantialJd, false);
+            return {
+              provider: 'gemini',
+              model: 'gemini-3.5-flash-lite',
+              subject: 'Frontend Developer Application',
+              body: 'Hi team, I have built web apps using React and TypeScript across two internships. Resume attached.',
+              evidenceSources: ['resume.rawText'],
+              warnings: [],
+            };
+          },
+        }
+      );
+
+      assert.equal(res.resume.available, true);
+      assert.match(res.body, /React and TypeScript/);
     })
   );
 });
