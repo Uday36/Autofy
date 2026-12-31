@@ -2,8 +2,10 @@ import { Router } from 'express';
 import {
   handleAgentReason,
   handleGetTask,
+  handleListAppliedJobs,
   handleListTasks,
   handlePatchTaskStatus,
+  handleRecordAppliedJob,
   handleStopAllTasks,
   handleUpsertTask,
 } from '../controllers/agentController.js';
@@ -20,6 +22,8 @@ const router = Router();
 
 router.use(requireAuth);
 router.post('/reason', applicationAnswerLimiter, validateBody(agentReasonSchema), handleAgentReason);
+router.get('/applied-jobs', handleListAppliedJobs);
+router.post('/applied-jobs', handleRecordAppliedJob);
 router.get('/tasks', handleListTasks);
 router.post('/tasks', validateBody(upsertTaskSchema), handleUpsertTask);
 router.post('/tasks/stop-all', handleStopAllTasks);

@@ -47,6 +47,13 @@ import {
 } from './taskRegistry.js';
 import { getLocalSavedAnswers } from './userAnswersStore.js';
 import { saveJobContextForTab } from './jobContextStore.js';
+import { hasAppliedToJob, saveConfirmedAppliedJob } from './appliedJobsStore.js';
+import {
+  buildCanonicalJobKey,
+  isNonJobUtilityUrlOrTitle,
+  safeTabsCreate,
+  safeTabsUpdate,
+} from './tabOperationHelper.js';
 import {
   CTA_RETRY_DELAYS_SEC,
   MAX_CTA_RETRY_ATTEMPTS,
@@ -87,7 +94,9 @@ export function mapAgentStageToTaskStatus(stage) {
     case AGENT_STAGES.WAITING_FOR_USER_INFO:
     case AGENT_STAGES.READY_FOR_REVIEW:
     case AGENT_STAGES.AWAITING_USER_SUBMISSION:
+    case AGENT_STAGES.SUBMISSION_UNCONFIRMED:
       return TASK_STATUSES.WAITING;
+    case AGENT_STAGES.SUBMITTING:
     case AGENT_STAGES.SEARCHING_CTA:
     case AGENT_STAGES.MONITORING_PAGE:
     case AGENT_STAGES.WAITING_FOR_PAGE_LOAD:
@@ -471,6 +480,31 @@ export async function runAutonomousApplication(
           message: 'Job listing does not have a valid official application URL.',
         });
       }
+      if (
+        isNonJobUtilityUrlOrTitle({
+          url: session.job.url,
+          title: session.job.title,
+          allowSearchListing: true,
+        })
+      ) {
+        return emit({
+          stage: AGENT_STAGES.JOB_UNAVAILABLE,
+          message: 'Skipped non-job page (help, career guidance, article, or bare search URL).',
+        });
+      }
+      if (
+        resolvedMode === AUTO_APPLY_MODES.AUTONOMOUS &&
+        (await hasAppliedToJob(
+          userId,
+          { url: session.job.url, company: session.job.company, title: session.job.title },
+          { chromeApi }
+        ))
+      ) {
+        return emit({
+          stage: AGENT_STAGES.SUBMITTED,
+          message: 'Already submitted previously (skipped duplicate application).',
+        });
+      }
       await emit({
         stage: AGENT_STAGES.OPENING_JOB,
         message: 'Opening job page...',
@@ -481,7 +515,7 @@ export async function runAutonomousApplication(
           message: 'Autonomous browser control requires running Autofy as a Chrome extension.',
         });
       }
-      const createdTab = await chromeApi.tabs.create({
+      const createdTab = await safeTabsCreate(chromeApi, {
         url: session.job.url,
         active: resolvedMode === AUTO_APPLY_MODES.ASSISTED,
       });
@@ -782,7 +816,7 @@ export async function runAutonomousApplication(
             capturedJd = false;
 
             if (openRes.action === 'navigate_url' && openRes.targetUrl && chromeApi?.tabs?.update) {
-              await chromeApi.tabs.update(tabId, {
+              await safeTabsUpdate(chromeApi, tabId, {
                 url: openRes.targetUrl,
                 active: resolvedMode === AUTO_APPLY_MODES.ASSISTED,
               });
@@ -1031,7 +1065,7 @@ export async function runAutonomousApplication(
           });
 
           if (applyRes.action === 'navigate_url' && applyRes.targetUrl && chromeApi?.tabs?.update) {
-            await chromeApi.tabs.update(tabId, {
+            await safeTabsUpdate(chromeApi, tabId, {
               url: applyRes.targetUrl,
               active: resolvedMode === AUTO_APPLY_MODES.ASSISTED,
             });
@@ -1056,7 +1090,7 @@ export async function runAutonomousApplication(
           ctaRetry: { ...retryState, phase: 'found', nextCheckAtMs: null },
         });
         if (applyRes.action === 'navigate_url' && applyRes.targetUrl && chromeApi?.tabs?.update) {
-          await chromeApi.tabs.update(tabId, { url: applyRes.targetUrl, active: resolvedMode === AUTO_APPLY_MODES.ASSISTED });
+          await safeTabsUpdate(chromeApi, tabId, { url: applyRes.targetUrl, active: resolvedMode === AUTO_APPLY_MODES.ASSISTED });
           await waitTabFn(tabId);
         } else {
           await sleepFn(900);
@@ -1239,13 +1273,180 @@ export async function runAutonomousApplication(
         verificationStatus: validationErrors.length > 0 ? 'validation_errors' : 'verified',
       });
 
-      // STEP 8 — Stop STRICTLY before final Submit/Apply control
+      // STEP 8 — Final submission handling:
+      // - Assisted Apply ALWAYS stops at READY_FOR_REVIEW (user clicks Submit manually).
+      // - Autonomous Apply clicks Submit ONLY when verified as a genuine job application,
+      //   zero validation errors, zero empty required fields, and NOT previously submitted.
+      //   Marks SUBMITTED strictly after reliable confirmation evidence; otherwise SUBMISSION_UNCONFIRMED.
       const activeControls = verifiedState?.controls || state.controls;
       const isFinalStep =
         Boolean(verifiedState?.isFinalReviewStep) ||
         (Boolean(activeControls?.hasSubmitControl) && !activeControls?.hasNextControl);
 
       if (isFinalStep || !activeControls?.hasNextControl) {
+        const canAutoSubmit =
+          resolvedMode === AUTO_APPLY_MODES.AUTONOMOUS &&
+          Boolean(activeControls?.hasSubmitControl) &&
+          !isNonJobUtilityUrlOrTitle({ url: currentUrl, title: session.job?.title || '' });
+
+        if (canAutoSubmit) {
+          if (validationErrors.length > 0 || emptyRequired.length > 0) {
+            return emit({
+              stage: AGENT_STAGES.WAITING_FOR_USER_INFO,
+              pauseReason: validationErrors.length > 0 ? 'validation_errors' : 'missing_required',
+              verificationStatus: 'needs_review',
+              manualItems: manualNotes,
+              message:
+                validationErrors.length > 0
+                  ? `Cannot submit yet — fix validation error(s): ${validationErrors.slice(0, 3).join(', ')}.`
+                  : `Cannot submit yet — complete required field(s): ${emptyRequired.slice(0, 4).join(', ')}.`,
+            });
+          }
+
+          const alreadySubmitted = await hasAppliedToJob(
+            userId,
+            { url: currentUrl, company: session.job?.company || '', title: session.job?.title || '' },
+            { chromeApi }
+          );
+          if (alreadySubmitted) {
+            return emit({
+              stage: AGENT_STAGES.SUBMITTED,
+              message: 'Already submitted previously (duplicate submission prevented).',
+            });
+          }
+
+          await emit({
+            stage: AGENT_STAGES.SUBMITTING,
+            message: 'Submitting application...',
+          });
+
+          const submitRes = await sendMessageFn(tabId, {
+            type: EXTENSION_MESSAGES.AGENT_CLICK_SUBMIT,
+            mode: AUTO_APPLY_MODES.AUTONOMOUS,
+          });
+
+          if (!submitRes?.ok) {
+            if (submitRes?.reason === 'captcha') {
+              return emit({
+                stage: AGENT_STAGES.WAITING_FOR_CAPTCHA,
+                pauseReason: 'captcha',
+                message: submitRes.message || 'Complete CAPTCHA verification to finish submitting.',
+              });
+            }
+            if (submitRes?.reason === 'otp') {
+              return emit({
+                stage: AGENT_STAGES.WAITING_FOR_OTP,
+                pauseReason: 'otp',
+                message: submitRes.message || 'Complete OTP verification to finish submitting.',
+              });
+            }
+            if (submitRes?.reason === 'login') {
+              return emit({
+                stage: AGENT_STAGES.WAITING_FOR_LOGIN,
+                pauseReason: 'login',
+                message: submitRes.message || 'Sign in to finish submitting.',
+              });
+            }
+            await saveHistoryFn(
+              buildApplicationRecord({
+                userId,
+                workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
+                url: currentUrl,
+                companyName: session.job.company,
+                jobTitle: session.job.title,
+                location: session.job.location,
+                status: APPLICATION_STATUS.READY_TO_REVIEW,
+                resume,
+                plan,
+                fillResults: allResults,
+              })
+            );
+            return emit({
+              stage: AGENT_STAGES.READY_FOR_REVIEW,
+              pauseReason: submitRes?.reason || 'awaiting_user_submission',
+              message: submitRes?.message || 'Could not click final Submit automatically. Review on the page.',
+            });
+          }
+
+          // Poll strictly read-only for reliable confirmation evidence — NEVER re-click Submit!
+          let confirmation = null;
+          for (let attempt = 0; attempt < 5; attempt += 1) {
+            await sleepFn(attempt === 0 ? 1200 : 1000);
+            const detectRes = await sendMessageFn(tabId, {
+              type: EXTENSION_MESSAGES.AGENT_DETECT_SUBMISSION,
+            });
+            if (detectRes?.confirmed) {
+              confirmation = detectRes;
+              break;
+            }
+          }
+
+          if (confirmation?.confirmed) {
+            const confirmedAt = new Date().toISOString();
+            const evidence = {
+              confirmed: true,
+              confirmationText: String(confirmation.confirmationText || 'Application submitted').slice(0, 300),
+              confirmedAt,
+              url: String(confirmation.url || currentUrl).slice(0, 900),
+            };
+            const saveAppliedFn =
+              deps.saveAppliedJob ||
+              ((entry) => saveConfirmedAppliedJob(userId, entry, { chromeApi, syncBackend }));
+            await saveAppliedFn({
+              jobTitle: session.job.title,
+              companyName: session.job.company,
+              portal: session.portalName || session.portalId || '',
+              jobUrl: evidence.url || currentUrl,
+              confirmationText: evidence.confirmationText,
+              confirmed: true,
+              appliedAt: confirmedAt,
+            }).catch(() => {});
+            await saveHistoryFn(
+              buildApplicationRecord({
+                userId,
+                workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
+                url: evidence.url || currentUrl,
+                companyName: session.job.company,
+                jobTitle: session.job.title,
+                location: session.job.location,
+                status: APPLICATION_STATUS.SUBMITTED_CONFIRMED,
+                resume,
+                plan,
+                fillResults: allResults,
+              })
+            );
+            return emit({
+              stage: AGENT_STAGES.SUBMITTED,
+              pauseReason: '',
+              submissionEvidence: evidence,
+              verificationStatus: 'verified',
+              message: `Application confirmed: ${evidence.confirmationText}`,
+            });
+          }
+
+          // Uncertain outcome after clicking Submit: NEVER count as applied, NEVER retry clicking Submit!
+          await saveHistoryFn(
+            buildApplicationRecord({
+              userId,
+              workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
+              url: currentUrl,
+              companyName: session.job.company,
+              jobTitle: session.job.title,
+              location: session.job.location,
+              status: APPLICATION_STATUS.SUBMISSION_UNCONFIRMED,
+              resume,
+              plan,
+              fillResults: allResults,
+            })
+          );
+          return emit({
+            stage: AGENT_STAGES.SUBMISSION_UNCONFIRMED,
+            pauseReason: 'submission_unconfirmed',
+            verificationStatus: 'needs_review',
+            message: 'Submit was clicked, but confirmation was not detected yet. Check the tab before retrying.',
+          });
+        }
+
         await saveHistoryFn(
           buildApplicationRecord({
             userId,

@@ -2,6 +2,7 @@ import { EXTENSION_MESSAGES } from '../../../shared/constants.js';
 import { selectAdapterForUrl } from './adapters/index.js';
 import {
   clickApplyEntryControl,
+  clickAutonomousFinalSubmit,
   clickClassifiedCtaOnPage,
   clickSafeNextStepControl,
   detectPortalConnectionState,
@@ -655,6 +656,17 @@ import { createProgressOverlay } from './ui/progressOverlay.js';
 
     if (type === EXTENSION_MESSAGES.AGENT_CLICK_NEXT) {
       const outcome = clickSafeNextStepControl({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+      });
+      sendResponse(outcome);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_CLICK_SUBMIT) {
+      const outcome = clickAutonomousFinalSubmit({
+        mode: message?.mode || '',
         doc: globalThis.document,
         win: globalThis.window,
         url: globalThis.location?.href || '',

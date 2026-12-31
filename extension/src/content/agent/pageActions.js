@@ -667,6 +667,106 @@ export function clickSafeNextStepControl({
 const SUBMISSION_CONFIRMATION_PATTERN =
   /\b(thank\s+you\s+for\s+(?:applying|your\s+application|submitting)|your\s+application\s+(?:has\s+been|was)\s+(?:submitted|received|sent)|application\s+(?:submitted|received|complete[d]?)\s*(?:successfully|!|\.|$)|successfully\s+applied|we(?:'ve|\s+have)\s+received\s+your\s+application|confirmation\s+(?:id|number|code)|applied\s+successfully)\b/i;
 
+const NON_APPLICATION_UTILITY_PAGE_RE =
+  /\/(?:help|support|faq|career-?guide|career-?guidance|career-?advice|salary-?guide|blog|articles?|privacy|terms|login|signin|signup|register)\b/i;
+
+/**
+ * Clicks the final Submit Application / Apply button ONLY inside Autonomous Apply.
+ * Refuses unconditionally for Fill Application, Assisted Apply, CAPTCHA, OTP,
+ * login walls, help/guidance/unrelated pages, validation errors, or empty required fields.
+ */
+export function clickAutonomousFinalSubmit({
+  mode = '',
+  doc = globalThis.document,
+  win = globalThis.window,
+  url = globalThis.location?.href || '',
+} = {}) {
+  if (mode !== 'autonomous') {
+    return {
+      ok: false,
+      reason: 'mode_forbidden',
+      message: 'Automatic final submission is allowed only in Autonomous Apply.',
+    };
+  }
+  try {
+    const parsed = new URL(String(url || ''));
+    if (NON_APPLICATION_UTILITY_PAGE_RE.test(parsed.pathname.toLowerCase())) {
+      return {
+        ok: false,
+        reason: 'not_application_page',
+        message: 'Refused to submit on a non-application utility/help page.',
+      };
+    }
+  } catch {
+    // Allow local/relative URLs in minimal DOM tests when not matching non-application paths.
+  }
+
+  const state = inspectAgentPageState({ doc, win, url });
+  if (state.isUnsupported) {
+    return { ok: false, reason: 'unsupported', message: state.unsupportedNote };
+  }
+  if (state.captchaDetected) {
+    return { ok: false, reason: 'captcha', message: 'Complete CAPTCHA verification manually.' };
+  }
+  if (state.otpRequired) {
+    return { ok: false, reason: 'otp', message: 'Complete OTP verification manually.' };
+  }
+  if (state.loginRequired) {
+    return { ok: false, reason: 'login', message: state.loginReason };
+  }
+  if (!state.hasApplicationForm && !state.controls?.hasSubmitControl) {
+    return {
+      ok: false,
+      reason: 'no_application_form',
+      message: 'No active job application form found to submit.',
+    };
+  }
+  if (state.validation?.invalidFields?.length > 0) {
+    return {
+      ok: false,
+      reason: 'validation_error',
+      message: `Cannot submit with validation errors: ${state.validation.invalidFields.slice(0, 3).join(', ')}.`,
+    };
+  }
+  if (state.validation?.emptyRequired?.length > 0) {
+    return {
+      ok: false,
+      reason: 'missing_required',
+      message: `Required fields still empty: ${state.validation.emptyRequired.slice(0, 4).join(', ')}.`,
+    };
+  }
+
+  const submitEl = findNavigationControl('submit', doc, win);
+  if (!submitEl) {
+    return {
+      ok: false,
+      reason: 'no_submit_control',
+      message: 'No final Submit Application / Apply button found.',
+    };
+  }
+  const label = getClickableText(submitEl);
+  if (/\b(delete|withdraw|cancel|unsubscribe|report|save\s+job|bookmark|share)\b/i.test(label)) {
+    return {
+      ok: false,
+      reason: 'unsafe_control',
+      message: `Refused to click unsafe button "${label}".`,
+    };
+  }
+
+  try {
+    submitEl.scrollIntoView?.({ behavior: 'auto', block: 'center' });
+  } catch {
+    // Ignore scroll failures.
+  }
+
+  if (typeof submitEl.click === 'function') {
+    submitEl.click();
+    return { ok: true, action: 'clicked_submit', label };
+  }
+
+  return { ok: false, reason: 'unclickable', message: 'Final Submit button could not be clicked.' };
+}
+
 /**
  * Strictly read-only detection of genuine submission confirmation evidence.
  * NEVER treats a filled application form or review page as submitted.

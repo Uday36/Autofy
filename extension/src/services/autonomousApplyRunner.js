@@ -11,6 +11,12 @@ import { ingestBrowserJobs } from './api.js';
 import { deriveSearchFromProfile } from './browserDiscoveryAgent.js';
 import { ensureContentScript } from './formDetection.js';
 import { findPortalById, getAllPortals, savePortalStatus } from './portalRegistry.js';
+import { hasAppliedToJob } from './appliedJobsStore.js';
+import {
+  buildCanonicalJobKey,
+  isNonJobUtilityUrlOrTitle,
+  safeTabsCreate,
+} from './tabOperationHelper.js';
 import {
   acquireTaskLock,
   countConfirmedTaskSubmissions,
@@ -32,8 +38,8 @@ function getChromeApi(override) {
   return override || (typeof globalThis.chrome !== 'undefined' ? globalThis.chrome : undefined);
 }
 
-function normalizeJobKey(rawUrl = '') {
-  return String(rawUrl || '').split('#')[0].split('?')[0].trim().toLowerCase();
+function normalizeJobKey(rawUrl = '', company = '', title = '') {
+  return buildCanonicalJobKey({ url: rawUrl, company, title });
 }
 
 async function waitForTabLoad(tabId, chromeApi, timeoutMs = TAB_LOAD_TIMEOUT_MS) {
@@ -171,7 +177,7 @@ export async function runPortalAutonomousWorker(
         jobContext: { url: startUrl, title: `${portal.name} search`, company: portal.name, location },
       });
 
-      const createdTab = await chromeApi.tabs.create({ url: startUrl, active: false });
+      const createdTab = await safeTabsCreate(chromeApi, { url: startUrl, active: false });
       searchTabId = createdTab?.id || null;
       if (!searchTabId) {
         await updatePortalTask({
@@ -229,8 +235,15 @@ export async function runPortalAutonomousWorker(
     for (const job of rawJobs) {
       const url = job.applyUrl || job.url || '';
       if (!/^https?:\/\//i.test(url)) continue;
-      const key = normalizeJobKey(url);
+      if (isNonJobUtilityUrlOrTitle({ url, title: job.title || '' })) continue;
+      const key = normalizeJobKey(url, job.company || '', job.title || '');
       if (seenJobUrls.has(key) || processedUrls.has(key)) continue;
+      const alreadyApplied = await hasAppliedToJob(
+        userId,
+        { url, company: job.company || '', title: job.title || '' },
+        { chromeApi }
+      );
+      if (alreadyApplied) continue;
       seenJobUrls.add(key);
       eligibleJobs.push({
         id: job.externalId || url,
@@ -336,9 +349,9 @@ export async function runPortalAutonomousWorker(
     const finalConfirmed = await countConfirmedFn();
     if (!checkStop() && !hitLimit) {
       await updatePortalTask({
-        status: TASK_STATUSES.WAITING,
-        stage: AGENT_STAGES.READY_FOR_REVIEW,
-        message: `Prepared ${processedCount} application${processedCount === 1 ? '' : 's'} on ${portal.name}. Review & submit each manually (${finalConfirmed} confirmed).`,
+        status: finalConfirmed > 0 ? TASK_STATUSES.COMPLETED : TASK_STATUSES.WAITING,
+        stage: finalConfirmed > 0 ? AGENT_STAGES.SUBMITTED : AGENT_STAGES.READY_FOR_REVIEW,
+        message: `Processed ${processedCount} job${processedCount === 1 ? '' : 's'} on ${portal.name} (${finalConfirmed} confirmed submission${finalConfirmed === 1 ? '' : 's'}).`,
         progress: {
           current: processedCount,
           total: eligibleJobs.length,
@@ -503,7 +516,9 @@ export async function runMultiPortalAutonomousApply(
         ? TASK_STATUSES.STOPPED
         : stopSignal === 'paused'
           ? TASK_STATUSES.PAUSED
-          : TASK_STATUSES.WAITING;
+          : confirmed > 0
+            ? TASK_STATUSES.COMPLETED
+            : TASK_STATUSES.WAITING;
 
     await upsertTaskFn({
       taskId: parentTaskId,
@@ -518,11 +533,13 @@ export async function runMultiPortalAutonomousApply(
           ? AGENT_STAGES.STOPPED
           : stopSignal === 'paused'
             ? AGENT_STAGES.PAUSED
-            : AGENT_STAGES.READY_FOR_REVIEW,
+            : confirmed > 0
+              ? AGENT_STAGES.SUBMITTED
+              : AGENT_STAGES.READY_FOR_REVIEW,
       message:
         stopSignal === 'stopped'
-          ? `Stopped (${totalProcessed} prepared, ${confirmed} confirmed).`
-          : `Prepared ${totalProcessed} application${totalProcessed === 1 ? '' : 's'} across ${portals.length} portal${portals.length === 1 ? '' : 's'} (${confirmed} confirmed). Review & submit manually.`,
+          ? `Stopped (${totalProcessed} processed, ${confirmed} confirmed).`
+          : `Processed ${totalProcessed} application${totalProcessed === 1 ? '' : 's'} across ${portals.length} portal${portals.length === 1 ? '' : 's'} (${confirmed} confirmed).`,
       progress: {
         current: totalProcessed,
         total: totalProcessed,

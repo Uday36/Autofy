@@ -441,6 +441,12 @@ describe('AgentOrchestrator — retry timing, expired stop, stop signal, listing
             phase = 'form';
             return { ok: true, action: 'clicked', label: 'Quick Apply', signature: 'sig_qa_1' };
           }
+          if (msg.type === EXTENSION_MESSAGES.AGENT_CLICK_SUBMIT) {
+            return { ok: true, action: 'clicked_submit', label: 'Submit Application' };
+          }
+          if (msg.type === EXTENSION_MESSAGES.AGENT_DETECT_SUBMISSION) {
+            return { ok: true, confirmed: true, confirmationText: 'Application submitted successfully', url: 'https://acme.example/jobs/1/done' };
+          }
           return { ok: true };
         },
       }
@@ -450,7 +456,8 @@ describe('AgentOrchestrator — retry timing, expired stop, stop signal, listing
     assert.deepEqual(sleepWaits.slice(0, 2), [1000, 2000]);
     assert.equal(clickCount, 1); // Zero duplicate clicks!
     assert.equal(aiCalls, 1); // AI NOT called on retry attempts!
-    assert.equal(result.stage, AGENT_STAGES.READY_FOR_REVIEW);
+    assert.equal(result.stage, AGENT_STAGES.SUBMITTED);
+    assert.equal(result.submissionEvidence?.confirmed, true);
   });
 
   it('transitions to active MONITORING_PAGE (not PAUSED) after 9 failed attempts and schedules alarm', async () => {
@@ -620,12 +627,19 @@ describe('AgentOrchestrator — retry timing, expired stop, stop signal, listing
             step = 'form';
             return { ok: true, action: 'clicked', label: 'Apply Now', signature: 'sig_apply_123' };
           }
+          if (msg.type === EXTENSION_MESSAGES.AGENT_CLICK_SUBMIT) {
+            return { ok: true, action: 'clicked_submit', label: 'Submit Application' };
+          }
+          if (msg.type === EXTENSION_MESSAGES.AGENT_DETECT_SUBMISSION) {
+            return { ok: true, confirmed: true, confirmationText: 'Thank you for applying!', url: 'https://jobs.example/apply/123/done' };
+          }
           return { ok: true };
         },
       }
     );
 
-    assert.equal(result.stage, AGENT_STAGES.READY_FOR_REVIEW);
+    assert.equal(result.stage, AGENT_STAGES.SUBMITTED);
+    assert.equal(result.submissionEvidence?.confirmed, true);
     assert.equal(result.entryHops, 2);
     assert.equal(result.filledTotal, 1);
 

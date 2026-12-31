@@ -59,6 +59,7 @@ import {
   IconSearch,
 } from '../ui/Icons.jsx';
 import AgentProgressCard from './AgentProgressCard.jsx';
+import AppliedJobsScreen from './AppliedJobsScreen.jsx';
 import CentralActivityPanel from './CentralActivityPanel.jsx';
 import PortalSelectionPanel from './PortalSelectionPanel.jsx';
 
@@ -131,6 +132,7 @@ export default function AutoApplyScreen({
   // Dual-mode Auto Apply & Multi-Task Activity state
   const [showAutonomousPanel, setShowAutonomousPanel] = useState(false);
   const [showActivityPanel, setShowActivityPanel] = useState(false);
+  const [showAppliedJobs, setShowAppliedJobs] = useState(false);
   const [allPortals, setAllPortals] = useState([...BUILT_IN_PORTALS]);
   const [portalStatuses, setPortalStatuses] = useState({});
   const [autonomousPortalIds, setAutonomousPortalIds] = useState(['naukri', 'unstop', 'internshala']);
@@ -919,6 +921,17 @@ export default function AutoApplyScreen({
 
   const hasActiveSearchOrFilter = Boolean(searchText.trim() || activeFilterCount > 0);
 
+  if (showAppliedJobs) {
+    return (
+      <div className="mx-auto flex w-full max-w-[440px] flex-col gap-3">
+        <AppliedJobsScreen
+          userId={userId}
+          onBack={() => setShowAppliedJobs(false)}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto flex w-full max-w-[440px] flex-col gap-3">
       <Banner tone="error" message={errorMessage} onDismiss={() => setErrorMessage('')} />
@@ -975,13 +988,24 @@ export default function AutoApplyScreen({
         </button>
       </div>
 
-      {/* Subtle Active Tab Indicator (read-only context, never mixes Fill/Email state) */}
-      {(activeTabInfo.siteName || activeTabInfo.domain) && (
-        <p className="truncate px-0.5 text-[10.5px] font-medium text-[#5c6562]">
-          Active tab: <span className="font-semibold text-[#18221f]">{activeTabInfo.siteName || activeTabInfo.domain}</span>
-          {activeTabInfo.isEmailSite ? ' · Use Auto Email below' : ''}
+      {/* Subtle Active Tab Indicator + simple text-style Applied Jobs link */}
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <p className="truncate text-[10.5px] font-medium text-[#5c6562]">
+          {activeTabInfo.siteName || activeTabInfo.domain ? (
+            <>
+              Active tab: <span className="font-semibold text-[#18221f]">{activeTabInfo.siteName || activeTabInfo.domain}</span>
+              {activeTabInfo.isEmailSite ? ' · Use Auto Email below' : ''}
+            </>
+          ) : null}
         </p>
-      )}
+        <button
+          type="button"
+          onClick={() => setShowAppliedJobs(true)}
+          className="shrink-0 text-[11px] font-semibold text-[#15453b] hover:underline"
+        >
+          Applied Jobs
+        </button>
+      </div>
 
       {showAutonomousPanel && (
         <PortalSelectionPanel

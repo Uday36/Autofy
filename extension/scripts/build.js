@@ -12,11 +12,13 @@ import {
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const extensionRoot = path.resolve(currentDir, '..');
 
-function loadPublicExtensionEnv(mode = 'production') {
+function loadPublicExtensionEnv() {
   // Strictly load only VITE_-prefixed public variables; backend secrets are never read.
-  // Allow process.env overrides so release CI/CLI builds work without editing extension/.env.
-  const loaded = loadEnv(mode, extensionRoot, 'VITE_');
+  // Release builds load `.env` + `.env.production`; dev builds load `.env` + `.env.development`.
+  // process.env overrides still take precedence for CI/CLI builds.
   const releaseMode = isReleaseBuildEnabled(process.env.AUTOFY_RELEASE_BUILD, process.argv.slice(2));
+  const envMode = releaseMode ? 'production' : 'development';
+  const loaded = loadEnv(envMode, extensionRoot, 'VITE_');
   const apiBaseUrl =
     process.env.VITE_API_BASE_URL !== undefined
       ? process.env.VITE_API_BASE_URL
@@ -82,7 +84,7 @@ async function verifyReleaseBundleHasNoLocalhost() {
 
 async function buildExtension() {
   const mode = 'production';
-  const publicEnv = loadPublicExtensionEnv(mode);
+  const publicEnv = loadPublicExtensionEnv();
 
   const envDefine = {
     'import.meta.env.VITE_API_BASE_URL': JSON.stringify(publicEnv.apiBaseUrl),

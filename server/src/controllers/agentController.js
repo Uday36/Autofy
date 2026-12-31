@@ -1,7 +1,9 @@
 import { runGeminiAgentDecision } from '../services/aiProviderService.js';
 import {
   getAutomationTask,
+  listAppliedJobs,
   listAutomationTasks,
+  recordConfirmedAppliedJob,
   stopAllAutomationTasks,
   updateAutomationTaskStatus,
   upsertAutomationTask,
@@ -77,6 +79,30 @@ export async function handleStopAllTasks(req, res, next) {
       userId: req.auth.userId,
     });
     return res.status(200).json(result);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function handleListAppliedJobs(req, res, next) {
+  try {
+    const result = await listAppliedJobs({
+      userId: req.auth.userId,
+      limit: req.query.limit,
+    });
+    return res.status(200).json(result);
+  } catch (error) {
+    return next(error);
+  }
+}
+
+export async function handleRecordAppliedJob(req, res, next) {
+  try {
+    const record = await recordConfirmedAppliedJob({
+      userId: req.auth.userId,
+      payload: req.body || {},
+    });
+    return res.status(201).json({ item: record });
   } catch (error) {
     return next(error);
   }

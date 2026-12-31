@@ -138,11 +138,17 @@ export const APPLICATION_STATUS = Object.freeze({
   NEEDS_ATTENTION: 'needs_attention',
   READY_TO_REVIEW: 'ready_to_review',
   SUBMITTED_BY_USER: 'submitted_by_user',
+  SUBMITTED_CONFIRMED: 'submitted_confirmed',
+  SUBMISSION_UNCONFIRMED: 'submission_unconfirmed',
   PAUSED: 'paused',
 });
 
 export function normalizeApplicationStatus(rawStatus = '') {
   switch (String(rawStatus || '').toLowerCase()) {
+    case 'submitted_confirmed':
+      return APPLICATION_STATUS.SUBMITTED_CONFIRMED;
+    case 'submission_unconfirmed':
+      return APPLICATION_STATUS.SUBMISSION_UNCONFIRMED;
     case 'submitted_by_user':
       return APPLICATION_STATUS.SUBMITTED_BY_USER;
     case 'paused':

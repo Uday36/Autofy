@@ -46,6 +46,7 @@ export const API_PATHS = {
   AGENT_REASON: '/api/agent/reason',
   AGENT_TASKS: '/api/agent/tasks',
   AGENT_TASKS_STOP_ALL: '/api/agent/tasks/stop-all',
+  APPLIED_JOBS: '/api/agent/applied-jobs',
   ACCOUNT: '/api/account',
   ACCOUNT_EXPORT: '/api/account/export',
 };
@@ -138,6 +139,7 @@ export const EXTENSION_MESSAGES = {
   AGENT_INSPECT_PAGE: 'AUTOFY_AGENT_INSPECT_PAGE',
   AGENT_CLICK_APPLY: 'AUTOFY_AGENT_CLICK_APPLY',
   AGENT_CLICK_NEXT: 'AUTOFY_AGENT_CLICK_NEXT',
+  AGENT_CLICK_SUBMIT: 'AUTOFY_AGENT_CLICK_SUBMIT',
   AGENT_DETECT_SUBMISSION: 'AUTOFY_AGENT_DETECT_SUBMISSION',
   AGENT_DISCOVER_LISTING: 'AUTOFY_AGENT_DISCOVER_LISTING',
   AGENT_OPEN_JOB_CARD: 'AUTOFY_AGENT_OPEN_JOB_CARD',
@@ -236,6 +238,8 @@ export const AGENT_STAGES = {
   VERIFYING: 'verifying',
   READY_FOR_REVIEW: 'ready_for_review',
   AWAITING_USER_SUBMISSION: 'awaiting_user_submission',
+  SUBMITTING: 'submitting',
+  SUBMISSION_UNCONFIRMED: 'submission_unconfirmed',
   SUBMITTED: 'submitted',
   JOB_UNAVAILABLE: 'job_unavailable',
   APPLICATION_BLOCKED: 'application_blocked',
@@ -252,6 +256,9 @@ export const JOB_FIT_LEVELS = {
   LIMITED_EVIDENCE: 'limited_evidence',
   INSUFFICIENT_PROFILE_DATA: 'insufficient_profile_data',
 };
+
+export const APPLIED_JOBS_TTL_DAYS = 3;
+export const APPLIED_JOBS_TTL_MS = APPLIED_JOBS_TTL_DAYS * 24 * 60 * 60 * 1000;
 
 export const STEP_STATUS = {
   PENDING: 'pending',

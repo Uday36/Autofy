@@ -5,6 +5,7 @@ import {
 } from '../content/discovery/portalExtractor.js';
 import { ingestBrowserJobs } from './api.js';
 import { ensureContentScript } from './formDetection.js';
+import { safeTabsCreate, safeTabsUpdate } from './tabOperationHelper.js';
 
 const STORAGE_KEY_PREFIX = 'autofy_browser_discovery:';
 const TAB_LOAD_TIMEOUT_MS = 18000;
@@ -222,10 +223,10 @@ export async function runBrowserDiscovery(
 
     if (!resumingSameTab) {
       if (!tabId) {
-        const created = await chromeApi.tabs.create({ url: searchUrl, active: true });
+        const created = await safeTabsCreate(chromeApi, { url: searchUrl, active: true });
         tabId = created?.id || null;
       } else if (chromeApi.tabs.update) {
-        await chromeApi.tabs.update(tabId, { url: searchUrl, active: true });
+        await safeTabsUpdate(chromeApi, tabId, { url: searchUrl, active: true });
       }
       if (!tabId) {
         return emit({

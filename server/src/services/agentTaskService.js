@@ -1,4 +1,5 @@
-import { TASK_STATUSES } from '../../../shared/constants.js';
+import { APPLIED_JOBS_TTL_DAYS, APPLIED_JOBS_TTL_MS, TASK_STATUSES } from '../../../shared/constants.js';
+import { AppliedJob, toPublicAppliedJob } from '../models/AppliedJob.js';
 import { AutomationTask, toPublicAutomationTask } from '../models/AutomationTask.js';
 import { UserJobAction } from '../models/UserJobAction.js';
 import { AppError } from '../utils/appError.js';
@@ -98,23 +99,43 @@ export async function upsertAutomationTask(
     { upsert: true, new: true, setDefaultsOnInsert: true }
   ).lean();
 
-  // Mirror confirmed submissions into UserJobAction (`applied`) without duplicating logic.
-  if (isConfirmed && safeEvidenceUrl && ActionModel?.findOneAndUpdate) {
+  // Mirror confirmed submissions into UserJobAction (`applied`) AND the 3-day TTL AppliedJob collection.
+  if (isConfirmed && safeEvidenceUrl) {
     const canonicalJobId = String(payload.jobContext?.jobId || safeEvidenceUrl).slice(0, 320);
-    await ActionModel.findOneAndUpdate(
-      { userId, jobId: canonicalJobId, action: 'applied' },
-      {
-        $set: {
-          canonicalUrl: safeEvidenceUrl.slice(0, 800),
-          metadata: {
-            title: payload.jobContext?.title || '',
-            company: payload.jobContext?.company || '',
-            confirmedAt: now.toISOString(),
-            source: 'submission_confirmed',
+    if (ActionModel?.findOneAndUpdate) {
+      await ActionModel.findOneAndUpdate(
+        { userId, jobId: canonicalJobId, action: 'applied' },
+        {
+          $set: {
+            canonicalUrl: safeEvidenceUrl.slice(0, 800),
+            metadata: {
+              title: payload.jobContext?.title || '',
+              company: payload.jobContext?.company || '',
+              confirmedAt: now.toISOString(),
+              source: 'submission_confirmed',
+            },
           },
         },
-      },
-      { upsert: true, new: true }
+        { upsert: true, new: true }
+      ).catch(() => {});
+    }
+    const confirmedDate = payload.submissionEvidence?.confirmedAt
+      ? new Date(payload.submissionEvidence.confirmedAt)
+      : now;
+    await recordConfirmedAppliedJob(
+      {
+        userId,
+        payload: {
+          jobKey: canonicalJobId,
+          jobTitle: payload.jobContext?.title || '',
+          companyName: payload.jobContext?.company || '',
+          portal: payload.portalName || payload.portalId || '',
+          jobUrl: safeEvidenceUrl,
+          confirmationText: payload.submissionEvidence?.confirmationText || '',
+          confirmed: true,
+          appliedAt: confirmedDate,
+        },
+      }
     ).catch(() => {});
   }
 
@@ -225,4 +246,85 @@ export async function countConfirmedSubmissions(
     if (key) seenUrls.add(key);
   }
   return seenUrls.size || (docs || []).length;
+}
+
+/**
+ * Records a strictly CONFIRMED applied job in the dedicated 3-day TTL `applied_jobs` collection.
+ * Never records discovered, opened, prepared, filled, or unconfirmed applications.
+ */
+export async function recordConfirmedAppliedJob(
+  { userId, payload = {} },
+  { AppliedJobModel = AppliedJob } = {}
+) {
+  if (!payload.confirmed) {
+    throw new AppError(400, 'Only confirmed submissions can be recorded in Applied Jobs.', {
+      code: 'SUBMISSION_NOT_CONFIRMED',
+    });
+  }
+  const safeUrl = sanitizeTaskUrl(payload.jobUrl || '');
+  const jobKey = String(payload.jobKey || safeUrl || '')
+    .trim()
+    .toLowerCase()
+    .slice(0, 360);
+  if (!jobKey) {
+    throw new AppError(400, 'A canonical job identifier or URL is required.', {
+      code: 'JOB_KEY_REQUIRED',
+    });
+  }
+
+  const parsedAppliedAt = payload.appliedAt ? new Date(payload.appliedAt) : new Date();
+  const appliedAt = Number.isNaN(parsedAppliedAt.getTime()) ? new Date() : parsedAppliedAt;
+  const expiresAt = new Date(appliedAt.getTime() + APPLIED_JOBS_TTL_MS);
+
+  const doc = await AppliedJobModel.findOneAndUpdate(
+    { userId, jobKey },
+    {
+      $set: {
+        jobTitle: String(payload.jobTitle || '').trim().slice(0, 220),
+        companyName: String(payload.companyName || '').trim().slice(0, 180),
+        portal: String(payload.portal || '').trim().slice(0, 120),
+        jobUrl: safeUrl,
+        status: 'submitted_confirmed',
+        confirmationText: String(payload.confirmationText || '').trim().slice(0, 300),
+        appliedAt,
+        expiresAt,
+      },
+      $setOnInsert: {
+        userId,
+        jobKey,
+      },
+    },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  ).lean();
+
+  return toPublicAppliedJob(doc);
+}
+
+/**
+ * Lists strictly non-expired, confirmed applied jobs for the authenticated user.
+ * Filters `expiresAt > now` at query time so expired records are never returned
+ * even before MongoDB's background TTL monitor removes them.
+ */
+export async function listAppliedJobs(
+  { userId, limit = 100 },
+  { AppliedJobModel = AppliedJob, now = new Date() } = {}
+) {
+  const safeLimit = Math.min(Math.max(1, Number(limit) || 100), 250);
+  const filter = {
+    userId,
+    status: 'submitted_confirmed',
+    expiresAt: { $gt: now },
+  };
+  const [docs, total] = await Promise.all([
+    AppliedJobModel.find(filter)
+      .sort({ appliedAt: -1 })
+      .limit(safeLimit)
+      .lean(),
+    AppliedJobModel.countDocuments(filter),
+  ]);
+  return {
+    items: (docs || []).map(toPublicAppliedJob),
+    total: Number(total) || (docs || []).length,
+    ttlDays: APPLIED_JOBS_TTL_DAYS,
+  };
 }

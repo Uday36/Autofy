@@ -1041,3 +1041,18 @@ export function stopAllBackendAutomationTasks() {
     timeoutMs: 10000,
   });
 }
+
+export function fetchAppliedJobs({ limit = 100 } = {}) {
+  return authenticatedRequestJson(`${API_PATHS.APPLIED_JOBS}?limit=${encodeURIComponent(String(limit))}`, {
+    method: 'GET',
+    timeoutMs: 10000,
+  });
+}
+
+export function recordAppliedJob(payload) {
+  return authenticatedRequestJson(API_PATHS.APPLIED_JOBS, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 10000,
+  });
+}

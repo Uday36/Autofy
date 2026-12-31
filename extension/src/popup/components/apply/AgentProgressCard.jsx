@@ -28,6 +28,8 @@ const STAGE_LABEL = {
   [AGENT_STAGES.VERIFYING]: 'Verifying application',
   [AGENT_STAGES.READY_FOR_REVIEW]: 'Ready for final review',
   [AGENT_STAGES.AWAITING_USER_SUBMISSION]: 'Ready for final review',
+  [AGENT_STAGES.SUBMITTING]: 'Submitting application',
+  [AGENT_STAGES.SUBMISSION_UNCONFIRMED]: 'Submission unconfirmed',
   [AGENT_STAGES.SUBMITTED]: 'Submission confirmed',
   [AGENT_STAGES.JOB_UNAVAILABLE]: 'Job unavailable',
   [AGENT_STAGES.APPLICATION_BLOCKED]: 'Application blocked',
@@ -58,6 +60,7 @@ const ACTIVE_STAGES = new Set([
   AGENT_STAGES.ANSWERING_QUESTIONS,
   AGENT_STAGES.NEXT_STEP,
   AGENT_STAGES.VERIFYING,
+  AGENT_STAGES.SUBMITTING,
 ]);
 
 const RESUMABLE_STAGES = new Set([

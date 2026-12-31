@@ -3,6 +3,7 @@ import {
   detectLoginWallOnPage,
 } from '../agent/pageActions.js';
 import { cleanSafeText } from '../engine/labelResolver.js';
+import { isNonJobUtilityUrlOrTitle } from '../../services/tabOperationHelper.js';
 
 export const BROWSER_DISCOVERY_PORTALS = Object.freeze([
   {
@@ -241,6 +242,7 @@ export function extractJobsFromPortalPage({
     const linkEl = card.tagName === 'A' ? card : card.querySelector?.(spec.link);
     const applyUrl = resolveHttpUrl(linkEl?.getAttribute?.('href') || '', url);
     if (!title || !company || !applyUrl || seenUrls.has(applyUrl.toLowerCase())) continue;
+    if (isNonJobUtilityUrlOrTitle({ url: applyUrl, title })) continue;
     seenUrls.add(applyUrl.toLowerCase());
 
     const location = readFirstText(card, spec.location) || 'India';
@@ -285,6 +287,7 @@ export function extractJobsFromPortalPage({
       const applyUrl = resolveHttpUrl(linkEl?.getAttribute?.('href') || '', url);
       if (!title || title.length < 4 || title.length > 140 || !applyUrl) continue;
       if (/^(jobs|careers|apply|view all|back|home|login|sign in)$/i.test(title)) continue;
+      if (isNonJobUtilityUrlOrTitle({ url: applyUrl, title })) continue;
       if (seenUrls.has(applyUrl.toLowerCase())) continue;
       seenUrls.add(applyUrl.toLowerCase());
       extracted.push({
