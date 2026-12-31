@@ -9,9 +9,50 @@ import {
   REPEATABLE_SECONDARY_INDEX_PATTERN,
 } from './autofillConstants.js';
 import { findBestSavedAnswerMatch, isBlockedFromLocalMemory } from '../../services/userAnswersStore.js';
-import { resolveFieldFromPersonalLibrary } from './personalLibraryResolver.js';
+import { resolveFieldFromPersonalLibrary, matchOptionForLibraryAnswer } from './personalLibraryResolver.js';
+import { isDobOnlyField, isGenderOnlyField } from '../engine/sensitivityFilter.js';
+
+// Regulated demographic, legal, criminal, and gov-ID attributes that remain strictly
+// manual-only even when Personal Answer Library contains text.
+const HARD_BLOCKED_LIBRARY_PATTERNS = new RegExp(
+  [
+    '\\bsex\\b',
+    '\\bsexual\\s*orientation\\b',
+    '\\blgbtq\\+?\\b',
+    '\\btransgender\\b',
+    '\\bmarital\\s*status\\b',
+    '\\bcivil\\s*status\\b',
+    '\\brace\\b',
+    '\\bethnicity\\b',
+    '\\bhispanic\\b',
+    '\\blatin[oax]\\b',
+    '\\bveteran\\b',
+    '\\bdisability\\b',
+    '\\beeo\\b',
+    '\\bdemographic\\b',
+    '\\bnationality\\b',
+    '\\bnational\\s*(?:id|identifier|insurance|number)\\b',
+    '\\btax\\s*(?:id|identification|number)\\b',
+    '\\btin\\b',
+    '\\bein\\b',
+    '\\bsin\\b',
+    '\\bsocial\\s*insurance\\b',
+    '\\bssn\\b',
+    '\\baadhaar\\b',
+    '\\bpan\\s*(?:card|number|no|id)\\b',
+    '\\bpassport\\b',
+    '\\bbvn\\b',
+    '\\bnin\\b',
+    '\\bcriminal\\b',
+    '\\bfelony\\b',
+    '\\bmisdemeanor\\b',
+    '\\bconviction\\b',
+    '\\barrest\\s*(?:history|record)\\b',
+  ].join('|'),
+  'i'
+);
 import { buildProfileValueMap } from './valueResolver.js';
-import { arePhoneValuesEquivalent } from './phoneHelper.js';
+import { arePhoneValuesEquivalent, formatPhoneForElement } from './phoneHelper.js';
 
 const SENSITIVE_AUTOCOMPLETE_PATTERN = /^(?:bday|sex|cc-|one-time-code|current-password|new-password)/i;
 
@@ -538,6 +579,179 @@ export function buildAutofillPlan({
       continue;
     }
 
+    // 2b. Native grouped radio buttons (<input type="radio" name="..."> sharing a groupLabel + groupOptions).
+    // Evaluates the group question once and selects AT MOST ONE confident matching option.
+    if (
+      field.type === 'radio' &&
+      field.groupLabel &&
+      Array.isArray(field.groupOptions) &&
+      field.groupOptions.length >= 2
+    ) {
+      const groupProbe = `${field.groupLabel} ${field.name || ''}`.toLowerCase();
+      const groupIsGender = isGenderOnlyField(field, field.groupLabel);
+      const groupIsHardBlocked =
+        !groupIsGender && HARD_BLOCKED_LIBRARY_PATTERNS.test(groupProbe);
+      const groupIsManualOnly =
+        !groupIsGender &&
+        (field.category === FIELD_CATEGORIES.EMPLOYMENT_QUESTIONS ||
+          MANUAL_ONLY_PATTERNS.test(groupProbe));
+      // Allow approved, active Personal Answer Library answers for Gender AND
+      // user-configured employment/preference radio groups (relocation, work auth,
+      // sponsorship, availability, etc.). Regulated demographics/gov IDs stay blocked.
+      const libHit =
+        personalLibrary && !groupIsHardBlocked
+          ? resolveFieldFromPersonalLibrary({
+              field: { ...field, label: field.groupLabel, type: 'radio-group', options: field.groupOptions },
+              librarySnapshot: personalLibrary,
+              jobContext,
+            })
+          : null;
+      if (libHit?.value) {
+        const optionMatch = matchOptionForLibraryAnswer(libHit.value, {
+          type: 'radio-group',
+          options: [{ label: field.label, value: field.label }],
+        });
+        const valMatch =
+          !optionMatch &&
+          field.id &&
+          field.id.startsWith('nameval:')
+            ? matchOptionForLibraryAnswer(libHit.value, {
+                type: 'radio-group',
+                options: [{ label: field.id.split('|').slice(1).join('|') }],
+              })
+            : '';
+        const isWinner =
+          Boolean(optionMatch || valMatch) ||
+          String(field.label || '').trim().toLowerCase() === String(libHit.value).trim().toLowerCase();
+        if (isWinner) {
+          const alreadyChecked = Boolean(field.currentValue);
+          items.push({
+            fieldId: field.id,
+            label: field.label,
+            type: field.type,
+            category: field.category,
+            required: Boolean(field.required),
+            ...identityMeta,
+            status: alreadyChecked ? MATCH_STATUS.ALREADY_POPULATED : MATCH_STATUS.READY,
+            proposedValue: libHit.value,
+            currentValue: field.currentValue || '',
+            matchSource: 'personal_library',
+            confidence: libHit.confidence,
+            approved: !alreadyChecked,
+            allowOverwrite: false,
+            reason: alreadyChecked
+              ? 'Matching radio option is already selected.'
+              : `Selected matching option for "${field.groupLabel}" from your Personal Answer Library.`,
+          });
+          continue;
+        }
+        items.push({
+          fieldId: field.id,
+          label: field.label,
+          type: field.type,
+          category: field.category,
+          required: Boolean(field.required),
+          ...identityMeta,
+          status: MATCH_STATUS.SKIPPED,
+          proposedValue: '',
+          currentValue: field.currentValue || '',
+          matchSource: 'personal_library',
+          confidence: 0,
+          approved: false,
+          allowOverwrite: false,
+          reason: 'Another option in this radio group matched your saved answer.',
+        });
+        continue;
+      }
+      if (groupIsGender || groupIsManualOnly) {
+        items.push({
+          fieldId: field.id,
+          label: field.label,
+          type: field.type,
+          category: field.category,
+          required: Boolean(field.required),
+          ...identityMeta,
+          status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+          proposedValue: '',
+          currentValue: field.currentValue || '',
+          matchSource: 'manual_only_question',
+          confidence: 0,
+          approved: false,
+          allowOverwrite: false,
+          reason: groupIsGender
+            ? 'No approved Personal Answer Library answer matched this Gender option.'
+            : 'Autofy does not guess employment, salary, work-auth, or demographic answers.',
+        });
+        continue;
+      }
+    }
+
+    // 2c. Native grouped checkboxes (<input type="checkbox" name="..."> sharing a non-legal groupLabel + groupOptions).
+    // Legal/consent groups are already blocked in step 2 above.
+    if (
+      field.type === 'checkbox' &&
+      field.groupLabel &&
+      Array.isArray(field.groupOptions) &&
+      field.groupOptions.length >= 2 &&
+      !HARD_BLOCKED_LIBRARY_PATTERNS.test(`${field.groupLabel} ${field.name || ''}`)
+    ) {
+      const libHit = personalLibrary
+        ? resolveFieldFromPersonalLibrary({
+            field: { ...field, label: field.groupLabel, type: 'checkbox-group', options: field.groupOptions },
+            librarySnapshot: personalLibrary,
+            jobContext,
+          })
+        : null;
+      if (libHit?.value) {
+        const selectedSet = new Set(
+          String(libHit.value)
+            .split(/[,;\n]+/)
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+        );
+        const isSelected = selectedSet.has(String(field.label || '').trim().toLowerCase());
+        if (isSelected) {
+          const alreadyChecked = Boolean(field.currentValue);
+          items.push({
+            fieldId: field.id,
+            label: field.label,
+            type: field.type,
+            category: field.category,
+            required: Boolean(field.required),
+            ...identityMeta,
+            status: alreadyChecked ? MATCH_STATUS.ALREADY_POPULATED : MATCH_STATUS.READY,
+            proposedValue: field.label,
+            currentValue: field.currentValue || '',
+            matchSource: 'personal_library',
+            confidence: libHit.confidence,
+            approved: !alreadyChecked,
+            allowOverwrite: false,
+            reason: alreadyChecked
+              ? 'Matching checkbox is already selected.'
+              : `Selected matching option for "${field.groupLabel}" from your Personal Answer Library.`,
+          });
+          continue;
+        }
+        items.push({
+          fieldId: field.id,
+          label: field.label,
+          type: field.type,
+          category: field.category,
+          required: Boolean(field.required),
+          ...identityMeta,
+          status: MATCH_STATUS.SKIPPED,
+          proposedValue: '',
+          currentValue: field.currentValue || '',
+          matchSource: 'personal_library',
+          confidence: 0,
+          approved: false,
+          allowOverwrite: false,
+          reason: 'Option not present in your saved Personal Answer Library selection.',
+        });
+        continue;
+      }
+    }
+
     // 3. Hard-block sensitive/ambiguous employment, demographic & sensitive autocomplete tokens.
     const rawAcMatch = lookupAutocompleteRule(field.autocomplete);
     // Do not apply HTML autocomplete tokens blindly to third-party contacts (e.g., Reference Email).
@@ -624,6 +838,54 @@ export function buildAutofillPlan({
       MANUAL_ONLY_PATTERNS.test(probe) ||
       Boolean(acMatch?.sensitive)
     ) {
+      // Explicit user policy: allow approved, active Personal Answer Library answers for
+      // Gender, DOB, and user-saved employment/preference fields (salary expectations,
+      // notice period, availability, relocation, work authorization, sponsorship, etc.).
+      // Regulated demographics (race, ethnicity, disability, veteran, biological sex,
+      // marital status, criminal history, nationality) and gov IDs remain strictly manual-only,
+      // and NO value is ever invented by AI or filled without an approved saved answer.
+      const isLibraryEligibleRestricted =
+        !HARD_BLOCKED_LIBRARY_PATTERNS.test(probe) &&
+        (!acMatch?.sensitive || isDobOnlyField(field, probe) || isGenderOnlyField(field, probe));
+      if (isLibraryEligibleRestricted && personalLibrary) {
+        const libHit = resolveFieldFromPersonalLibrary({
+          field,
+          librarySnapshot: personalLibrary,
+          jobContext,
+        });
+        if (libHit?.value) {
+          const currentValue = String(field.currentValue || '').trim();
+          const isSameVal =
+            currentValue &&
+            currentValue.toLowerCase() === libHit.value.toLowerCase();
+          items.push({
+            fieldId: field.id,
+            label: field.label,
+            type: field.type,
+            category: field.category,
+            required: Boolean(field.required),
+            ...identityMeta,
+            status: isSameVal
+              ? MATCH_STATUS.ALREADY_POPULATED
+              : currentValue
+                ? MATCH_STATUS.CONFLICT_EXISTING
+                : MATCH_STATUS.READY,
+            proposedValue: libHit.value,
+            currentValue,
+            matchSource: 'personal_library',
+            confidence: libHit.confidence,
+            approved: !currentValue,
+            allowOverwrite: false,
+            reason: isSameVal
+              ? 'Field already matches your Personal Answer Library.'
+              : currentValue
+                ? 'Already contains a different value. Approve explicitly to overwrite.'
+                : 'Matched from your approved Personal Answer Library.',
+          });
+          continue;
+        }
+      }
+
       // Allow ONLY an explicit, previously user-entered non-regulated preference from saved memory
       // (never AI-guessed; regulated IDs, EEO, demographics, and legal checks remain strictly blocked).
       const memHit =
@@ -671,8 +933,8 @@ export function buildAutofillPlan({
 
     // 3a. Shared Personal Answer Library lookup (approved, active, field-aware formatted answers).
     // Strictly optional: skipped safely when library is null/empty or no confident match exists.
-    // Never runs on sensitive, legal, payment, password, or manual-only fields blocked above.
-    if (personalLibrary) {
+    // Never runs on regulated demographics, gov IDs, legal, payment, or password fields.
+    if (personalLibrary && !HARD_BLOCKED_LIBRARY_PATTERNS.test(probe)) {
       const libHit = resolveFieldFromPersonalLibrary({
         field,
         librarySnapshot: personalLibrary,
@@ -741,6 +1003,27 @@ export function buildAutofillPlan({
         });
         continue;
       }
+    }
+
+    // 3a-guard. Hard-block regulated demographics, criminal history, and gov IDs even if bypassed earlier.
+    if (HARD_BLOCKED_LIBRARY_PATTERNS.test(probe)) {
+      items.push({
+        fieldId: field.id,
+        label: field.label,
+        type: field.type,
+        category: field.category,
+        required: Boolean(field.required),
+        ...identityMeta,
+        status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+        proposedValue: '',
+        currentValue: field.currentValue || '',
+        matchSource: 'manual_only_question',
+        confidence: 0,
+        approved: false,
+        allowOverwrite: false,
+        reason: 'Protected demographic, government ID, or criminal-history field must be completed manually.',
+      });
+      continue;
     }
 
     // 3b. Keep open-ended application questions strictly manual until AI Q&A opt-in is enabled.
@@ -840,6 +1123,45 @@ export function buildAutofillPlan({
 
     const rawValue = matchedRule.getValue(valueMap);
     let proposedValue = typeof rawValue === 'string' ? rawValue.trim() : '';
+
+    // Respect field constraints (maxLength, inputMode, pattern) for profile phone fallback.
+    // When a separate country-code sibling dropdown exists, keep the dial code in proposedValue
+    // so autofillController can verify the sibling dropdown matches before fieldFiller strips it.
+    if (proposedValue && matchedRule.source === 'personal.phone' && !field.hasCountryCodeSibling) {
+      const maxLen = Number(field.maxLength || field.maxlength || 0);
+      const mockEl = {
+        maxLength: maxLen > 0 ? maxLen : -1,
+        pattern: field.pattern || '',
+        getAttribute(attr) {
+          if (attr === 'maxlength') return maxLen > 0 ? String(maxLen) : null;
+          if (attr === 'inputmode') return field.inputMode || '';
+          if (attr === 'pattern') return field.pattern || '';
+          return null;
+        },
+      };
+      proposedValue = formatPhoneForElement(proposedValue, mockEl, {
+        hasCountryCodeSibling: false,
+      });
+      if (maxLen > 0 && proposedValue.length > maxLen) {
+        items.push({
+          fieldId: field.id,
+          label: field.label,
+          type: field.type,
+          category: field.category,
+          required: Boolean(field.required),
+          ...identityMeta,
+          status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+          proposedValue: '',
+          currentValue: String(field.currentValue || '').trim(),
+          matchSource: matchedRule.source,
+          confidence: 0,
+          approved: false,
+          allowOverwrite: false,
+          reason: `Saved phone number exceeds the field length limit (${maxLen}).`,
+        });
+        continue;
+      }
+    }
 
     // If profile field is empty, check Answer Memory before asking the user again.
     if (!proposedValue) {

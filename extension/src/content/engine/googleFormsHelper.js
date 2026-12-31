@@ -130,6 +130,9 @@ export function getGoogleFormsRadioOptions(radioGroupEl) {
   const seen = new Set();
 
   for (const node of nodes) {
+    if (node?.disabled || node?.hasAttribute?.('disabled') || node?.getAttribute?.('aria-disabled') === 'true') {
+      continue;
+    }
     const dataValue = cleanSafeText(node.getAttribute?.('data-value') || '', 180);
     const ariaLabel = cleanSafeText(node.getAttribute?.('aria-label') || '', 180);
     const label = ariaLabel || dataValue || cleanSafeText(node.textContent || '', 180);
@@ -158,6 +161,9 @@ export function getGoogleFormsCheckboxOptions(containerEl) {
   const seen = new Set();
 
   for (const node of nodes) {
+    if (node?.disabled || node?.hasAttribute?.('disabled') || node?.getAttribute?.('aria-disabled') === 'true') {
+      continue;
+    }
     const dataValue = cleanSafeText(
       node.getAttribute?.('data-answer-value') || node.getAttribute?.('data-value') || '',
       180
@@ -189,6 +195,9 @@ export function getGoogleFormsListboxOptions(listboxEl) {
   const seen = new Set();
 
   for (const node of nodes) {
+    if (node?.disabled || node?.hasAttribute?.('disabled') || node?.getAttribute?.('aria-disabled') === 'true') {
+      continue;
+    }
     const dataValue = cleanSafeText(node.getAttribute?.('data-value') || '', 180);
     const text = cleanSafeText(node.textContent || node.getAttribute?.('aria-label') || '', 180);
     const label = text || dataValue;

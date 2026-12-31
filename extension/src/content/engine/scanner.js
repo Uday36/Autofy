@@ -700,6 +700,107 @@ function collectHeadings(doc) {
   return headings;
 }
 
+function resolveNativeGroupLabel(el, ownerDoc, optionLabels = []) {
+  const optSet = new Set(optionLabels.map((o) => String(o || '').trim().toLowerCase()));
+  let cur = el?.parentElement;
+  let depth = 0;
+  while (cur && depth < 6) {
+    const tag = String(cur.tagName || '').toLowerCase();
+    const role = String(cur.getAttribute?.('role') || '').toLowerCase();
+    if (tag === 'fieldset') {
+      const legend = cur.querySelector?.('legend');
+      const txt = cleanSafeText(legend?.textContent || '', 160);
+      if (txt) return txt;
+    }
+    if (role === 'radiogroup' || role === 'group') {
+      const ariaLabel = cleanSafeText(cur.getAttribute?.('aria-label') || '', 160);
+      if (ariaLabel && !optSet.has(ariaLabel.toLowerCase())) return ariaLabel;
+      const labelledBy = String(cur.getAttribute?.('aria-labelledby') || '').trim();
+      if (labelledBy && ownerDoc?.getElementById) {
+        const parts = labelledBy
+          .split(/\s+/)
+          .map((id) => cleanSafeText(ownerDoc.getElementById(id)?.textContent || '', 120))
+          .filter(Boolean);
+        const joined = cleanSafeText(parts.join(' '), 160);
+        if (joined && !optSet.has(joined.toLowerCase())) return joined;
+      }
+    }
+    const header = cur.querySelector?.(':scope > .question, :scope > .group-label, :scope > [data-question]');
+    if (header) {
+      const txt = cleanSafeText(header.textContent || '', 160);
+      if (txt && !optSet.has(txt.toLowerCase())) return txt;
+    }
+    cur = cur.parentElement;
+    depth += 1;
+  }
+  return '';
+}
+
+function buildNativeChoiceGroupMap(candidates, win) {
+  const groupBuckets = new Map();
+  for (const entry of candidates) {
+    const el = entry?.el || entry;
+    const ownerDoc = entry?.root || null;
+    if (!el) continue;
+    const inputType = getNormalizedInputType(el);
+    if (inputType !== 'radio' && inputType !== 'checkbox') continue;
+    if (!isElementVisible(el, win) || !isFieldEditable(el)) continue;
+    const name = cleanSafeText(el.getAttribute?.('name') || '', 160);
+    if (!name) continue;
+    const formRef = el.form || null;
+    let bucketKey = `${inputType}::${name}`;
+    let formMap = groupBuckets.get(ownerDoc);
+    if (!formMap) {
+      formMap = new Map();
+      groupBuckets.set(ownerDoc, formMap);
+    }
+    let nameMap = formMap.get(formRef);
+    if (!nameMap) {
+      nameMap = new Map();
+      formMap.set(formRef, nameMap);
+    }
+    if (!nameMap.has(bucketKey)) nameMap.set(bucketKey, []);
+    nameMap.get(bucketKey).push({ el, ownerDoc, inputType, name });
+  }
+
+  const infoByEl = new WeakMap();
+  for (const [, formMap] of groupBuckets) {
+    for (const [, nameMap] of formMap) {
+      for (const [, items] of nameMap) {
+        if (items.length < 2) continue;
+        const options = [];
+        for (const item of items) {
+          const optLabel = resolveFieldLabel(item.el, item.ownerDoc).label;
+          const optValue = cleanSafeText(item.el.getAttribute?.('value') || item.el.value || '', 120);
+          options.push({
+            label: optLabel && optLabel !== 'Unlabeled field' ? optLabel : optValue,
+            value: optValue || optLabel,
+            checked: Boolean(item.el.checked),
+          });
+        }
+        const groupLabel = resolveNativeGroupLabel(
+          items[0].el,
+          items[0].ownerDoc,
+          options.map((o) => o.label)
+        );
+        const info = {
+          groupName: items[0].name,
+          groupLabel,
+          groupOptions: options,
+          legalContext:
+            items[0].inputType === 'checkbox'
+              ? cleanSafeText(`${groupLabel} ${options.map((o) => o.label).join(' ')}`, 300)
+              : '',
+        };
+        for (const item of items) {
+          infoByEl.set(item.el, info);
+        }
+      }
+    }
+  }
+  return infoByEl;
+}
+
 export function scanDocumentForms({
   doc = globalThis.document,
   win = globalThis.window,
@@ -749,6 +850,8 @@ export function scanDocumentForms({
     candidates = [];
   }
 
+  const nativeChoiceGroups = buildNativeChoiceGroupMap(candidates, win);
+
   let index = 0;
   for (const entry of candidates) {
     const el = entry?.el || entry;
@@ -788,7 +891,11 @@ export function scanDocumentForms({
       }
     }
 
-    if (isSensitiveField(el, label)) {
+    const nativeGroupInfo =
+      inputType === 'radio' || inputType === 'checkbox'
+        ? nativeChoiceGroups.get(el) || null
+        : null;
+    if (isSensitiveField(el, nativeGroupInfo?.groupLabel ? `${nativeGroupInfo.groupLabel} ${label}` : label, { allowGender: true, allowDob: true })) {
       ignoredSensitiveCount += 1;
       continue;
     }
@@ -817,6 +924,11 @@ export function scanDocumentForms({
     const name = cleanSafeText(el.getAttribute?.('name') || '', 160);
     const placeholder = cleanSafeText(el.getAttribute?.('placeholder') || '', 120);
     const autocomplete = cleanSafeText(el.getAttribute?.('autocomplete') || '', 60).toLowerCase();
+    const rawMaxLen = el.getAttribute?.('maxlength');
+    const parsedMaxLen = rawMaxLen !== null && rawMaxLen !== undefined ? Number(rawMaxLen) : Number(el.maxLength);
+    const maxLength = Number.isInteger(parsedMaxLen) && parsedMaxLen > 0 ? parsedMaxLen : null;
+    const inputMode = cleanSafeText(el.getAttribute?.('inputmode') || '', 30).toLowerCase();
+    const pattern = cleanSafeText(el.getAttribute?.('pattern') || '', 160);
     const required = isGoogleForms
       ? isGoogleFormsRequired(el, gfContainer)
       : isFieldRequired(el);
@@ -868,10 +980,16 @@ export function scanDocumentForms({
       ...(isAutofillHelperFile ? { isAutofillHelperFile: true } : {}),
       ...(selectOptions.length > 0 ? { options: selectOptions } : {}),
       ...(description ? { description } : {}),
+      ...(placeholder ? { placeholder } : {}),
+      ...(maxLength ? { maxLength } : {}),
+      ...(inputMode ? { inputMode } : {}),
+      ...(pattern ? { pattern } : {}),
       ...(autocomplete && autocomplete !== 'off' && autocomplete !== 'on' ? { autocomplete } : {}),
       ...(sectionHeading ? { sectionHeading } : {}),
       ...(sectionKind ? { sectionKind } : {}),
-      ...(legalContext ? { legalContext } : {}),
+      ...(legalContext ? { legalContext } : nativeGroupInfo?.legalContext ? { legalContext: nativeGroupInfo.legalContext } : {}),
+      ...(nativeGroupInfo ? { groupName: nativeGroupInfo.groupName, groupOptions: nativeGroupInfo.groupOptions } : {}),
+      ...(nativeGroupInfo?.groupLabel ? { groupLabel: nativeGroupInfo.groupLabel } : {}),
       ...(locatorUnstable ? { locatorUnstable: true } : {}),
       ...(isCombobox ? { isCombobox: true } : {}),
       ...(hasCountryCodeSibling ? { hasCountryCodeSibling: true } : {}),
@@ -919,7 +1037,7 @@ export function scanDocumentForms({
         const options = getGoogleFormsRadioOptions(radioGroupEl);
         if (options.length > 0) {
           const label = gfMeta.label || resolveFieldLabel(radioGroupEl, ownerDoc).label;
-          if (!isSensitiveField(radioGroupEl, label, { allowButtonTag: true })) {
+          if (!isSensitiveField(radioGroupEl, label, { allowButtonTag: true, allowGender: true, allowDob: true })) {
             const { key: id, unstable: locatorUnstable } = buildGfLocator(radioGroupEl, 'radio-group');
             if (!seenById.has(id)) {
               handledAriaWidgets.add(radioGroupEl);
@@ -965,7 +1083,7 @@ export function scanDocumentForms({
         const options = getGoogleFormsListboxOptions(listboxEl);
         if (options.length > 0) {
           const label = gfMeta.label || resolveFieldLabel(listboxEl, ownerDoc).label;
-          if (!isSensitiveField(listboxEl, label, { allowButtonTag: true })) {
+          if (!isSensitiveField(listboxEl, label, { allowButtonTag: true, allowGender: true, allowDob: true })) {
             const { key: id, unstable: locatorUnstable } = buildGfLocator(listboxEl, 'custom-select');
             if (!seenById.has(id)) {
               handledAriaWidgets.add(listboxEl);
@@ -1012,7 +1130,7 @@ export function scanDocumentForms({
           `${label} ${gfMeta.description || ''} ${checkboxOptions.map((o) => o.label).join(' ')}`,
           300
         );
-        if (!isSensitiveField(checkboxOptions[0].el, label, { allowButtonTag: true })) {
+        if (!isSensitiveField(checkboxOptions[0].el, label, { allowButtonTag: true, allowGender: true, allowDob: true })) {
           const { key: id, unstable: locatorUnstable } = buildGfLocator(checkboxOptions[0].el, 'checkbox-group');
           if (!seenById.has(id)) {
             for (const opt of checkboxOptions) handledAriaWidgets.add(opt.el);
@@ -1052,11 +1170,11 @@ export function scanDocumentForms({
     }
   }
 
-  // Generic ARIA radio groups & listbox dropdowns across ALL ATS/career pages
+  // Generic ARIA radio groups, listbox dropdowns & checkbox groups across ALL ATS/career pages
   // (Greenhouse, Workday, Ashby, SmartRecruiters, LinkedIn Easy Apply, custom React apps).
   // Only promotes controls that have BOTH real selectable options AND a stable unique locator.
   if (!isGoogleForms && typeof doc.querySelectorAll === 'function') {
-    const ariaNodes = collectElementsAcrossRoots(doc, '[role="radiogroup"], [role="listbox"]');
+    const ariaNodes = collectElementsAcrossRoots(doc, '[role="radiogroup"], [role="listbox"], [role="group"]');
     for (const entry of ariaNodes) {
       const el = entry?.el || entry;
       const ownerDoc = entry?.root || doc;
@@ -1066,25 +1184,35 @@ export function scanDocumentForms({
 
       const role = String(el.getAttribute?.('role') || '').toLowerCase();
       if (role === 'radiogroup' && el.querySelector?.('input[type="radio"]')) continue;
+      if (role === 'group' && el.querySelector?.('input[type="checkbox"]')) continue;
 
       const options =
         role === 'radiogroup'
           ? getGoogleFormsRadioOptions(el)
-          : getGoogleFormsListboxOptions(el);
-      if (options.length === 0) continue;
+          : role === 'group'
+            ? getGoogleFormsCheckboxOptions(el)
+            : getGoogleFormsListboxOptions(el);
+      if (role === 'group' ? options.length < 2 : options.length === 0) continue;
 
       const { label, labelConfidence, description = '' } = resolveFieldLabel(el, ownerDoc);
       if (!label || label === 'Unlabeled field') continue;
 
-      if (isSensitiveField(el, label, { allowButtonTag: true })) {
+      if (isSensitiveField(el, label, { allowButtonTag: true, allowGender: true, allowDob: true })) {
         ignoredSensitiveCount += 1;
         handledAriaWidgets.add(el);
         continue;
       }
 
+      const controlType =
+        role === 'radiogroup'
+          ? 'radio-group'
+          : role === 'group'
+            ? 'checkbox-group'
+            : 'custom-select';
+
       const { key: id, unstable: locatorUnstable } = buildStableFieldKey(
         el,
-        role === 'radiogroup' ? 'radio-group' : 'custom-select',
+        controlType,
         (index += 1),
         ownerDoc,
         false
@@ -1097,11 +1225,21 @@ export function scanDocumentForms({
       }
 
       const activeOpt =
-        role === 'radiogroup'
+        controlType === 'radio-group'
           ? options.find((o) => o.checked)
-          : options.find((o) => o.selected);
+          : controlType === 'custom-select'
+            ? options.find((o) => o.selected)
+            : null;
+      const checkedLabels =
+        controlType === 'checkbox-group'
+          ? options.filter((o) => o.checked).map((o) => o.label)
+          : [];
+      const legalContext =
+        controlType === 'checkbox-group'
+          ? cleanSafeText(`${label} ${description} ${options.map((o) => o.label).join(' ')}`, 300)
+          : '';
       const { category, confidence } = classifyField({
-        type: role === 'radiogroup' ? 'radio' : 'select',
+        type: controlType === 'radio-group' ? 'radio' : controlType === 'checkbox-group' ? 'checkbox' : 'select',
         label,
         name: el.getAttribute?.('name') || '',
         id,
@@ -1113,18 +1251,29 @@ export function scanDocumentForms({
         id,
         label,
         name: cleanSafeText(el.getAttribute?.('name') || '', 160),
-        type: role === 'radiogroup' ? 'radio-group' : 'custom-select',
+        type: controlType,
         category,
         required: isFieldRequired(el),
-        currentValue: activeOpt ? activeOpt.label : '',
+        currentValue:
+          controlType === 'checkbox-group'
+            ? checkedLabels.join(', ')
+            : activeOpt
+              ? activeOpt.label
+              : '',
         options: options.map(({ label: l, value: v, checked, selected }) =>
-          role === 'radiogroup'
-            ? { label: l, value: v, checked: Boolean(checked) }
-            : { label: l, value: v, selected: Boolean(selected) }
+          controlType === 'custom-select'
+            ? { label: l, value: v, selected: Boolean(selected) }
+            : { label: l, value: v, checked: Boolean(checked) }
         ),
         confidence,
-        detectionMethod: role === 'radiogroup' ? 'aria_radiogroup' : 'aria_listbox',
+        detectionMethod:
+          controlType === 'radio-group'
+            ? 'aria_radiogroup'
+            : controlType === 'checkbox-group'
+              ? 'aria_checkboxgroup'
+              : 'aria_listbox',
         editable: true,
+        ...(legalContext ? { legalContext } : {}),
         ...(description ? { description } : {}),
       };
       seenById.set(id, fieldEntry);

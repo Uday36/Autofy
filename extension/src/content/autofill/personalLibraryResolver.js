@@ -11,12 +11,21 @@
  * resolution proceeds uninterrupted.
  */
 
+import { formatPhoneForElement, parsePhoneParts } from './phoneHelper.js';
+
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'your', 'you', 'this', 'that', 'are', 'our', 'about',
   'what', 'why', 'how', 'please', 'enter', 'provide', 'share', 'write', 'select',
   'choose', 'give', 'have', 'from', 'into', 'would', 'will', 'can', 'does', 'here',
   'tell', 'describe', 'explain', 'list',
+  'is', 'was', 'were', 'do', 'did', 'my', 'in', 'on', 'at', 'to', 'of', 'as', 'an',
 ]);
+
+const FULL_ADDRESS_INTENT_RE =
+  /\b(?:full\s+address|street\s+address|street|complete\s+address|permanent\s+address|current\s+address|mailing\s+address|residential\s+address|postal\s+address|home\s+address|address\s+line)\b/i;
+
+const CITY_STATE_INTENT_RE =
+  /\b(?:city|state|based|located|location|hometown|reside|live|region)\b/i;
 
 const PLACEHOLDER_RE = /\[(?:JOB_TITLE|COMPANY|COMPANY_NAME|RELEVANT_SKILLS|SKILLS|PROJECT|NAME|ROLE|DATE|URL)\]/i;
 
@@ -60,12 +69,6 @@ export function scoreLibraryQuestionMatch(fieldLabel = '', libraryQuestion = '')
   if (!fNorm || !qNorm) return 0;
   if (fNorm === qNorm) return 1;
 
-  // Reject weak single-word overlaps that cause false positives (e.g. "company" vs "internship company").
-  if (fNorm.includes(qNorm) || qNorm.includes(fNorm)) {
-    const ratio = Math.min(fNorm.length, qNorm.length) / Math.max(fNorm.length, qNorm.length);
-    if (ratio >= 0.55) return Math.max(0.82, ratio);
-  }
-
   const setA = tokenize(fNorm);
   const setB = tokenize(qNorm);
   if (setA.size === 0 || setB.size === 0) return 0;
@@ -74,7 +77,18 @@ export function scoreLibraryQuestionMatch(fieldLabel = '', libraryQuestion = '')
     if (setB.has(tok)) inter += 1;
   }
   if (inter === 0) return 0;
-  return inter / (setA.size + setB.size - inter);
+
+  const jaccard = inter / (setA.size + setB.size - inter);
+  if (jaccard === 1) return 0.96;
+
+  // Allow substring bonus only when all meaningful tokens of the shorter side match
+  // AND there are no differing qualifier tokens (prevents "Company phone number" matching "Phone number?").
+  if ((fNorm.includes(qNorm) || qNorm.includes(fNorm)) && jaccard >= 0.72) {
+    const ratio = Math.min(fNorm.length, qNorm.length) / Math.max(fNorm.length, qNorm.length);
+    if (ratio >= 0.55) return Math.max(0.82, ratio);
+  }
+
+  return jaccard;
 }
 
 export function containsPlaceholder(text = '') {
@@ -149,6 +163,20 @@ export function parseCanonicalDate(raw = '') {
     return { year: yearOnly[0], month: '', day: '', monthName: '' };
   }
 
+  const monthOnlyIdx = MONTH_NAMES.findIndex((m) => {
+    const lower = m.toLowerCase();
+    const cand = text.toLowerCase().replace(/\.$/, '');
+    return cand === lower || cand === lower.slice(0, 3) || (m === 'September' && cand === 'sept');
+  });
+  if (monthOnlyIdx >= 0) {
+    return {
+      year: '',
+      month: String(monthOnlyIdx + 1).padStart(2, '0'),
+      day: '',
+      monthName: MONTH_NAMES[monthOnlyIdx],
+    };
+  }
+
   return null;
 }
 
@@ -189,7 +217,7 @@ export function formatDateForField(rawDate = '', field = {}) {
 
 /**
  * Selects the exact phone answer format matching the target field's constraints
- * without ever duplicating a country dial code.
+ * without ever duplicating a country dial code or exceeding maxLength.
  */
 export function formatPhoneVariant(variants = [], field = {}) {
   const texts = variants
@@ -203,36 +231,74 @@ export function formatPhoneVariant(variants = [], field = {}) {
   const compactPlus = texts.find((t) => /^\+\d+$/.test(t));
   const canonicalIntl = texts.find((t) => /^\+\d+\s+\d+$/.test(t));
   const compactDigits = digitsOnly.find((x) => /^\d{11,15}$/.test(x.raw));
+  const mockEl = {
+    maxLength: maxLen > 0 ? maxLen : -1,
+    pattern: field.pattern || '',
+    getAttribute(attr) {
+      if (attr === 'maxlength') return maxLen > 0 ? String(maxLen) : null;
+      if (attr === 'inputmode') return field.inputMode || '';
+      if (attr === 'pattern') return field.pattern || '';
+      return null;
+    },
+  };
 
-  if (field.hasCountryCodeSibling && national10) {
-    return national10.raw;
+  let picked = '';
+  if (field.hasCountryCodeSibling) {
+    picked = national10?.raw || parsePhoneParts(canonicalIntl || texts[0]).nationalDigits || '';
+  } else if (maxLen === 10) {
+    picked = national10?.raw || parsePhoneParts(canonicalIntl || texts[0]).nationalDigits || '';
+  } else if (maxLen > 0 && maxLen < 14) {
+    picked = national10?.raw || parsePhoneParts(canonicalIntl || texts[0]).nationalDigits || '';
+  } else if (field.inputMode === 'numeric') {
+    picked = national10?.raw || parsePhoneParts(canonicalIntl || texts[0]).nationalDigits || '';
+  } else if (field.type === 'tel' && canonicalIntl && (!maxLen || canonicalIntl.length <= maxLen)) {
+    picked = canonicalIntl;
+  } else {
+    picked = canonicalIntl || compactPlus || national10?.raw || compactDigits?.raw || texts[0];
   }
-  if (maxLen === 10 && national10) {
-    return national10.raw;
+
+  const formatted = formatPhoneForElement(picked, mockEl, {
+    hasCountryCodeSibling: Boolean(field.hasCountryCodeSibling),
+  });
+  if (maxLen > 0 && formatted.length > maxLen) {
+    return '';
   }
-  if (maxLen > 0 && maxLen < 14 && national10) {
-    return national10.raw;
-  }
-  if (field.inputMode === 'numeric' && national10) {
-    return national10.raw;
-  }
-  if (field.type === 'tel' && canonicalIntl && (!maxLen || canonicalIntl.length <= maxLen)) {
-    return canonicalIntl;
-  }
-  return canonicalIntl || compactPlus || national10?.raw || compactDigits?.raw || texts[0];
+  return formatted;
 }
+
+const GENDER_SYNONYM_GROUPS = [
+  ['male', 'man'],
+  ['female', 'woman'],
+  ['non-binary', 'nonbinary', 'non binary'],
+  ['prefer not to say', 'decline to answer', 'decline to self-identify'],
+];
 
 function getOptionLabels(field = {}) {
   const raw = Array.isArray(field.options) ? field.options : [];
   return raw
+    .filter((opt) => !(opt && typeof opt === 'object' && opt.disabled === true))
     .map((opt) => (typeof opt === 'string' ? opt : opt?.label || opt?.text || opt?.value || ''))
     .map((s) => String(s || '').trim())
     .filter(Boolean);
 }
 
+function normalizeSynKey(val = '') {
+  return String(val || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[.,()]+/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function isYesNoOptionMatch(candLower = '', optLower = '') {
+  if (candLower === 'yes') return /^yes(?:[,:;\s-]|$)/i.test(optLower);
+  if (candLower === 'no') return /^no(?:[,:;\s-]|$)/i.test(optLower);
+  return false;
+}
+
 /**
  * Picks the exact best valid dropdown/radio option for a library answer (strictly
- * never choosing an arbitrary unrelated option).
+ * never choosing an arbitrary unrelated option or disabled option).
  */
 export function matchOptionForLibraryAnswer(candidateValue = '', field = {}) {
   const options = getOptionLabels(field);
@@ -245,7 +311,38 @@ export function matchOptionForLibraryAnswer(candidateValue = '', field = {}) {
   const exact = options.find((o) => o.toLowerCase() === candLower);
   if (exact) return exact;
 
-  // 2. Education degree equivalence (never maps specialization into degree!)
+  // 2. Gender synonym equivalence (unambiguous single hit; never matches "man" inside "woman")
+  const candSyn = normalizeSynKey(candLower);
+  for (const group of GENDER_SYNONYM_GROUPS) {
+    if (group.includes(candSyn)) {
+      const hits = options.filter((o) => group.includes(normalizeSynKey(o)));
+      if (hits.length === 1) return hits[0];
+    }
+  }
+
+  // 3. Strict Yes/No phrase boundary (e.g. "Yes" -> "Yes, I agree", never "Yesterday" or "None")
+  if (candLower === 'yes' || candLower === 'no') {
+    const ynHits = options.filter((o) => isYesNoOptionMatch(candLower, o.toLowerCase()));
+    if (ynHits.length === 1) return ynHits[0];
+  }
+
+  // 4. Month name <-> abbreviation equivalence (e.g. "June" <-> "Jun", "September" <-> "Sep"/"Sept")
+  const candMonthIdx = MONTH_NAMES.findIndex((m) => {
+    const ml = m.toLowerCase();
+    const cleaned = candLower.replace(/\.$/, '');
+    return cleaned === ml || cleaned === ml.slice(0, 3) || (m === 'September' && cleaned === 'sept');
+  });
+  if (candMonthIdx >= 0) {
+    const fullName = MONTH_NAMES[candMonthIdx].toLowerCase();
+    const abbrev3 = fullName.slice(0, 3);
+    const monthHit = options.find((o) => {
+      const ol = o.toLowerCase().replace(/\.$/, '').trim();
+      return ol === fullName || ol === abbrev3 || (fullName === 'september' && ol === 'sept');
+    });
+    if (monthHit) return monthHit;
+  }
+
+  // 5. Education degree equivalence (never maps specialization into degree!)
   if (EDUCATION_DEGREE_ALIASES.some((a) => candLower.includes(a))) {
     for (const alias of EDUCATION_DEGREE_ALIASES) {
       const hit = options.find((o) => o.toLowerCase() === alias || o.toLowerCase().includes(alias));
@@ -253,7 +350,7 @@ export function matchOptionForLibraryAnswer(candidateValue = '', field = {}) {
     }
   }
 
-  // 3. Whole-word / startsWith unambiguous match
+  // 6. Whole-word / startsWith unambiguous match
   const partialHits = options.filter((o) => {
     const oLow = o.toLowerCase();
     return oLow.startsWith(`${candLower} `) || oLow.includes(`(${candLower})`);
@@ -261,6 +358,81 @@ export function matchOptionForLibraryAnswer(candidateValue = '', field = {}) {
   if (partialHits.length === 1) return partialHits[0];
 
   return '';
+}
+
+/**
+ * Matches comma/semicolon/newline-separated multi-select checkbox answers strictly
+ * against real enabled options (zero weak similarity matching).
+ */
+export function matchMultiOptionsForCheckboxGroup(rawAnswer = '', field = {}) {
+  const options = getOptionLabels(field);
+  if (options.length === 0) return '';
+  const parts = String(rawAnswer || '')
+    .split(/[,;\n|•]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return '';
+  const matched = [];
+  const seen = new Set();
+  for (const part of parts) {
+    const hit = matchOptionForLibraryAnswer(part, { ...field, options });
+    if (hit && !seen.has(hit.toLowerCase())) {
+      seen.add(hit.toLowerCase());
+      matched.push(hit);
+    }
+  }
+  return matched.join(', ');
+}
+
+function buildDateOptionCandidates(rawDate = '', field = {}) {
+  const candidates = [];
+  const push = (val) => {
+    const clean = String(val || '').trim();
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+
+  push(formatDateForField(rawDate, field));
+  const parts = parseCanonicalDate(rawDate);
+  if (parts) {
+    const probe = `${field.label || ''} ${field.name || ''} ${field.placeholder || ''}`.toLowerCase();
+    const asksMonthOnly = /\bmonth\b/.test(probe) && !/\b(?:year|date|day)\b/.test(probe);
+    const asksYearOnly = /\b(?:year|passing\s*year|grad\s*year)\b/.test(probe) && !/\bdate\b/.test(probe);
+
+    if (asksYearOnly && parts.year) {
+      push(parts.year);
+      return candidates;
+    }
+    if (asksMonthOnly && parts.monthName) {
+      push(parts.monthName);
+      push(parts.monthName.slice(0, 3));
+      if (parts.month) {
+        push(parts.month);
+        push(String(Number(parts.month)));
+      }
+      return candidates;
+    }
+    if (parts.monthName && !parts.day && !parts.year) {
+      push(parts.monthName);
+      push(parts.monthName.slice(0, 3));
+      if (parts.month) {
+        push(parts.month);
+        push(String(Number(parts.month)));
+      }
+      return candidates;
+    }
+    if (parts.day && parts.month && parts.year) {
+      push(`${parts.year}-${parts.month}-${parts.day}`);
+      push(`${parts.day}/${parts.month}/${parts.year}`);
+      push(`${parts.day}-${parts.month}-${parts.year}`);
+      push(`${parts.month}/${parts.day}/${parts.year}`);
+      push(`${Number(parts.day)} ${parts.monthName} ${parts.year}`);
+      push(`${Number(parts.day)} ${parts.monthName.slice(0, 3)} ${parts.year}`);
+    } else if (parts.year) {
+      push(parts.year);
+    }
+  }
+  push(rawDate);
+  return candidates;
 }
 
 /**
@@ -447,44 +619,50 @@ export function resolveFieldFromPersonalLibrary({
 
   const roleLower = String(jobContext.jobTitle || '').toLowerCase();
   const maxLen = Number(field.maxLength || field.maxlength || 0);
+  const asksFullAddress = FULL_ADDRESS_INTENT_RE.test(probe);
+  const asksCityState = !asksFullAddress && CITY_STATE_INTENT_RE.test(probe);
+  const hasCityStateVariant = filteredAnswers.some(
+    ({ answer }) => answer.key === 'location_city_state' || answer.context === 'city_state'
+  );
+  const hasFullAddressVariant = filteredAnswers.some(
+    ({ answer }) => answer.key === 'location_full' || answer.context === 'full_address'
+  );
 
-  // Choose the best format/length variant for THIS field!
-  const firstAns = filteredAnswers[0].answer;
-  if (firstAns.answerType === 'phone' || field.type === 'tel') {
-    const formatted = formatPhoneVariant(filteredAnswers.map((e) => e.answer), field);
-    if (formatted) {
-      return {
-        value: formatted,
-        confidence: Number(Math.min(0.96, best.similarity).toFixed(2)),
-        source: 'personal_library',
-        answerId: firstAns.id,
-        matchedQuestion: best.question.questionText,
-        matchType: best.similarity === 1 ? 'exact' : 'semantic',
-        reason: 'Formatted phone number from your Personal Answer Library.',
-      };
-    }
-  }
-
-  if (firstAns.answerType === 'date' || field.type === 'date') {
-    const formatted = formatDateForField(firstAns.answerText, field);
-    if (formatted) {
-      return {
-        value: formatted,
-        confidence: Number(Math.min(0.95, best.similarity).toFixed(2)),
-        source: 'personal_library',
-        answerId: firstAns.id,
-        matchedQuestion: best.question.questionText,
-        matchType: best.similarity === 1 ? 'exact' : 'semantic',
-        reason: 'Formatted date from your Personal Answer Library.',
-      };
-    }
-  }
-
-  // Sort remaining candidates by role fit, length preference, link priority, answer priority.
+  // Sort ALL candidates FIRST by role fit, location intent, field compatibility,
+  // link priority, and answer priority before selecting firstAns / type handlers.
   filteredAnswers.sort((a, b) => {
     const aRoleHit = roleLower && (a.answer.applicableRoles || []).some((r) => roleLower.includes(String(r).toLowerCase())) ? 1 : 0;
     const bRoleHit = roleLower && (b.answer.applicableRoles || []).some((r) => roleLower.includes(String(r).toLowerCase())) ? 1 : 0;
     if (bRoleHit !== aRoleHit) return bRoleHit - aRoleHit;
+
+    // Location intent: choose city/state for "Where are you based?" / city-state prompts;
+    // choose full_address ONLY when complete/street/current/permanent address is explicitly requested.
+    if (hasCityStateVariant && hasFullAddressVariant) {
+      if (asksFullAddress) {
+        const aFull = a.answer.key === 'location_full' || a.answer.context === 'full_address' ? 1 : 0;
+        const bFull = b.answer.key === 'location_full' || b.answer.context === 'full_address' ? 1 : 0;
+        if (bFull !== aFull) return bFull - aFull;
+      } else if (asksCityState) {
+        const aCity = a.answer.key === 'location_city_state' || a.answer.context === 'city_state' ? 1 : 0;
+        const bCity = b.answer.key === 'location_city_state' || b.answer.context === 'city_state' ? 1 : 0;
+        if (bCity !== aCity) return bCity - aCity;
+      }
+    }
+
+    // Field compatibility before raw priority
+    if (field.type === 'tel') {
+      const aPh = a.answer.answerType === 'phone' ? 1 : 0;
+      const bPh = b.answer.answerType === 'phone' ? 1 : 0;
+      if (bPh !== aPh) return bPh - aPh;
+    } else if (field.type === 'date') {
+      const aDt = a.answer.answerType === 'date' ? 1 : 0;
+      const bDt = b.answer.answerType === 'date' ? 1 : 0;
+      if (bDt !== aDt) return bDt - aDt;
+    } else if (isOptionGroup) {
+      const aSel = a.answer.answerType === 'select' ? 1 : 0;
+      const bSel = b.answer.answerType === 'select' ? 1 : 0;
+      if (bSel !== aSel) return bSel - aSel;
+    }
 
     // Prefer short/medium variants for compact single-line inputs or tight maxLength.
     const wantShort = field.type === 'text' || (maxLen > 0 && maxLen <= 220);
@@ -502,7 +680,79 @@ export function resolveFieldFromPersonalLibrary({
     return Number(b.answer.priority || 5) - Number(a.answer.priority || 5);
   });
 
+  const firstAns = filteredAnswers[0].answer;
+  if (firstAns.answerType === 'phone' || field.type === 'tel') {
+    const phoneCandidates = filteredAnswers.filter((e) => e.answer.answerType === 'phone');
+    const sourceVariants = phoneCandidates.length > 0 ? phoneCandidates : filteredAnswers;
+    const formatted = formatPhoneVariant(sourceVariants.map((e) => e.answer), field);
+    if (formatted) {
+      return {
+        value: formatted,
+        confidence: Number(Math.min(0.96, best.similarity).toFixed(2)),
+        source: 'personal_library',
+        answerId: sourceVariants[0].answer.id,
+        matchedQuestion: best.question.questionText,
+        matchType: best.similarity === 1 ? 'exact' : 'semantic',
+        reason: 'Formatted phone number from your Personal Answer Library.',
+      };
+    }
+    if (maxLen > 0) return null;
+  }
+
+  if (firstAns.answerType === 'date' || field.type === 'date') {
+    if (isOptionGroup) {
+      for (const entry of filteredAnswers) {
+        const candidates = buildDateOptionCandidates(entry.answer.answerText, field);
+        for (const cand of candidates) {
+          const matchedOpt = matchOptionForLibraryAnswer(cand, field);
+          if (matchedOpt) {
+            return {
+              value: matchedOpt,
+              confidence: Number(Math.min(0.95, best.similarity).toFixed(2)),
+              source: 'personal_library',
+              answerId: entry.answer.id,
+              matchedQuestion: best.question.questionText,
+              matchType: best.similarity === 1 ? 'exact' : 'semantic',
+              reason: 'Matched date dropdown/choice option from your Personal Answer Library.',
+            };
+          }
+        }
+      }
+      return null;
+    }
+    const formatted = formatDateForField(firstAns.answerText, field);
+    if (formatted && (!maxLen || formatted.length <= maxLen)) {
+      return {
+        value: formatted,
+        confidence: Number(Math.min(0.95, best.similarity).toFixed(2)),
+        source: 'personal_library',
+        answerId: firstAns.id,
+        matchedQuestion: best.question.questionText,
+        matchType: best.similarity === 1 ? 'exact' : 'semantic',
+        reason: 'Formatted date from your Personal Answer Library.',
+      };
+    }
+    if (maxLen > 0 && formatted.length > maxLen) return null;
+  }
+
   if (isOptionGroup) {
+    if (field.type === 'checkbox-group') {
+      for (const entry of filteredAnswers) {
+        const matchedMulti = matchMultiOptionsForCheckboxGroup(entry.answer.answerText, field);
+        if (matchedMulti) {
+          return {
+            value: matchedMulti,
+            confidence: Number(Math.min(0.95, best.similarity).toFixed(2)),
+            source: 'personal_library',
+            answerId: entry.answer.id,
+            matchedQuestion: best.question.questionText,
+            matchType: best.similarity === 1 ? 'exact' : 'semantic',
+            reason: 'Matched checkbox options from your Personal Answer Library.',
+          };
+        }
+      }
+      return null;
+    }
     for (const entry of filteredAnswers) {
       const matchedOpt = matchOptionForLibraryAnswer(entry.answer.answerText, field);
       if (matchedOpt) {

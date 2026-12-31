@@ -10,6 +10,24 @@ import { extractCheckboxLegalContext } from '../engine/scanner.js';
 import { formatPhoneForElement, isPhoneField } from './phoneHelper.js';
 
 const SELECT_SYNONYM_GROUPS = [
+  // Gender (used strictly when matched from an approved Personal Answer Library answer)
+  ['male', 'man'],
+  ['female', 'woman'],
+  ['non-binary', 'nonbinary', 'non binary'],
+  ['prefer not to say', 'decline to answer', 'decline to self-identify'],
+  // Months
+  ['jan', 'january'],
+  ['feb', 'february'],
+  ['mar', 'march'],
+  ['apr', 'april'],
+  ['may', 'may'],
+  ['jun', 'june'],
+  ['jul', 'july'],
+  ['aug', 'august'],
+  ['sep', 'sept', 'september'],
+  ['oct', 'october'],
+  ['nov', 'november'],
+  ['dec', 'december'],
   // Degrees
   ['btech', 'b tech', 'bachelor of technology', "bachelor's degree", 'bachelors degree', 'bachelor degree', 'undergraduate'],
   ['be', 'b e', 'bachelor of engineering'],
@@ -78,6 +96,32 @@ function areSynonyms(targetKey, optionKey) {
       return true;
     }
   }
+  return false;
+}
+
+function isYesNoPhraseMatch(targetNorm, optionNorm) {
+  if (!targetNorm || !optionNorm) return false;
+  if (targetNorm === 'yes') {
+    return /^yes(?:[,:;\s-]|$)/i.test(optionNorm);
+  }
+  if (targetNorm === 'no') {
+    return /^no(?:[,:;\s-]|$)/i.test(optionNorm);
+  }
+  return false;
+}
+
+/**
+ * Checks whether a single option label/value safely matches a desired answer
+ * via exact equality, curated synonyms (Male<->Man, B.Tech<->Bachelor of Technology,
+ * Jun<->June), or strict Yes/No phrase boundary (never weak substring matching).
+ */
+export function doesChoiceOptionMatch(optionText, targetValue) {
+  const optNorm = normalizeOptionText(optionText);
+  const targetNorm = normalizeOptionText(targetValue);
+  if (!optNorm || !targetNorm) return false;
+  if (optNorm === targetNorm) return true;
+  if (areSynonyms(normalizeSynonymKey(targetNorm), normalizeSynonymKey(optNorm))) return true;
+  if (isYesNoPhraseMatch(targetNorm, optNorm)) return true;
   return false;
 }
 
@@ -218,6 +262,14 @@ export function findMatchingSelectOption(selectEl, targetValue) {
     if (canPartialMatch && partialCount < 2 && optText && optText.startsWith(`${targetNorm} `)) {
       partialMatch = option;
       partialCount += 1;
+    } else if (
+      (targetNorm === 'yes' || targetNorm === 'no') &&
+      partialCount < 2 &&
+      optText &&
+      isYesNoPhraseMatch(targetNorm, optText)
+    ) {
+      partialMatch = option;
+      partialCount += 1;
     }
   }
 
@@ -247,7 +299,16 @@ function findBestAriaOption(options = [], targetValue = '') {
     (opt) => areSynonyms(targetKey, normalizeSynonymKey(opt.label)) || areSynonyms(targetKey, normalizeSynonymKey(opt.value))
   );
   if (synMatches.length === 1) return synMatches[0];
-  // 3. Unambiguous prefix/substring match for longer values
+  // 3. Strict Yes/No phrase match (e.g. "Yes" -> "Yes, I agree", never "Yesterday" or "None")
+  if (targetNorm === 'yes' || targetNorm === 'no') {
+    const ynMatches = options.filter(
+      (opt) =>
+        isYesNoPhraseMatch(targetNorm, normalizeOptionText(opt.label)) ||
+        isYesNoPhraseMatch(targetNorm, normalizeOptionText(opt.value))
+    );
+    if (ynMatches.length === 1) return ynMatches[0];
+  }
+  // 4. Unambiguous prefix/substring match for longer values
   if (targetNorm.length >= 3) {
     const partialMatches = options.filter((opt) => {
       const optNorm = normalizeOptionText(opt.label);
@@ -441,11 +502,10 @@ export function applyValueToElement(
   }
 
   if (inputType === 'radio') {
-    const elValueNorm = normalizeOptionText(el.value);
-    const labelNorm = normalizeOptionText(label);
-    const targetNorm = normalizeOptionText(strValue);
-
-    if (!targetNorm || (elValueNorm !== targetNorm && labelNorm !== targetNorm)) {
+    if (
+      !strValue ||
+      (!doesChoiceOptionMatch(el.value, strValue) && !doesChoiceOptionMatch(label, strValue))
+    ) {
       return {
         applied: false,
         manualRequired: true,

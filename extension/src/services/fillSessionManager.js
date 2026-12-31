@@ -427,7 +427,7 @@ export async function runBackgroundFillCycle(
     const loads = [];
     loads.push(
       Promise.resolve()
-        .then(() => fetchLibFn())
+        .then(() => fetchLibFn({ userId: effectiveUserId }))
         .then((snap) => { personalLibrary = snap || null; })
         .catch(() => { personalLibrary = null; })
     );

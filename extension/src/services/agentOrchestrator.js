@@ -1084,7 +1084,7 @@ export async function runAutonomousApplication(
       });
 
       const personalLibrary = await Promise.resolve()
-        .then(() => fetchLibraryFn())
+        .then(() => fetchLibraryFn({ userId: userId || session.userId || '' }))
         .catch(() => null);
 
       const hasMultiEntries = Boolean(

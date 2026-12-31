@@ -872,12 +872,14 @@ export default function FillScreen({
 
     setBusy('prepare');
     try {
+      const freshPersonalLibrary = await loadPersonalLibrarySafe({ userId });
+      setPersonalLibrary(freshPersonalLibrary);
       const planRes = await prepareAutofillPlan({
         fields: detection.fields,
         hasUploadedResume: hasResume,
         userId,
         answerMemories: savedMemories,
-        personalLibrary: personalLibrary || (await loadPersonalLibrarySafe({ userId })),
+        personalLibrary: freshPersonalLibrary,
         jobContext: {
           jobTitle: jobMeta?.jobTitle || detection?.jobTitle || selectedJob?.title || '',
           companyName: jobMeta?.companyName || detection?.companyName || selectedJob?.company || '',
@@ -1049,11 +1051,13 @@ export default function FillScreen({
         (profile?.projects?.length || 0) > 0 ||
         (profile?.certifications?.length || 0) > 0
       );
+      const freshPersonalLibrary = await loadPersonalLibrarySafe({ userId });
+      setPersonalLibrary(freshPersonalLibrary);
       const refreshedBasePlan = buildAutofillPlan({
         fields: currentDetection.fields || [],
         profile,
         answerMemories: savedMemories,
-        personalLibrary: personalLibrary || (await loadPersonalLibrarySafe({ userId })),
+        personalLibrary: freshPersonalLibrary,
         jobContext: {
           jobTitle: jobMeta?.jobTitle || currentDetection?.jobTitle || selectedJob?.title || '',
           companyName: jobMeta?.companyName || currentDetection?.companyName || selectedJob?.company || '',

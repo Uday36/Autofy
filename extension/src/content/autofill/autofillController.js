@@ -10,7 +10,7 @@ import {
 } from '../engine/scanner.js';
 import { getNormalizedInputType, isSensitiveField } from '../engine/sensitivityFilter.js';
 import { FILL_OUTCOME, LEGAL_CHECKBOX_PATTERNS } from './autofillConstants.js';
-import { applyValueToElement } from './fieldFiller.js';
+import { applyValueToElement, doesChoiceOptionMatch } from './fieldFiller.js';
 import { verifyFilledElement } from './fillVerifier.js';
 import {
   arePhoneValuesEquivalent,
@@ -495,7 +495,14 @@ export function createAutofillController({
           }
 
           // Re-check sensitivity & editability immediately before writing.
-          if (isSensitiveField(el, label) || !isEditableLiveElement(el)) {
+          // Gender & DOB may ONLY be written when the item came from an approved Personal Answer Library match.
+          if (
+            isSensitiveField(el, label, {
+              allowGender: item.matchSource === 'personal_library',
+              allowDob: item.matchSource === 'personal_library',
+            }) ||
+            !isEditableLiveElement(el)
+          ) {
             summary.skipped += 1;
             processedCount += 1;
             setTileStatus(item.fieldId, 'skipped');
@@ -512,9 +519,9 @@ export function createAutofillController({
           }
 
           if (
-            inputType === 'checkbox' &&
+            (inputType === 'checkbox' || inputType === 'checkbox-group') &&
             LEGAL_CHECKBOX_PATTERNS.test(
-              `${label} ${el.getAttribute?.('name') || ''} ${extractCheckboxLegalContext(el)}`
+              `${label} ${item.label || ''} ${el.getAttribute?.('name') || ''} ${extractCheckboxLegalContext(el)}`
             )
           ) {
             summary.manualActionRequired += 1;
@@ -618,13 +625,10 @@ export function createAutofillController({
               }
             }
           } else if (!isCustomGroup && el.checked) {
-            const desiredNorm = normalizeOptionMatchText(desiredValue);
-            const valueNorm = normalizeOptionMatchText(el.getAttribute?.('value') ?? el.value);
-            const labelNorm = normalizeOptionMatchText(label);
             const matchesIntended =
-              Boolean(desiredNorm) &&
-              ((valueNorm && valueNorm === desiredNorm) ||
-                (labelNorm && labelNorm === desiredNorm));
+              Boolean(desiredValue) &&
+              (doesChoiceOptionMatch(el.getAttribute?.('value') ?? el.value, desiredValue) ||
+                doesChoiceOptionMatch(label, desiredValue));
 
             if (matchesIntended) {
               summary.alreadyPopulated += 1;
@@ -722,6 +726,7 @@ export function createAutofillController({
           ) {
             const retryAttempt = applyValueToElement(el, desiredValue, {
               label,
+              expectedType: isCustomGroup ? inputType : '',
               EventImpl,
               hasCountryCodeSibling,
             });
