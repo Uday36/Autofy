@@ -38,6 +38,14 @@ import {
   isRunningInSidePanel,
   openSidePanel,
 } from '../services/sidePanel.js';
+import {
+  DEFAULT_TAB_UI_STATE,
+  clearAllTabUiStates,
+  clearTabUiState,
+  loadTabUiState,
+  normalizeTabUiState,
+  saveTabUiState,
+} from '../services/tabStateStore.js';
 import AutoApplyScreen from './components/apply/AutoApplyScreen.jsx';
 import AuthScreen from './components/auth/AuthScreen.jsx';
 import DocsScreen from './components/docs/DocsScreen.jsx';
@@ -77,7 +85,15 @@ export default function App() {
   const [waitingForForm, setWaitingForForm] = useState(false);
   const [dismissedDetectionKey, setDismissedDetectionKey] = useState('');
   const [pastedJd, setPastedJd] = useState('');
+  const [activeTabId, setActiveTabId] = useState(null);
+  const [tabUiHydrated, setTabUiHydrated] = useState(false);
+  const tabUiHydratedRef = useRef(false);
+  tabUiHydratedRef.current = tabUiHydrated;
   const activeTabIdRef = useRef(null);
+  const activeTabUrlRef = useRef('');
+  const tabUiCacheRef = useRef(new Map());
+  const tabSwitchSeqRef = useRef(0);
+  const authUserIdRef = useRef('');
   const inspectReqIdRef = useRef(0);
   const openFoundReqIdRef = useRef(0);
   const autoOpenedKeyRef = useRef('');
@@ -89,15 +105,22 @@ export default function App() {
   const dismissedKeyRef = useRef('');
   const activeJobContextRef = useRef(null);
   const waitingForFormRef = useRef(false);
+  const selectedJobRef = useRef(null);
+  const fillSessionContextRef = useRef(null);
+  const pastedJdRef = useRef('');
   homeFeatureRef.current = homeFeature;
   activeViewRef.current = activeView;
   dismissedKeyRef.current = dismissedDetectionKey;
   activeJobContextRef.current = activeJobContext;
   waitingForFormRef.current = waitingForForm;
+  selectedJobRef.current = selectedJob;
+  fillSessionContextRef.current = fillSessionContext;
+  pastedJdRef.current = pastedJd;
   const [profileInitialTab, setProfileInitialTab] = useState('profile');
   const [historyOpenSignal, setHistoryOpenSignal] = useState(0);
   const profileInitialTabRef = useRef('profile');
   profileInitialTabRef.current = profileInitialTab;
+  authUserIdRef.current = authState.user?.id || authState.user?._id || '';
   const inSidePanel = isRunningInSidePanel();
   const [emailStep, setEmailStep] = useState('email'); // 'email' | 'otp'
   const [email, setEmail] = useState('');
@@ -131,15 +154,126 @@ export default function App() {
     });
   }, []);
 
+  const getTabUiCacheKey = useCallback((tabId, userId = authUserIdRef.current) => {
+    return `${userId || 'anon'}:${tabId}`;
+  }, []);
+
+  const readCurrentUiSnapshot = useCallback(() => {
+    return normalizeTabUiState({
+      activeView: activeViewRef.current,
+      homeFeature: homeFeatureRef.current,
+      navHistory: navHistoryRef.current,
+      profileInitialTab: profileInitialTabRef.current,
+      selectedJob: selectedJobRef.current,
+      fillSessionContext: fillSessionContextRef.current,
+      waitingForForm: waitingForFormRef.current,
+      dismissedDetectionKey: dismissedKeyRef.current,
+      pastedJd: pastedJdRef.current,
+    });
+  }, []);
+
+  const applyUiStateToView = useCallback((rawState, { tabId = activeTabIdRef.current } = {}) => {
+    const next = normalizeTabUiState(rawState);
+    if (Number.isInteger(tabId)) {
+      activeTabIdRef.current = tabId;
+      setActiveTabId(tabId);
+    }
+    activeViewRef.current = next.activeView;
+    homeFeatureRef.current = next.homeFeature;
+    navHistoryRef.current = next.navHistory;
+    profileInitialTabRef.current = next.profileInitialTab;
+    selectedJobRef.current = next.selectedJob;
+    fillSessionContextRef.current = next.fillSessionContext;
+    waitingForFormRef.current = next.waitingForForm;
+    dismissedKeyRef.current = next.dismissedDetectionKey;
+    pastedJdRef.current = next.pastedJd;
+
+    setActiveView(next.activeView);
+    setHomeFeature(next.homeFeature);
+    setNavHistory(next.navHistory);
+    setProfileInitialTab(next.profileInitialTab);
+    setSelectedJob(next.selectedJob);
+    setFillSessionContext(next.fillSessionContext);
+    setWaitingForForm(next.waitingForForm);
+    setDismissedDetectionKey(next.dismissedDetectionKey);
+    setPastedJd(next.pastedJd);
+  }, []);
+
+  const commitTabUiState = useCallback(
+    (tabId, patch, { persist = true, url = '', userId = authUserIdRef.current } = {}) => {
+      const targetTabId = Number.isInteger(tabId) ? tabId : activeTabIdRef.current;
+      const isCurrentTab = targetTabId === activeTabIdRef.current;
+      const cacheKey = Number.isInteger(targetTabId) ? getTabUiCacheKey(targetTabId, userId) : '';
+      const base =
+        (cacheKey && tabUiCacheRef.current.get(cacheKey)) ||
+        (isCurrentTab ? readCurrentUiSnapshot() : { ...DEFAULT_TAB_UI_STATE });
+      const next = normalizeTabUiState({ ...base, ...patch });
+
+      if (cacheKey) {
+        tabUiCacheRef.current.set(cacheKey, next);
+      }
+      if (isCurrentTab) {
+        applyUiStateToView(next, { tabId: targetTabId });
+      }
+      if (persist && Number.isInteger(targetTabId) && targetTabId > 0) {
+        saveTabUiState(targetTabId, next, {
+          userId,
+          url: url || (isCurrentTab ? activeTabUrlRef.current : ''),
+        }).catch(() => {});
+      }
+      return next;
+    },
+    [applyUiStateToView, getTabUiCacheKey, readCurrentUiSnapshot]
+  );
+
+  const hydrateTabUi = useCallback(
+    async ({ tabId = null, currentUrl = '', userId = authUserIdRef.current, instantFromCache = false } = {}) => {
+      const seq = ++tabSwitchSeqRef.current;
+      if (Number.isInteger(tabId) && tabId > 0 && instantFromCache) {
+        const cached = tabUiCacheRef.current.get(getTabUiCacheKey(tabId, userId));
+        activeTabIdRef.current = tabId;
+        setActiveTabId(tabId);
+        activeJobContextRef.current = null;
+        setActiveJobContext(null);
+        autoOpenedKeyRef.current = '';
+        lastJobFpRef.current = '';
+        setErrorMessage('');
+        setSuccessMessage('');
+        applyUiStateToView(cached || DEFAULT_TAB_UI_STATE, { tabId });
+      }
+
+      if (!Number.isInteger(tabId) || tabId <= 0) {
+        setTabUiHydrated(true);
+        return { tabId: null, state: DEFAULT_TAB_UI_STATE, changed: false };
+      }
+
+      const saved = await loadTabUiState(tabId, { userId, currentUrl });
+      if (seq !== tabSwitchSeqRef.current) {
+        return { tabId, state: null, stale: true };
+      }
+
+      const resolved = saved ? normalizeTabUiState(saved) : { ...DEFAULT_TAB_UI_STATE };
+      tabUiCacheRef.current.set(getTabUiCacheKey(tabId, userId), resolved);
+      activeTabIdRef.current = tabId;
+      activeTabUrlRef.current = currentUrl || saved?.url || '';
+      setActiveTabId(tabId);
+      applyUiStateToView(resolved, { tabId });
+      setTabUiHydrated(true);
+      return { tabId, state: resolved, changed: false, stale: false };
+    },
+    [applyUiStateToView, getTabUiCacheKey]
+  );
+
   const handleUnauthorized = useCallback((message) => {
     invalidatePersonalLibraryCache();
+    tabUiCacheRef.current.clear();
+    clearAllTabUiStates().catch(() => {});
     setAuthState({ loading: false, authenticated: false, user: null });
-    setActiveView('fill');
-    setHomeFeature(null);
-    setNavHistory([]);
+    setTabUiHydrated(false);
+    applyUiStateToView(DEFAULT_TAB_UI_STATE);
     setSummaryData({ loading: false, resume: null, profile: null });
     setErrorMessage(message || 'Your session expired. Please sign in again.');
-  }, []);
+  }, [applyUiStateToView]);
 
   const loadWorkspaceSummary = useCallback(async () => {
     setSummaryData((prev) => ({ ...prev, loading: true }));
@@ -289,29 +423,40 @@ export default function App() {
       }).catch(() => {});
     }
 
-    setErrorMessage('');
-    setSuccessMessage('');
-    setWaitingForForm(false);
-    setFillSessionContext(ctxObj);
-    setSelectedJob(mergedJob);
-    setNavHistory((prev) => {
+    const nextHistory = (() => {
       const current = {
         activeView: activeViewRef.current,
         homeFeature: homeFeatureRef.current,
         profileInitialTab: profileInitialTabRef.current,
       };
+      const prev = navHistoryRef.current;
       const last = prev[prev.length - 1];
       if (last && last.activeView === current.activeView && last.homeFeature === current.homeFeature && last.profileInitialTab === current.profileInitialTab) {
         return prev;
       }
       return [...prev.slice(-19), current];
-    });
+    })();
+
+    setErrorMessage('');
+    setSuccessMessage('');
+    commitTabUiState(
+      Number.isInteger(tabId) ? tabId : activeTabIdRef.current,
+      {
+        activeView: 'fill',
+        homeFeature: 'found',
+        navHistory: nextHistory,
+        selectedJob: mergedJob,
+        fillSessionContext: ctxObj,
+        waitingForForm: false,
+      },
+      { url: url || mergedJob.url }
+    );
     setHomeFeature('found');
     return true;
-  }, []);
+  }, [commitTabUiState]);
 
   const inspectForApplicationForm = useCallback(
-    async ({ forceScan = false, tabSwitched = false } = {}) => {
+    async ({ forceScan = false, tabSwitched = false, expectedTabId = null } = {}) => {
       if (!authState.authenticated) return;
       const reqId = ++inspectReqIdRef.current;
       try {
@@ -319,26 +464,53 @@ export default function App() {
         if (reqId !== inspectReqIdRef.current) return;
 
         const nextTabId = Number.isInteger(ctx?.tabId) ? ctx.tabId : null;
-        const switchedTabs = tabSwitched || (activeTabIdRef.current !== null && nextTabId !== activeTabIdRef.current);
-        activeTabIdRef.current = nextTabId;
+        if (Number.isInteger(expectedTabId) && nextTabId !== null && nextTabId !== expectedTabId) {
+          return;
+        }
+        const nextUrl = ctx?.url || '';
+        const switchedTabs =
+          tabSwitched ||
+          (activeTabIdRef.current !== null && nextTabId !== activeTabIdRef.current) ||
+          (activeTabIdRef.current === null && nextTabId !== null);
 
         if (switchedTabs) {
           openFoundReqIdRef.current += 1;
           autoOpenedKeyRef.current = '';
           lastJobFpRef.current = '';
           activeJobContextRef.current = null;
-          waitingForFormRef.current = false;
           setActiveJobContext(null);
-          setWaitingForForm(false);
-          if (
-            activeViewRef.current === 'fill' &&
-            (homeFeatureRef.current === 'job' || homeFeatureRef.current === 'found')
-          ) {
-            homeFeatureRef.current = null;
-            setFillSessionContext(null);
-            setSelectedJob(null);
-            setHomeFeature(null);
+          setErrorMessage('');
+          setSuccessMessage('');
+          const hydrated = await hydrateTabUi({
+            tabId: nextTabId,
+            currentUrl: nextUrl,
+            userId: authUserIdRef.current,
+            instantFromCache: false,
+          });
+          if (reqId !== inspectReqIdRef.current || hydrated?.stale) return;
+        } else if (nextTabId !== null) {
+          activeTabIdRef.current = nextTabId;
+          activeTabUrlRef.current = nextUrl;
+          if (!tabUiHydratedRef.current) {
+            const hydrated = await hydrateTabUi({
+              tabId: nextTabId,
+              currentUrl: nextUrl,
+              userId: authUserIdRef.current,
+              instantFromCache: false,
+            });
+            if (reqId !== inspectReqIdRef.current || hydrated?.stale) return;
           }
+        } else {
+          setTabUiHydrated(true);
+        }
+
+        // Only auto-scan / auto-open 'job' or 'found' for tabs currently on Fill Home or Job Context.
+        // Never hijack or waste scans on tabs showing Auto Email, Auto Apply, Fill, Docs, Library, Profile, or Settings.
+        if (
+          activeViewRef.current !== 'fill' ||
+          (homeFeatureRef.current !== null && homeFeatureRef.current !== 'job')
+        ) {
+          return;
         }
 
         if (!ctx || ctx.pageType !== 'web' || ctx.site?.skipFormScan) {
@@ -358,9 +530,10 @@ export default function App() {
         if (retained) {
           setActiveJobContext(retained);
           if (retained.waitingForForm) {
+            waitingForFormRef.current = true;
             setWaitingForForm(true);
             if (activeViewRef.current === 'fill' && homeFeatureRef.current === null) {
-              setHomeFeature('job');
+              commitTabUiState(ctx.tabId, { homeFeature: 'job', waitingForForm: true }, { url: ctx.url });
             }
           }
         }
@@ -417,21 +590,25 @@ export default function App() {
               setActiveJobContext(saved || { ...extracted, tabId: ctx.tabId, sourceUrl: ctx.url });
             }
             if (homeFeatureRef.current === null && jobKey !== dismissedKeyRef.current) {
-              setHomeFeature('job');
+              commitTabUiState(ctx.tabId, { homeFeature: 'job' }, { url: ctx.url });
             }
           }
         }
       } catch {
+        setTabUiHydrated(true);
         // Non-fatal: active tab may be restricted or navigating.
       }
     },
-    [authState.authenticated, openApplicationFound]
+    [authState.authenticated, commitTabUiState, hydrateTabUi, openApplicationFound]
   );
 
   // Centralized real-time detection: Content Script -> DETECTION_UPDATED / TAB_CONTEXT_CHANGED
-  // -> automatically opens the dedicated Application Found screen with zero manual Refresh/Open.
+  // -> automatically updates per-tab UI state and opens Application Found with zero manual Refresh/Open.
   useEffect(() => {
-    if (!authState.authenticated) return undefined;
+    if (!authState.authenticated) {
+      setTabUiHydrated(false);
+      return undefined;
+    }
 
     const clearDelayed = () => {
       for (const tid of delayedDetectTimersRef.current) {
@@ -440,14 +617,14 @@ export default function App() {
       delayedDetectTimersRef.current = [];
     };
 
-    const scheduleCheck = ({ forceScan = false, tabSwitched = false, skipDelayed = false } = {}) => {
+    const scheduleCheck = ({ forceScan = false, tabSwitched = false, skipDelayed = false, expectedTabId = null } = {}) => {
       if (detectTimerRef.current !== null) {
         clearTimeout(detectTimerRef.current);
       }
       detectTimerRef.current = setTimeout(() => {
         detectTimerRef.current = null;
-        inspectForApplicationForm({ forceScan, tabSwitched });
-      }, 90);
+        inspectForApplicationForm({ forceScan, tabSwitched, expectedTabId });
+      }, 60);
 
       if (forceScan && !skipDelayed) {
         clearDelayed();
@@ -462,9 +639,10 @@ export default function App() {
     };
 
     // Initial check when extension opens or finishes restoring auth.
-    scheduleCheck({ forceScan: false });
+    scheduleCheck({ forceScan: false, tabSwitched: activeTabIdRef.current === null });
 
     if (typeof chrome === 'undefined' || !chrome.runtime?.onMessage) {
+      setTabUiHydrated(true);
       return () => {
         clearDelayed();
         if (detectTimerRef.current !== null) clearTimeout(detectTimerRef.current);
@@ -478,39 +656,37 @@ export default function App() {
           openFoundReqIdRef.current += 1;
           autoOpenedKeyRef.current = '';
           lastJobFpRef.current = '';
-          setDismissedDetectionKey('');
           if (kind === 'activated') {
-            activeJobContextRef.current = null;
-            waitingForFormRef.current = false;
-            setActiveJobContext(null);
-            setWaitingForForm(false);
-            if (
-              activeViewRef.current === 'fill' &&
-              (homeFeatureRef.current === 'job' || homeFeatureRef.current === 'found')
-            ) {
-              homeFeatureRef.current = null;
-              setFillSessionContext(null);
-              setSelectedJob(null);
-              setHomeFeature(null);
+            const targetTabId = Number.isInteger(message.tabId) ? message.tabId : null;
+            if (targetTabId !== null) {
+              // Immediately switch UI to target tab's cached state (or default Home for new tabs)
+              // with zero flash of the previous tab's screen.
+              hydrateTabUi({
+                tabId: targetTabId,
+                userId: authUserIdRef.current,
+                instantFromCache: true,
+              }).catch(() => {});
             }
           }
           scheduleCheck({
             forceScan: kind === 'permission_granted',
             tabSwitched: kind === 'activated',
             skipDelayed: kind === 'activated',
+            expectedTabId: kind === 'activated' && Number.isInteger(message.tabId) ? message.tabId : null,
           });
           return;
         }
         if (kind === 'removed') {
+          if (Number.isInteger(message.tabId)) {
+            tabUiCacheRef.current.delete(getTabUiCacheKey(message.tabId));
+            clearTabUiState(message.tabId).catch(() => {});
+          }
           if (message.tabId && activeTabIdRef.current === message.tabId) {
             autoOpenedKeyRef.current = '';
             lastJobFpRef.current = '';
+            activeJobContextRef.current = null;
             setActiveJobContext(null);
-            setFillSessionContext(null);
-            setSelectedJob(null);
-            if (activeViewRef.current === 'fill' && (homeFeatureRef.current === 'job' || homeFeatureRef.current === 'found')) {
-              setHomeFeature(null);
-            }
+            activeTabIdRef.current = null;
             scheduleCheck({ forceScan: false, tabSwitched: true, skipDelayed: true });
           }
           return;
@@ -520,14 +696,43 @@ export default function App() {
           if (!activeTabIdRef.current || message.tabId !== activeTabIdRef.current) {
             return;
           }
+          const nextUrl = String(message.url || '');
           const isEmailOrBrowser =
-            /^chrome:|^edge:|^about:|mail\.google\.com/i.test(String(message.url || ''));
+            /^chrome:|^edge:|^about:|mail\.google\.com/i.test(nextUrl);
+          if (kind === 'url_changed' && nextUrl) {
+            const prevUrl = activeTabUrlRef.current;
+            activeTabUrlRef.current = nextUrl;
+            let originChanged = false;
+            try {
+              originChanged = Boolean(prevUrl && new URL(prevUrl).origin !== new URL(nextUrl).origin);
+            } catch {
+              originChanged = false;
+            }
+            if (
+              originChanged &&
+              activeViewRef.current === 'fill' &&
+              (homeFeatureRef.current === 'job' || homeFeatureRef.current === 'found')
+            ) {
+              commitTabUiState(
+                message.tabId,
+                {
+                  homeFeature: null,
+                  navHistory: [],
+                  selectedJob: null,
+                  fillSessionContext: null,
+                  waitingForForm: false,
+                  dismissedDetectionKey: '',
+                },
+                { url: nextUrl }
+              );
+            }
+          }
           autoOpenedKeyRef.current = '';
-          setDismissedDetectionKey('');
           scheduleCheck({
             forceScan: !isEmailOrBrowser,
-            tabSwitched: kind === 'url_changed',
+            tabSwitched: false,
             skipDelayed: isEmailOrBrowser,
+            expectedTabId: message.tabId,
           });
         }
         return;
@@ -550,10 +755,14 @@ export default function App() {
     };
 
     chrome.runtime.onMessage.addListener(handleRuntimeMessage);
-    // Direct chrome.tabs listeners clear stale UI instantaneously even while MV3 service worker wakes from idle.
+    // Direct chrome.tabs listeners clear/restore per-tab UI instantaneously even while MV3 service worker wakes from idle.
     const onDirectTabActivated = (activeInfo) => {
       if (!Number.isInteger(activeInfo?.tabId)) return;
       handleRuntimeMessage({ type: EXTENSION_MESSAGES.TAB_CONTEXT_CHANGED, changeKind: 'activated', tabId: activeInfo.tabId }, {});
+    };
+    const onDirectTabCreated = (tab) => {
+      if (!Number.isInteger(tab?.id)) return;
+      tabUiCacheRef.current.delete(getTabUiCacheKey(tab.id));
     };
     const onDirectTabUpdated = (tabId, changeInfo, tab) => {
       if (changeInfo.url || changeInfo.status === 'complete') {
@@ -572,11 +781,13 @@ export default function App() {
       handleRuntimeMessage({ type: EXTENSION_MESSAGES.TAB_CONTEXT_CHANGED, changeKind: 'removed', tabId }, {});
     };
     if (chrome.tabs?.onActivated?.addListener) chrome.tabs.onActivated.addListener(onDirectTabActivated);
+    if (chrome.tabs?.onCreated?.addListener) chrome.tabs.onCreated.addListener(onDirectTabCreated);
     if (chrome.tabs?.onUpdated?.addListener) chrome.tabs.onUpdated.addListener(onDirectTabUpdated);
     if (chrome.tabs?.onRemoved?.addListener) chrome.tabs.onRemoved.addListener(onDirectTabRemoved);
     return () => {
       chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
       if (chrome.tabs?.onActivated?.removeListener) chrome.tabs.onActivated.removeListener(onDirectTabActivated);
+      if (chrome.tabs?.onCreated?.removeListener) chrome.tabs.onCreated.removeListener(onDirectTabCreated);
       if (chrome.tabs?.onUpdated?.removeListener) chrome.tabs.onUpdated.removeListener(onDirectTabUpdated);
       if (chrome.tabs?.onRemoved?.removeListener) chrome.tabs.onRemoved.removeListener(onDirectTabRemoved);
       inspectReqIdRef.current += 1;
@@ -586,7 +797,7 @@ export default function App() {
         clearTimeout(detectTimerRef.current);
       }
     };
-  }, [authState.authenticated, inspectForApplicationForm, openApplicationFound]);
+  }, [authState.authenticated, commitTabUiState, getTabUiCacheKey, hydrateTabUi, inspectForApplicationForm, openApplicationFound]);
 
   useEffect(() => {
     if (authState.authenticated && (activeView === 'fill' || activeView === 'docs')) {
@@ -622,6 +833,12 @@ export default function App() {
 
       const nextSession = changes[AUTH_STORAGE_KEY].newValue;
       if (nextSession?.user) {
+        const nextUid = nextSession.user.id || nextSession.user._id || '';
+        if (authUserIdRef.current && authUserIdRef.current !== nextUid) {
+          tabUiCacheRef.current.clear();
+          clearAllTabUiStates().catch(() => {});
+          setTabUiHydrated(false);
+        }
         setAuthState({
           loading: false,
           authenticated: true,
@@ -630,6 +847,9 @@ export default function App() {
         setErrorMessage('');
         setBusyAction(null);
       } else {
+        tabUiCacheRef.current.clear();
+        clearAllTabUiStates().catch(() => {});
+        setTabUiHydrated(false);
         setAuthState({
           loading: false,
           authenticated: false,
@@ -648,8 +868,9 @@ export default function App() {
     setSuccessMessage('');
   }, []);
 
-  const pushNavEntry = useCallback((view = activeViewRef.current, feature = homeFeatureRef.current, tab = profileInitialTabRef.current) => {
-    setNavHistory((prev) => {
+  const buildNextHistory = useCallback(
+    (view = activeViewRef.current, feature = homeFeatureRef.current, tab = profileInitialTabRef.current) => {
+      const prev = navHistoryRef.current;
       const last = prev[prev.length - 1];
       if (
         last &&
@@ -660,63 +881,71 @@ export default function App() {
         return prev;
       }
       return [...prev.slice(-19), { activeView: view, homeFeature: feature, profileInitialTab: tab }];
-    });
-  }, []);
+    },
+    []
+  );
 
   const dismissActiveDetection = useCallback(() => {
-    if (fillSessionContext?.detectionKey) {
-      setDismissedDetectionKey(fillSessionContext.detectionKey);
-    } else if (activeJobContext?.fingerprint) {
-      setDismissedDetectionKey(`job::${activeJobContext.tabId || 'tab'}::${activeJobContext.fingerprint}`);
-      if (activeJobContext.tabId) {
-        clearJobContextForTab(activeJobContext.tabId).catch(() => {});
-      }
+    if (fillSessionContextRef.current?.detectionKey) {
+      return fillSessionContextRef.current.detectionKey;
     }
-  }, [fillSessionContext, activeJobContext]);
+    if (activeJobContextRef.current?.fingerprint) {
+      const key = `job::${activeJobContextRef.current.tabId || 'tab'}::${activeJobContextRef.current.fingerprint}`;
+      if (activeJobContextRef.current.tabId) {
+        clearJobContextForTab(activeJobContextRef.current.tabId).catch(() => {});
+      }
+      return key;
+    }
+    return dismissedKeyRef.current;
+  }, []);
 
   const goHome = useCallback(() => {
     clearGlobalBanners();
-    dismissActiveDetection();
+    const dismissed = dismissActiveDetection();
     lastJobFpRef.current = '';
-    setNavHistory([]);
-    setActiveView('fill');
-    setHomeFeature(null);
-    setSelectedJob(null);
-    setFillSessionContext(null);
     setActiveJobContext(null);
-    setWaitingForForm(false);
-  }, [clearGlobalBanners, dismissActiveDetection]);
+    commitTabUiState(activeTabIdRef.current, {
+      ...DEFAULT_TAB_UI_STATE,
+      dismissedDetectionKey: dismissed,
+    });
+  }, [clearGlobalBanners, commitTabUiState, dismissActiveDetection]);
 
   const goBack = useCallback(() => {
     clearGlobalBanners();
     const stack = navHistoryRef.current;
     if (stack.length === 0) {
-      dismissActiveDetection();
-      setNavHistory([]);
-      setActiveView('fill');
-      setHomeFeature(null);
-      setSelectedJob(null);
-      setFillSessionContext(null);
+      const dismissed = dismissActiveDetection();
       setActiveJobContext(null);
-      setWaitingForForm(false);
+      commitTabUiState(activeTabIdRef.current, {
+        ...DEFAULT_TAB_UI_STATE,
+        dismissedDetectionKey: dismissed,
+      });
       return;
     }
     const nextStack = stack.slice(0, -1);
     const target = stack[stack.length - 1];
-    setNavHistory(nextStack);
-    if (target.activeView === 'fill' && !target.homeFeature) {
-      dismissActiveDetection();
-      setSelectedJob(null);
-      setFillSessionContext(null);
+    const goingHome = target.activeView === 'fill' && !target.homeFeature;
+    const dismissed = goingHome ? dismissActiveDetection() : dismissedKeyRef.current;
+    if (goingHome) {
       setActiveJobContext(null);
-      setWaitingForForm(false);
     }
-    if (target.activeView === 'profile' && target.profileInitialTab) {
-      setProfileInitialTab(target.profileInitialTab);
-    }
-    setActiveView(target.activeView);
-    setHomeFeature(target.homeFeature ?? null);
-  }, [clearGlobalBanners, dismissActiveDetection]);
+    commitTabUiState(activeTabIdRef.current, {
+      activeView: target.activeView,
+      homeFeature: target.homeFeature ?? null,
+      navHistory: nextStack,
+      ...(target.activeView === 'profile' && target.profileInitialTab
+        ? { profileInitialTab: target.profileInitialTab }
+        : {}),
+      ...(goingHome
+        ? {
+            selectedJob: null,
+            fillSessionContext: null,
+            waitingForForm: false,
+            dismissedDetectionKey: dismissed,
+          }
+        : {}),
+    });
+  }, [clearGlobalBanners, commitTabUiState, dismissActiveDetection]);
 
   const navigate = useCallback((nextView, options = {}) => {
     clearGlobalBanners();
@@ -736,21 +965,22 @@ export default function App() {
       targetFeature !== homeFeatureRef.current ||
       (nextView === 'profile' && nextProfileTab !== profileInitialTabRef.current);
 
-    if (isDifferentRoute) {
-      pushNavEntry(activeViewRef.current, homeFeatureRef.current, profileInitialTabRef.current);
-    }
+    const nextHistory = isDifferentRoute
+      ? buildNextHistory(activeViewRef.current, homeFeatureRef.current, profileInitialTabRef.current)
+      : navHistoryRef.current;
 
-    if (nextView === 'profile' && options?.profileTab) {
-      setProfileInitialTab(options.profileTab);
-    }
-    if (nextView === 'fill') {
-      setHomeFeature(targetFeature);
-    }
-    if (nextView === 'docs' && options?.initialJobDescription !== undefined) {
-      setPastedJd(options.initialJobDescription);
-    }
-    setActiveView(nextView);
-  }, [clearGlobalBanners, goHome, pushNavEntry]);
+    commitTabUiState(activeTabIdRef.current, {
+      activeView: nextView,
+      ...(nextView === 'fill' ? { homeFeature: targetFeature } : { homeFeature: null }),
+      navHistory: nextHistory,
+      ...(nextView === 'profile' && options?.profileTab
+        ? { profileInitialTab: options.profileTab }
+        : {}),
+      ...(nextView === 'docs' && options?.initialJobDescription !== undefined
+        ? { pastedJd: options.initialJobDescription }
+        : {}),
+    });
+  }, [buildNextHistory, clearGlobalBanners, commitTabUiState, goHome]);
 
   const handleUpdatePreference = async (partial) => {
     const safePartial = { ...partial };
@@ -909,6 +1139,9 @@ export default function App() {
     try {
       await logoutCurrentSession();
       invalidatePersonalLibraryCache();
+      tabUiCacheRef.current.clear();
+      clearAllTabUiStates().catch(() => {});
+      setTabUiHydrated(false);
       lastJobFpRef.current = '';
       autoOpenedKeyRef.current = '';
       setAuthState({
@@ -920,11 +1153,8 @@ export default function App() {
       setEmail('');
       setOtp('');
       setEmailStep('email');
-      setActiveView('fill');
-      setHomeFeature(null);
-      setNavHistory([]);
-      setSelectedJob(null);
-      setPastedJd('');
+      applyUiStateToView(DEFAULT_TAB_UI_STATE);
+      setActiveJobContext(null);
       setCooldown(0);
       setSuccessMessage('You have been signed out.');
     } finally {
@@ -1073,10 +1303,11 @@ export default function App() {
             />
           )}
 
-          {authState.loading ? (
-            <LoadingState message="Restoring your session..." />
+          {authState.loading || (isSignedIn && !tabUiHydrated) ? (
+            <LoadingState message={authState.loading ? 'Restoring your session...' : 'Syncing active tab...'} />
           ) : isJobView ? (
             <JobContextScreen
+              key={`job-${activeTabId ?? 'none'}`}
               user={authState.user}
               resume={summaryData.resume}
               profile={summaryData.profile}
@@ -1085,20 +1316,24 @@ export default function App() {
               formDetected={false}
               onStartFillNormal={(ctx) => {
                 clearGlobalBanners();
-                pushNavEntry();
-                setFillSessionContext({
-                  tabId: ctx?.tabId || activeTabIdRef.current,
-                  url: ctx?.sourceUrl || ctx?.url || '',
-                  job: ctx,
-                  extractedJd: ctx?.jobDescription || '',
-                  jobContextId: ctx?.jobContextId || null,
-                  jobAnalysisId: ctx?.jobAnalysisId || null,
-                  jobSpecificResumeId: null,
-                  jobSpecificResumeFileName: '',
+                const targetTabId = ctx?.tabId || activeTabIdRef.current;
+                commitTabUiState(targetTabId, {
+                  activeView: 'fill',
+                  homeFeature: 'fill',
+                  navHistory: buildNextHistory(),
+                  selectedJob: ctx || null,
+                  fillSessionContext: {
+                    tabId: targetTabId,
+                    url: ctx?.sourceUrl || ctx?.url || '',
+                    job: ctx,
+                    extractedJd: ctx?.jobDescription || '',
+                    jobContextId: ctx?.jobContextId || null,
+                    jobAnalysisId: ctx?.jobAnalysisId || null,
+                    jobSpecificResumeId: null,
+                    jobSpecificResumeFileName: '',
+                  },
+                  waitingForForm: false,
                 });
-                setSelectedJob(ctx || null);
-                setWaitingForForm(false);
-                setHomeFeature('fill');
               }}
               onProceedWithTailored={({
                 jobContextId,
@@ -1108,19 +1343,23 @@ export default function App() {
                 jobContext: ctx,
               }) => {
                 clearGlobalBanners();
-                pushNavEntry();
-                setFillSessionContext({
-                  tabId: ctx?.tabId || activeTabIdRef.current,
-                  url: ctx?.sourceUrl || ctx?.url || '',
-                  job: ctx,
-                  extractedJd: ctx?.jobDescription || '',
-                  jobContextId,
-                  jobAnalysisId,
-                  jobSpecificResumeId,
-                  jobSpecificResumeFileName,
+                const targetTabId = ctx?.tabId || activeTabIdRef.current;
+                commitTabUiState(targetTabId, {
+                  activeView: 'fill',
+                  homeFeature: 'fill',
+                  navHistory: buildNextHistory(),
+                  fillSessionContext: {
+                    tabId: targetTabId,
+                    url: ctx?.sourceUrl || ctx?.url || '',
+                    job: ctx,
+                    extractedJd: ctx?.jobDescription || '',
+                    jobContextId,
+                    jobAnalysisId,
+                    jobSpecificResumeId,
+                    jobSpecificResumeFileName,
+                  },
+                  waitingForForm: false,
                 });
-                setWaitingForForm(false);
-                setHomeFeature('fill');
               }}
               onEnterWaitingMode={async ({
                 jobContextId,
@@ -1128,8 +1367,8 @@ export default function App() {
                 jobSpecificResumeId,
                 jobSpecificResumeFileName,
               } = {}) => {
-                setWaitingForForm(true);
                 const tabId = activeJobContext?.tabId || activeTabIdRef.current;
+                commitTabUiState(tabId, { waitingForForm: true });
                 if (tabId && activeJobContext) {
                   const updated = await saveJobContextForTab(tabId, {
                     ...activeJobContext,
@@ -1140,7 +1379,7 @@ export default function App() {
                       ? { jobSpecificResumeId, jobSpecificResumeFileName }
                       : {}),
                   });
-                  if (updated) setActiveJobContext(updated);
+                  if (updated && tabId === activeTabIdRef.current) setActiveJobContext(updated);
                 }
               }}
               onBackToHome={goHome}
@@ -1149,15 +1388,20 @@ export default function App() {
             />
           ) : isFoundView ? (
             <ApplicationFoundScreen
+              key={`found-${activeTabId ?? 'none'}`}
               resume={summaryData.resume}
               profile={summaryData.profile}
               fillContext={fillSessionContext}
               onFillApplication={(ctx) => {
                 clearGlobalBanners();
-                pushNavEntry();
-                setFillSessionContext({ ...ctx, autoStartFill: true });
-                if (ctx?.job) setSelectedJob(ctx.job);
-                setHomeFeature('fill');
+                const targetTabId = ctx?.tabId || activeTabIdRef.current;
+                commitTabUiState(targetTabId, {
+                  activeView: 'fill',
+                  homeFeature: 'fill',
+                  navHistory: buildNextHistory(),
+                  selectedJob: ctx?.job || selectedJobRef.current,
+                  fillSessionContext: { ...ctx, tabId: targetTabId, autoStartFill: true },
+                });
               }}
               onChangeResume={() => navigate('profile', { profileTab: 'resume' })}
               onTailorResume={(jdText) =>
@@ -1167,6 +1411,7 @@ export default function App() {
             />
           ) : isFillView ? (
             <FillScreen
+              key={`fill-${activeTabId ?? 'none'}`}
               user={authState.user}
               resume={summaryData.resume}
               profile={summaryData.profile}
@@ -1181,6 +1426,7 @@ export default function App() {
             />
           ) : activeView === 'fill' && homeFeature === 'email' ? (
             <AutoEmailScreen
+              key={`email-${activeTabId ?? 'none'}`}
               user={authState.user}
               resume={summaryData.resume}
               onUnauthorized={handleUnauthorized}
@@ -1188,6 +1434,7 @@ export default function App() {
             />
           ) : activeView === 'fill' && homeFeature === 'apply' ? (
             <AutoApplyScreen
+              key={`apply-${activeTabId ?? 'none'}`}
               user={authState.user}
               resume={summaryData.resume}
               profile={summaryData.profile}
@@ -1201,11 +1448,13 @@ export default function App() {
             />
           ) : activeView === 'fill' ? (
             <HomeScreen
+              key={`home-${activeTabId ?? 'none'}`}
               resume={summaryData.resume}
               onStartTailorToFill={async () => {
                 clearGlobalBanners();
                 const ctx = await getActivePageContext().catch(() => null);
-                if (ctx?.tabId) activeTabIdRef.current = ctx.tabId;
+                const targetTabId = Number.isInteger(ctx?.tabId) ? ctx.tabId : activeTabIdRef.current;
+                if (targetTabId) activeTabIdRef.current = targetTabId;
                 const extracted = await extractJobFromActiveTab().catch(() => null);
                 const retained =
                   ctx?.tabId && ctx?.url
@@ -1214,26 +1463,37 @@ export default function App() {
                 const merged = {
                   ...(retained || {}),
                   ...(extracted?.ok ? extracted : {}),
-                  tabId: ctx?.tabId || activeTabIdRef.current,
+                  tabId: targetTabId,
                   url: ctx?.url || retained?.sourceUrl || '',
                   sourceUrl: ctx?.url || retained?.sourceUrl || '',
                 };
-                if (ctx?.tabId && (merged.jobTitle || merged.jobDescription)) {
-                  const saved = await saveJobContextForTab(ctx.tabId, merged).catch(() => null);
-                  setActiveJobContext(saved || merged);
-                } else {
+                if (targetTabId && (merged.jobTitle || merged.jobDescription)) {
+                  const saved = await saveJobContextForTab(targetTabId, merged).catch(() => null);
+                  if (targetTabId === activeTabIdRef.current) setActiveJobContext(saved || merged);
+                } else if (targetTabId === activeTabIdRef.current) {
                   setActiveJobContext(merged);
                 }
-                pushNavEntry();
-                setWaitingForForm(false);
-                setHomeFeature('job');
+                commitTabUiState(
+                  targetTabId,
+                  {
+                    activeView: 'fill',
+                    homeFeature: 'job',
+                    navHistory: buildNextHistory(),
+                    waitingForForm: false,
+                  },
+                  { url: merged.url }
+                );
               }}
               onStartFillApplication={async () => {
                 clearGlobalBanners();
-                pushNavEntry();
-                setFillSessionContext(null);
-                setSelectedJob(null);
-                setHomeFeature('fill');
+                const targetTabId = activeTabIdRef.current;
+                commitTabUiState(targetTabId, {
+                  activeView: 'fill',
+                  homeFeature: 'fill',
+                  navHistory: buildNextHistory(),
+                  fillSessionContext: targetTabId ? { tabId: targetTabId, url: activeTabUrlRef.current } : null,
+                  selectedJob: null,
+                });
               }}
               onChangeResume={() => navigate('profile', { profileTab: 'resume' })}
               onRequestSiteAccess={handleRequestSiteAccessFromHome}

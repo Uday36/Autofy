@@ -43,15 +43,47 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
     });
 
     const contentType = response.headers.get('content-type') || '';
+    const isTransientGatewayStatus =
+      response.status === 502 || response.status === 503 || response.status === 504;
+
     if (!contentType.includes('application/json')) {
+      if (isTransientGatewayStatus) {
+        return {
+          ok: false,
+          status: response.status,
+          code: 'SERVER_UNAVAILABLE',
+          retryable: true,
+          error: `The server is temporarily unavailable or waking up (HTTP ${response.status}). Please retry in a few seconds.`,
+        };
+      }
       return {
         ok: false,
         status: response.status,
+        code: 'UNEXPECTED_RESPONSE_FORMAT',
         error: `Unexpected response format (HTTP ${response.status}).`,
       };
     }
 
-    const data = await response.json();
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      if (isTransientGatewayStatus) {
+        return {
+          ok: false,
+          status: response.status,
+          code: 'SERVER_UNAVAILABLE',
+          retryable: true,
+          error: `The server returned an incomplete response (HTTP ${response.status}). Please retry in a few seconds.`,
+        };
+      }
+      return {
+        ok: false,
+        status: response.status,
+        code: 'MALFORMED_JSON_RESPONSE',
+        error: `Server returned malformed JSON (HTTP ${response.status}). Please retry.`,
+      };
+    }
 
     if (!response.ok) {
       return {
@@ -59,6 +91,7 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
         status: response.status,
         error: data?.error || `Request failed with HTTP ${response.status}.`,
         code: data?.code,
+        retryable: response.status === 429 || isTransientGatewayStatus,
         retryAfterSeconds: data?.retryAfterSeconds,
       };
     }
@@ -73,6 +106,8 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
     return {
       ok: false,
       status: 0,
+      code: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
+      retryable: !isTimeout,
       error: isTimeout
         ? 'Request timed out while contacting the server. Free hosting may be waking up—please retry in a few seconds.'
         : 'Unable to reach the server. Check your internet connection and try again.',
@@ -649,12 +684,32 @@ export function deleteAnswerMemory(id) {
   });
 }
 
-export function generateApplicationEmail(payload) {
-  return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GENERATE, {
+async function executeGenerateApplicationEmail(payload) {
+  let result = await authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GENERATE, {
     method: 'POST',
     body: payload,
-    timeoutMs: 45000,
+    timeoutMs: 48000,
   });
+
+  // Safe single retry ONLY for proxy/gateway unavailability (HTML 502/503/504) or transient
+  // connection drop. Never retries timeouts, auth errors, validation errors, or Gmail send.
+  if (
+    !result.ok &&
+    (result.code === 'SERVER_UNAVAILABLE' || result.code === 'NETWORK_ERROR')
+  ) {
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    result = await authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GENERATE, {
+      method: 'POST',
+      body: payload,
+      timeoutMs: 48000,
+    });
+  }
+
+  return result;
+}
+
+export function generateApplicationEmail(payload) {
+  return executeGenerateApplicationEmail(payload);
 }
 
 export function fetchGmailServerStatus() {

@@ -522,4 +522,169 @@ test.describe('Autofy Tab Awareness, Per-Tab Isolation & Background Continuation
     void panelWindowId;
     void EXTENSION_MESSAGES;
   });
+
+  test('FIVE-TAB UI ISOLATION: Tab 1 Auto Email, Tab 2 Auto Apply, Tabs 3-4 Fill, Tab 5 new tab Home, reload, panel reopen & Tab 6 Home', async () => {
+    // Re-authenticate cleanly as u_e2e_1 and clear prior UI states
+    await sw.evaluate(async () => {
+      await chrome.storage.local.set({
+        fillo_auth_session: {
+          accessToken: 'mock_access_token_e2e',
+          refreshToken: 'mock_refresh_token_e2e',
+          accessTokenExpiresAt: Date.now() + 3600_000,
+          user: { id: 'u_e2e_1', email: 'e2e@example.com', status: 'active' },
+        },
+      });
+      await chrome.storage.session?.remove?.('autofy_tab_ui_states');
+    });
+
+    // Open 4 distinct initial tabs (including LinkedIn + ChatGPT-like blog + 2 distinct ATS forms)
+    const tab1 = await context.newPage();
+    await tab1.goto('https://www.linkedin.com/feed/foryou/', { waitUntil: 'domcontentloaded' });
+    const tab2 = await context.newPage();
+    await tab2.goto('https://www.linkedin.com/jobs/view/1001', { waitUntil: 'domcontentloaded' });
+    const tab3 = await context.newPage();
+    await tab3.goto(`${server.baseUrl}/greenhouse`, { waitUntil: 'domcontentloaded' });
+    const tab4 = await context.newPage();
+    await tab4.goto(`${server.baseUrl}/lever`, { waitUntil: 'domcontentloaded' });
+
+    const id1 = await getTabIdByUrl('https://www.linkedin.com/feed/');
+    const id2 = await getTabIdByUrl('https://www.linkedin.com/jobs/view/1001');
+    const id3 = await getTabIdByUrl(`${server.baseUrl}/greenhouse`);
+    const id4 = await getTabIdByUrl(`${server.baseUrl}/lever`);
+    expect([id1, id2, id3, id4].every(Boolean)).toBe(true);
+
+    // Tab 1: Open Auto Email
+    await activateTab(id1);
+    await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 5000 }).toMatch(/Tailor to Fill|NO JOB ON LINKEDIN/i);
+    await panelWinPage.getByRole('button', { name: 'Auto Email' }).click();
+    await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 5000 }).toMatch(/Generate Email/i);
+
+    // Tab 2: Open Auto Apply & register a safe Auto Apply task
+    await activateTab(id2);
+    await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 5000 }).not.toMatch(/Generate Email/i);
+    await panelWinPage.getByRole('button', { name: 'Auto Apply' }).click();
+    await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 5000 }).toMatch(/For you|Auto Apply|Autonomous/i);
+    await panelWinPage.evaluate(async ({ tId, ts, tw }) => {
+      await chrome.runtime.sendMessage({
+        type: 'AUTOFY_TASK_REGISTER',
+        task: {
+          taskId: 'five_tab_apply_task',
+          workflow: tw.AUTO_APPLY,
+          mode: 'assisted',
+          status: ts.RUNNING,
+          tabId: tId,
+          message: 'Five-tab test running',
+        },
+      });
+    }, { tId: id2, ts: TASK_STATUSES, tw: TASK_WORKFLOWS });
+
+    // Tab 3: Open Fill Application with its own session
+    await activateTab(id3);
+    await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 5000 }).toMatch(/Application form found|Fill Application/i);
+    await panelWinPage.evaluate(async ({ tId, base, ls }) => {
+      await chrome.runtime.sendMessage({
+        type: 'AUTOFY_FILL_SESSION_UPDATE',
+        tabId: tId,
+        patch: { url: `${base}/greenhouse`, lifecycleState: ls.WAITING_USER_INPUT, stepCount: 1, lastSummary: { filled: 3, skipped: 0 } },
+      });
+    }, { tId: id3, base: server.baseUrl, ls: FILL_LIFECYCLE_STATES });
+    await panelWinPage.getByRole('button', { name: 'Fill Application' }).first().click();
+    await expect.poll(async () => panelWinPage.locator('nav [aria-current="page"]').count(), { timeout: 5000 }).toBe(0);
+    await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 5000 }).not.toMatch(/Generate Email/i);
+
+    // Tab 4: Open Fill Application with a different session
+    await activateTab(id4);
+    await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 5000 }).toMatch(/Application form found|Fill Application/i);
+    await panelWinPage.evaluate(async ({ tId, base, ls }) => {
+      await chrome.runtime.sendMessage({
+        type: 'AUTOFY_FILL_SESSION_UPDATE',
+        tabId: tId,
+        patch: { url: `${base}/lever`, lifecycleState: ls.FILLING, stepCount: 2, lastSummary: { filled: 7, skipped: 1 } },
+      });
+    }, { tId: id4, base: server.baseUrl, ls: FILL_LIFECYCLE_STATES });
+    await panelWinPage.getByRole('button', { name: 'Fill Application' }).first().click();
+    await expect.poll(async () => panelWinPage.locator('nav [aria-current="page"]').count(), { timeout: 5000 }).toBe(0);
+
+    // Open Tab 5 (genuinely new website tab — analogous to opening ChatGPT)
+    const tab5 = await context.newPage();
+    await tab5.goto('https://example-blog.org/articles/js', { waitUntil: 'domcontentloaded' });
+    const id5 = await getTabIdByUrl('https://example-blog.org');
+    await activateTab(id5);
+
+    // MUST show Fill Application Home with Tab 5's own website context — NEVER Auto Email or Auto Apply!
+    await expect.poll(async () => (await panelWinPage.innerText('main')).replace(/\s+/g, ' '), { timeout: 5000 })
+      .toMatch(/NO JOB ON example-blog\.org/i);
+    const tab5Text = await panelWinPage.innerText('main');
+    expect(tab5Text).toMatch(/Tailor to Fill/i);
+    expect(tab5Text).not.toMatch(/Generate Email/i);
+    expect(await panelWinPage.locator('nav [aria-current="page"]').count()).toBe(0);
+
+    // Repeatedly switch between ALL 5 tabs and verify exact screen restoration
+    for (let round = 0; round < 2; round += 1) {
+      await activateTab(id1);
+      await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 5000 }).toMatch(/Generate Email/i);
+
+      await activateTab(id2);
+      await expect.poll(async () => panelWinPage.locator('nav button:has-text("Auto Apply")').getAttribute('aria-current'), { timeout: 5000 }).toBe('page');
+
+      await activateTab(id3);
+      await expect.poll(async () => panelWinPage.locator('nav [aria-current="page"]').count(), { timeout: 5000 }).toBe(0);
+      await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 5000 }).not.toMatch(/Generate Email|Tailor to Fill/i);
+
+      await activateTab(id4);
+      await expect.poll(async () => panelWinPage.locator('nav [aria-current="page"]').count(), { timeout: 5000 }).toBe(0);
+      await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 5000 }).not.toMatch(/Generate Email|Tailor to Fill/i);
+
+      await activateTab(id5);
+      await expect.poll(async () => (await panelWinPage.innerText('main')).replace(/\s+/g, ' '), { timeout: 5000 })
+        .toMatch(/NO JOB ON example-blog\.org/i);
+    }
+
+    // Confirm background Auto Apply task AND both Fill sessions were NOT interrupted
+    const integrity = await panelWinPage.evaluate(async ({ a, b }) => {
+      const sA = (await chrome.runtime.sendMessage({ type: 'AUTOFY_FILL_SESSION_GET', tabId: a }))?.session;
+      const sB = (await chrome.runtime.sendMessage({ type: 'AUTOFY_FILL_SESSION_GET', tabId: b }))?.session;
+      const tasks = (await chrome.runtime.sendMessage({ type: 'AUTOFY_TASK_LIST' }))?.tasks || [];
+      return {
+        sAFilled: sA?.lastSummary?.filled,
+        sBFilled: sB?.lastSummary?.filled,
+        taskStatus: tasks.find((t) => t.taskId === 'five_tab_apply_task')?.status,
+      };
+    }, { a: id3, b: id4 });
+    expect(integrity).toEqual({ sAFilled: 3, sBFilled: 7, taskStatus: TASK_STATUSES.RUNNING });
+
+    // Close and reopen the side panel on Tab 1 -> MUST restore Auto Email
+    await activateTab(id1);
+    await panelWinPage.close();
+    const reopenedOnTab1 = await openPanelPopupWindow();
+    panelWinPage = reopenedOnTab1.page;
+    panelWindowId = reopenedOnTab1.windowId;
+    await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 10_000 }).toMatch(/Generate Email/i);
+
+    // Reload Tab 1 -> MUST stay on Auto Email
+    await tab1.reload({ waitUntil: 'domcontentloaded' });
+    await expect.poll(async () => panelWinPage.innerText('main'), { timeout: 6000 }).toMatch(/Generate Email/i);
+
+    // Switch to Tab 5 and reload Tab 5 -> MUST stay on Home
+    await activateTab(id5);
+    await tab5.reload({ waitUntil: 'domcontentloaded' });
+    await expect.poll(async () => (await panelWinPage.innerText('main')).replace(/\s+/g, ' '), { timeout: 6000 })
+      .toMatch(/NO JOB ON example-blog\.org/i);
+
+    // Open Tab 6 (another new tab) -> MUST start on Fill Application Home
+    const tab6 = await context.newPage();
+    await tab6.goto('https://innoease.com/career/', { waitUntil: 'domcontentloaded' });
+    const id6 = await getTabIdByUrl('https://innoease.com/career/');
+    await activateTab(id6);
+    await expect.poll(async () => (await panelWinPage.innerText('main')).replace(/\s+/g, ' '), { timeout: 5000 })
+      .toMatch(/NO JOB ON innoease\.com/i);
+    expect(await panelWinPage.innerText('main')).toMatch(/Tailor to Fill/i);
+
+    await tab1.close();
+    await tab2.close();
+    await tab3.close();
+    await tab4.close();
+    await tab5.close();
+    await tab6.close();
+  });
 });

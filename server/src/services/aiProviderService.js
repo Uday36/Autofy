@@ -191,9 +191,112 @@ function logGeminiError(details, { model, apiKeyConfigured, nodeEnv = env.nodeEn
 }
 
 const TRANSIENT_GEMINI_STATUSES = new Set([500, 502, 503, 504]);
+const EMAIL_RETRYABLE_GEMINI_STATUSES = new Set([429, 500, 502, 503, 504]);
+const MIN_ATTEMPT_TIMEOUT_MS = 3500;
+const HTML_ERROR_SNIPPET_RE = /^\s*(?:<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>])/i;
 
-function defaultSleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function defaultSleep(ms, signal = null) {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const err = new Error('Request aborted');
+      err.name = 'AbortError';
+      reject(err);
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (signal && onAbort) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      resolve();
+    }, ms);
+    const onAbort = signal
+      ? () => {
+          clearTimeout(timer);
+          const err = new Error('Request aborted');
+          err.name = 'AbortError';
+          reject(err);
+        }
+      : null;
+    if (signal && onAbort) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+function parseRetryAfterMs(response, maxMs = 4000) {
+  const raw = response?.headers?.get?.('retry-after');
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const asSeconds = Number(trimmed);
+  if (Number.isFinite(asSeconds) && asSeconds >= 0) {
+    return Math.min(maxMs, Math.round(asSeconds * 1000));
+  }
+  const asDateMs = Date.parse(trimmed);
+  if (Number.isFinite(asDateMs)) {
+    return Math.min(maxMs, Math.max(0, asDateMs - Date.now()));
+  }
+  return null;
+}
+
+function computeRetryDelayMs({ attempt, retryDelayMs, maxRetryDelayMs, retryAfterMs = null }) {
+  const base = Math.max(0, Number(retryDelayMs) || 0);
+  const cap = Math.max(base, Number(maxRetryDelayMs) || 4000);
+  if (retryAfterMs !== null) {
+    return Math.min(cap, Math.max(base, retryAfterMs));
+  }
+  if (base === 0) return 0;
+  const exp = Math.min(cap, base * 2 ** Math.max(0, attempt - 1));
+  const jitter = Math.min(250, Math.round(exp * 0.15 * Math.random()));
+  return Math.min(cap, exp + jitter);
+}
+
+async function readGeminiResponsePayload(response) {
+  const contentType = String(response?.headers?.get?.('content-type') || '').toLowerCase();
+
+  if (typeof response?.text === 'function') {
+    let rawText = '';
+    try {
+      rawText = await response.text();
+    } catch {
+      return { ok: false, kind: 'unreadable', contentType };
+    }
+    const trimmed = String(rawText || '').trim();
+    if (!trimmed) {
+      return { ok: false, kind: 'empty', contentType };
+    }
+    if (contentType.includes('text/html') || HTML_ERROR_SNIPPET_RE.test(trimmed)) {
+      return { ok: false, kind: 'html', contentType };
+    }
+    try {
+      const payload = JSON.parse(trimmed);
+      if (!payload || typeof payload !== 'object') {
+        return { ok: false, kind: 'unexpected_structure', contentType };
+      }
+      return { ok: true, payload, contentType };
+    } catch {
+      return { ok: false, kind: 'malformed_json', contentType };
+    }
+  }
+
+  try {
+    const payload = await response.json();
+    if (!payload || typeof payload !== 'object') {
+      return { ok: false, kind: 'unexpected_structure', contentType };
+    }
+    return { ok: true, payload, contentType };
+  } catch {
+    return { ok: false, kind: 'malformed_json', contentType };
+  }
+}
+
+function summarizeSafeValidationIssues(zodError) {
+  const issues = Array.isArray(zodError?.issues) ? zodError.issues : [];
+  return issues.slice(0, 6).map((issue) => ({
+    path: Array.isArray(issue.path) ? issue.path.join('.') : '',
+    code: issue.code || 'invalid',
+  }));
 }
 
 async function invokeGeminiJson(
@@ -202,10 +305,16 @@ async function invokeGeminiJson(
     apiKey = env.geminiApiKey,
     model = env.geminiModel || DEFAULT_GEMINI_MODEL,
     timeoutMs = env.aiRequestTimeoutMs || 20000,
+    totalTimeoutMs = null,
     fetchImpl = globalThis.fetch,
     nodeEnv = env.nodeEnv,
     maxTransientRetries = 1,
     retryDelayMs = 600,
+    maxRetryDelayMs = 4000,
+    retryStatuses = TRANSIENT_GEMINI_STATUSES,
+    retryOnInvalidOutput = false,
+    signal = null,
+    diagnosticsLabel = '',
     sleepFn = defaultSleep,
   } = {}
 ) {
@@ -224,7 +333,19 @@ async function invokeGeminiJson(
   }
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-  const maxAttempts = 1 + Math.max(0, Math.min(1, Number(maxTransientRetries) || 0));
+  const maxRetries = Math.max(0, Math.min(3, Number(maxTransientRetries) || 0));
+  const maxAttempts = 1 + maxRetries;
+  const startedAt = Date.now();
+  const deadlineMs =
+    Number.isFinite(Number(totalTimeoutMs)) && Number(totalTimeoutMs) > 0
+      ? startedAt + Number(totalTimeoutMs)
+      : null;
+  let invalidOutputRetriesUsed = 0;
+
+  const getRemainingMs = () => (deadlineMs === null ? timeoutMs : deadlineMs - Date.now());
+  const canRetryAfterWait = (waitMs) =>
+    deadlineMs === null || getRemainingMs() - waitMs >= MIN_ATTEMPT_TIMEOUT_MS;
+
   const requestBody = JSON.stringify({
     systemInstruction: {
       parts: [{ text: systemInstruction }],
@@ -242,52 +363,7 @@ async function invokeGeminiJson(
     },
   });
 
-  let response;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    try {
-      response = await fetchImpl(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: requestBody,
-        signal: controller.signal,
-      });
-    } catch (error) {
-      clearTimeout(timeoutId);
-      if (error?.name === 'AbortError') {
-        throw new AppError(
-          504,
-          'AI request timed out. Please try again in a moment.',
-          { code: 'AI_TIMEOUT' }
-        );
-      }
-      if (attempt < maxAttempts) {
-        await sleepFn(retryDelayMs);
-        continue;
-      }
-      throw new AppError(
-        502,
-        'Unable to reach the AI provider right now.',
-        { code: 'AI_PROVIDER_UNREACHABLE' }
-      );
-    } finally {
-      clearTimeout(timeoutId);
-    }
-
-    if (!response.ok && TRANSIENT_GEMINI_STATUSES.has(response.status) && attempt < maxAttempts) {
-      await sleepFn(retryDelayMs);
-      continue;
-    }
-
-    break;
-  }
-
-  if (!response.ok) {
+  const throwHttpError = async (response) => {
     const details = await readGeminiErrorDetails(response, apiKey);
     logGeminiError(details, {
       model,
@@ -330,7 +406,7 @@ async function invokeGeminiJson(
     }
     if (response.status === 503) {
       throw new AppError(
-        502,
+        503,
         `AI provider is temporarily overloaded (${statusTag}). Please retry in a few seconds.`,
         { code: 'AI_PROVIDER_ERROR' }
       );
@@ -354,43 +430,215 @@ async function invokeGeminiJson(
       `AI provider returned an error (${statusTag}). Please try again later.`,
       { code: 'AI_PROVIDER_ERROR' }
     );
-  }
-
-  let payload;
-  try {
-    payload = await response.json();
-  } catch {
-    throw new AppError(502, 'AI provider returned an unreadable response.', {
-      code: 'AI_INVALID_RESPONSE',
-    });
-  }
-
-  const candidateText =
-    payload?.candidates?.[0]?.content?.parts
-      ?.map((part) => (typeof part?.text === 'string' ? part.text : ''))
-      .join('') || '';
-
-  let parsedJson;
-  try {
-    parsedJson = extractJsonObject(candidateText);
-  } catch {
-    throw new AppError(502, 'AI provider returned malformed JSON output.', {
-      code: 'AI_INVALID_RESPONSE',
-    });
-  }
-
-  const validated = schema.safeParse(parsedJson);
-  if (!validated.success) {
-    throw new AppError(502, 'AI output failed validation.', {
-      code: 'AI_INVALID_RESPONSE',
-    });
-  }
-
-  return {
-    provider: 'gemini',
-    model,
-    data: validated.data,
   };
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (signal?.aborted) {
+      throw new AppError(499, 'AI request was cancelled.', { code: 'AI_CANCELLED' });
+    }
+
+    const remainingMs = getRemainingMs();
+    if (deadlineMs !== null && remainingMs <= 0) {
+      throw new AppError(504, 'AI request timed out. Please try again in a moment.', {
+        code: 'AI_TIMEOUT',
+      });
+    }
+
+    const attemptTimeoutMs =
+      deadlineMs === null ? timeoutMs : Math.max(1000, Math.min(timeoutMs, remainingMs));
+    const controller = new AbortController();
+    let externalAborted = false;
+    const onExternalAbort = signal
+      ? () => {
+          externalAborted = true;
+          controller.abort();
+        }
+      : null;
+    if (signal && onExternalAbort) {
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    const timeoutId = setTimeout(() => controller.abort(), attemptTimeoutMs);
+
+    let response;
+    try {
+      response = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: requestBody,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      clearTimeout(timeoutId);
+      if (signal && onExternalAbort) {
+        signal.removeEventListener('abort', onExternalAbort);
+      }
+      if (externalAborted) {
+        throw new AppError(499, 'AI request was cancelled.', { code: 'AI_CANCELLED' });
+      }
+      if (error?.name === 'AbortError') {
+        throw new AppError(
+          504,
+          'AI request timed out. Please try again in a moment.',
+          { code: 'AI_TIMEOUT' }
+        );
+      }
+      const waitMs = computeRetryDelayMs({ attempt, retryDelayMs, maxRetryDelayMs });
+      if (attempt < maxAttempts && canRetryAfterWait(waitMs)) {
+        await sleepFn(waitMs, signal);
+        continue;
+      }
+      throw new AppError(
+        502,
+        'Unable to reach the AI provider right now.',
+        { code: 'AI_PROVIDER_UNREACHABLE' }
+      );
+    } finally {
+      clearTimeout(timeoutId);
+      if (signal && onExternalAbort) {
+        signal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+
+    if (!response.ok) {
+      if (retryStatuses.has(response.status) && attempt < maxAttempts) {
+        const retryAfterMs = parseRetryAfterMs(response, maxRetryDelayMs);
+        const waitMs = computeRetryDelayMs({
+          attempt,
+          retryDelayMs,
+          maxRetryDelayMs,
+          retryAfterMs,
+        });
+        if (canRetryAfterWait(waitMs)) {
+          try {
+            response.body?.cancel?.();
+          } catch {
+            // Safe to ignore body cancel errors.
+          }
+          await sleepFn(waitMs, signal);
+          continue;
+        }
+      }
+      await throwHttpError(response);
+    }
+
+    const bodyResult = await readGeminiResponsePayload(response);
+    if (!bodyResult.ok) {
+      if (nodeEnv !== 'production') {
+        console.error('[ai][gemini] Unexpected 2xx response format:', {
+          label: diagnosticsLabel || 'default',
+          kind: bodyResult.kind,
+          contentType: bodyResult.contentType || '(none)',
+          attempt,
+        });
+      }
+      const canRetryInvalid =
+        retryOnInvalidOutput &&
+        invalidOutputRetriesUsed < 1 &&
+        attempt < maxAttempts &&
+        canRetryAfterWait(retryDelayMs);
+      if (canRetryInvalid) {
+        invalidOutputRetriesUsed += 1;
+        await sleepFn(computeRetryDelayMs({ attempt, retryDelayMs, maxRetryDelayMs }), signal);
+        continue;
+      }
+      const msg =
+        bodyResult.kind === 'html'
+          ? 'AI provider returned an unexpected HTML response instead of JSON. Please retry shortly.'
+          : bodyResult.kind === 'empty'
+            ? 'AI provider returned an empty response. Please retry shortly.'
+            : 'AI provider returned an unreadable response. Please retry shortly.';
+      throw new AppError(502, msg, { code: 'AI_INVALID_RESPONSE' });
+    }
+
+    const payload = bodyResult.payload;
+    if (payload?.promptFeedback?.blockReason) {
+      throw new AppError(
+        502,
+        'AI provider declined to generate this output (content blocked). Please adjust your input and retry.',
+        { code: 'AI_CONTENT_BLOCKED' }
+      );
+    }
+
+    const primaryCandidate = payload?.candidates?.[0];
+    const finishReason = typeof primaryCandidate?.finishReason === 'string'
+      ? primaryCandidate.finishReason
+      : '';
+    const candidateText =
+      primaryCandidate?.content?.parts
+        ?.map((part) => (typeof part?.text === 'string' ? part.text : ''))
+        .join('') || '';
+
+    let parsedJson;
+    try {
+      parsedJson = extractJsonObject(candidateText);
+    } catch {
+      if (nodeEnv !== 'production') {
+        console.error('[ai][gemini] Malformed JSON output:', {
+          label: diagnosticsLabel || 'default',
+          finishReason: finishReason || '(none)',
+          hasText: Boolean(candidateText.trim()),
+          attempt,
+        });
+      }
+      const canRetryMalformed =
+        retryOnInvalidOutput &&
+        invalidOutputRetriesUsed < 1 &&
+        attempt < maxAttempts &&
+        canRetryAfterWait(retryDelayMs);
+      if (canRetryMalformed) {
+        invalidOutputRetriesUsed += 1;
+        await sleepFn(computeRetryDelayMs({ attempt, retryDelayMs, maxRetryDelayMs }), signal);
+        continue;
+      }
+      const msg =
+        finishReason === 'MAX_TOKENS'
+          ? 'AI output was cut off before completing (output limit reached). Please retry.'
+          : 'AI provider returned malformed JSON output.';
+      throw new AppError(502, msg, { code: 'AI_INVALID_RESPONSE' });
+    }
+
+    const validated = schema.safeParse(parsedJson);
+    if (!validated.success) {
+      const safeIssues = summarizeSafeValidationIssues(validated.error);
+      if (nodeEnv !== 'production') {
+        console.error('[ai][gemini] AI output failed schema validation:', {
+          label: diagnosticsLabel || 'default',
+          finishReason: finishReason || '(none)',
+          issues: safeIssues,
+          attempt,
+        });
+      }
+      const canRetryValidation =
+        retryOnInvalidOutput &&
+        invalidOutputRetriesUsed < 1 &&
+        attempt < maxAttempts &&
+        canRetryAfterWait(retryDelayMs);
+      if (canRetryValidation) {
+        invalidOutputRetriesUsed += 1;
+        await sleepFn(computeRetryDelayMs({ attempt, retryDelayMs, maxRetryDelayMs }), signal);
+        continue;
+      }
+      const failedPaths = Array.from(new Set(safeIssues.map((i) => i.path).filter(Boolean))).slice(0, 3);
+      const detail =
+        failedPaths.length > 0 ? ` (${failedPaths.join(', ')})` : '';
+      throw new AppError(502, `AI output failed validation${detail}. Please retry.`, {
+        code: 'AI_INVALID_RESPONSE',
+      });
+    }
+
+    return {
+      provider: 'gemini',
+      model,
+      data: validated.data,
+    };
+  }
+
+  throw new AppError(502, 'AI provider request failed after retries. Please try again.', {
+    code: 'AI_PROVIDER_ERROR',
+  });
 }
 
 /**
@@ -742,14 +990,56 @@ export async function runGeminiApplicationAnswers(
   };
 }
 
+function coerceOptionalString(maxLen) {
+  return z.preprocess(
+    (val) => {
+      if (val === null || val === undefined) return '';
+      if (typeof val === 'string') return val.trim().slice(0, maxLen);
+      return '';
+    },
+    z.string().max(maxLen)
+  );
+}
+
+function coerceOptionalStringArray({ maxItems, maxItemLen }) {
+  return z.preprocess(
+    (val) => {
+      if (!Array.isArray(val)) return [];
+      return val
+        .filter((item) => typeof item === 'string')
+        .map((item) => item.trim().slice(0, maxItemLen))
+        .filter(Boolean)
+        .slice(0, maxItems);
+    },
+    z.array(z.string().max(maxItemLen)).max(maxItems)
+  );
+}
+
+// Keep `subject` and `body` strictly required & non-HTML so incomplete or error-page
+// outputs are NEVER accepted, while coercing/bounding optional metadata fields so
+// valid emails are never rejected because Gemini returned null or >6 evidence sources.
 const aiApplicationEmailOutputSchema = z.object({
-  subject: z.string().trim().min(3).max(200),
-  body: z.string().trim().min(20).max(4000),
-  extractedJobTitle: z.string().trim().max(180).optional().default(''),
-  extractedCompanyName: z.string().trim().max(180).optional().default(''),
-  extractedRecipientEmails: z.array(z.string().trim().max(254)).max(10).optional().default([]),
-  evidenceSources: z.array(z.string().trim().max(120)).max(6).optional().default([]),
-  warnings: z.array(z.string().trim().max(220)).max(6).optional().default([]),
+  subject: z
+    .string()
+    .trim()
+    .min(3)
+    .max(240)
+    .refine((val) => !HTML_ERROR_SNIPPET_RE.test(val), {
+      message: 'Subject must be plain text, not HTML.',
+    }),
+  body: z
+    .string()
+    .trim()
+    .min(20)
+    .max(6000)
+    .refine((val) => !HTML_ERROR_SNIPPET_RE.test(val), {
+      message: 'Body must be plain text, not HTML.',
+    }),
+  extractedJobTitle: coerceOptionalString(180),
+  extractedCompanyName: coerceOptionalString(180),
+  extractedRecipientEmails: coerceOptionalStringArray({ maxItems: 10, maxItemLen: 254 }),
+  evidenceSources: coerceOptionalStringArray({ maxItems: 12, maxItemLen: 140 }),
+  warnings: coerceOptionalStringArray({ maxItems: 10, maxItemLen: 280 }),
 });
 
 const APPLICATION_EMAIL_SYSTEM_INSTRUCTION = [
@@ -877,10 +1167,19 @@ export async function runGeminiApplicationEmail(
       systemInstruction: APPLICATION_EMAIL_SYSTEM_INSTRUCTION,
       userPrompt,
       schema: aiApplicationEmailOutputSchema,
-      maxOutputTokens: 1600,
+      maxOutputTokens: options.maxOutputTokens ?? 2400,
       temperature: 0.35,
     },
-    options
+    {
+      maxTransientRetries: 2,
+      retryDelayMs: 800,
+      maxRetryDelayMs: 4000,
+      retryStatuses: EMAIL_RETRYABLE_GEMINI_STATUSES,
+      totalTimeoutMs: 38000,
+      retryOnInvalidOutput: true,
+      diagnosticsLabel: 'application_email',
+      ...options,
+    }
   );
 
   return {

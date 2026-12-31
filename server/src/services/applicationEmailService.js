@@ -832,7 +832,9 @@ export async function generateApplicationEmail(
     pretendVacancyExists,
   };
 
-  let aiResult = await aiRunner(baseAiArgs);
+  const requestStartedAt = Date.now();
+  const totalBudgetMs = 38000;
+  let aiResult = await aiRunner(baseAiArgs, { totalTimeoutMs: totalBudgetMs });
   let cleaned = cleanPlainTextEmail({ subject: aiResult.subject, body: aiResult.body });
   let qualityCheck = verifyGeneratedEmailQuality({
     subject: cleaned.subject,
@@ -845,14 +847,22 @@ export async function generateApplicationEmail(
   });
 
   // One automatic targeted correction pass if critical quality, style, stale-project,
-  // or employment-status issues were detected before showing the email to the user.
+  // or employment-status issues were detected AND sufficient deadline budget remains.
   let revised = false;
-  if (qualityCheck.critical) {
+  const remainingForRevisionMs = totalBudgetMs - (Date.now() - requestStartedAt);
+  if (qualityCheck.critical && remainingForRevisionMs >= 10000) {
     try {
-      const retryResult = await aiRunner({
-        ...baseAiArgs,
-        correctionIssues: qualityCheck.criticalIssues,
-      });
+      const retryResult = await aiRunner(
+        {
+          ...baseAiArgs,
+          correctionIssues: qualityCheck.criticalIssues,
+        },
+        {
+          totalTimeoutMs: remainingForRevisionMs,
+          maxTransientRetries: 0,
+          retryOnInvalidOutput: false,
+        }
+      );
       if (retryResult?.subject && retryResult?.body) {
         aiResult = retryResult;
         cleaned = cleanPlainTextEmail({ subject: aiResult.subject, body: aiResult.body });

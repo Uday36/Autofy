@@ -84,8 +84,9 @@ export default function AutoEmailScreen({
   const [busy, setBusy] = useState(null); // 'generate' | 'send' | null
   const [errorMessage, setErrorMessage] = useState('');
 
-  // Synchronous duplicate-click guard.
+  // Synchronous duplicate-click guards.
   const sendingRef = useRef(false);
+  const generatingRef = useRef(false);
   const hydratedUserRef = useRef(null);
   const skipNextSaveRef = useRef(false);
   const resumeSetRef = useRef(Boolean(resume));
@@ -427,7 +428,7 @@ export default function AutoEmailScreen({
 
   const handleGenerate = async (event) => {
     if (event) event.preventDefault();
-    if (busy !== null) return;
+    if (generatingRef.current || busy !== null) return;
     if (onClearGlobalBanners) onClearGlobalBanners();
     setErrorMessage('');
 
@@ -454,6 +455,7 @@ export default function AutoEmailScreen({
       return;
     }
 
+    generatingRef.current = true;
     setBusy('generate');
     try {
       const res = await generateApplicationEmail({
@@ -528,6 +530,7 @@ export default function AutoEmailScreen({
       setSelectedDetectedEmails([]);
       setServerDetectedEmails([]);
     } finally {
+      generatingRef.current = false;
       setBusy(null);
     }
   };
