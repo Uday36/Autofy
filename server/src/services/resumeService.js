@@ -109,6 +109,25 @@ export async function refreshResumeDerivedProfile(
     }
   }
 
+  // Also refresh resume-derived technical skills when empty or explicitly resume-sourced.
+  // Never overwrite manual or user_confirmed skill edits.
+  const nextResumeSkills = Array.isArray(draft.skills?.technical) ? draft.skills.technical : [];
+  const currentTechSkills = Array.isArray(profileDoc.skills?.technical) ? profileDoc.skills.technical : [];
+  const skillsOrigin = origins['skills.technical'];
+  if (
+    nextResumeSkills.length > 0 &&
+    (currentTechSkills.length === 0 || skillsOrigin === DATA_ORIGINS.RESUME)
+  ) {
+    if (!profileDoc.skills) profileDoc.skills = {};
+    const prevKey = currentTechSkills.join('|').toLowerCase();
+    const nextKey = nextResumeSkills.join('|').toLowerCase();
+    if (prevKey !== nextKey) {
+      profileDoc.skills.technical = nextResumeSkills;
+      origins['skills.technical'] = DATA_ORIGINS.RESUME;
+      updated = true;
+    }
+  }
+
   if (updated) {
     profileDoc.fieldOrigins = origins;
     if (typeof profileDoc.save === 'function') {
@@ -156,6 +175,30 @@ export async function uploadOrReplaceResume(
     fileExtension: validated.fileExtension,
   });
   const { parsedData, missingFields } = parseText(rawText);
+
+  // Guard: never overwrite a populated existing resume with an empty/unreadable parse.
+  const existingForGuard = await ResumeModel.findOne({ userId }).select('+storedFileKey');
+  const existingHasStructured = Boolean(
+    existingForGuard?.parsedData?.fullName ||
+      existingForGuard?.parsedData?.skills?.length ||
+      existingForGuard?.parsedData?.projects?.length ||
+      existingForGuard?.parsedData?.experience?.length ||
+      existingForGuard?.parsedData?.education?.length
+  );
+  const newHasStructured = Boolean(
+    parsedData?.fullName ||
+      parsedData?.skills?.length ||
+      parsedData?.projects?.length ||
+      parsedData?.experience?.length ||
+      parsedData?.education?.length
+  );
+  if (existingHasStructured && !newHasStructured) {
+    throw new AppError(
+      422,
+      'Could not extract usable details from the uploaded file. Your previous resume was kept unchanged.',
+      { code: 'RESUME_PARSE_EMPTY' }
+    );
+  }
 
   // 3. Persist binary file in private storage (never Base64 in MongoDB).
   const sha256 = crypto.createHash('sha256').update(file.buffer).digest('hex');
@@ -226,14 +269,18 @@ export async function uploadOrReplaceResume(
   }
 
   // Safely refresh resume-derived profile fields without touching manual edits or Answer Memory.
+  let profileRefreshed = false;
   try {
-    await refreshResumeDerivedProfile({ userId, parsedData }, { ProfileModel });
+    const refreshRes = await refreshResumeDerivedProfile({ userId, parsedData }, { ProfileModel });
+    profileRefreshed = Boolean(refreshRes?.updated);
   } catch {
     console.warn('[resume] Failed to refresh resume-derived profile fields after upload.');
   }
 
   return {
     replaced: Boolean(previousStorageKey),
+    profileRefreshed,
+    resumeVersion: savedResume?.uploadedAt ? new Date(savedResume.uploadedAt).toISOString() : now.toISOString(),
     resume: toPublicResume(savedResume),
   };
 }

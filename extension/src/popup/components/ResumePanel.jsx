@@ -128,6 +128,7 @@ export default function ResumePanel({
   onBack,
   onUnauthorized,
   onClearGlobalBanners,
+  onResumeChanged,
 }) {
   const fileInputRef = useRef(null);
 
@@ -196,6 +197,7 @@ export default function ResumePanel({
       }
 
       setResume(result.data.resume);
+      if (onResumeChanged) onResumeChanged(result.data.resume);
       setSuccessMessage(
         result.data.replaced
           ? 'Resume replaced and parsed successfully.'
@@ -293,6 +295,7 @@ export default function ResumePanel({
       }
 
       setResume(null);
+      if (onResumeChanged) onResumeChanged(null);
       setConfirmDelete(false);
       setSuccessMessage('Resume deleted.');
     } finally {

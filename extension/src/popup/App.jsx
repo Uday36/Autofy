@@ -1261,6 +1261,9 @@ export default function App() {
               onBack={goBack}
               onUnauthorized={handleUnauthorized}
               onClearGlobalBanners={clearGlobalBanners}
+              onResumeChanged={() => {
+                loadWorkspaceSummary();
+              }}
             />
           ) : (
             <SettingsScreen

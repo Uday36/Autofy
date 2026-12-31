@@ -1,3 +1,5 @@
+import { cleanPlainTextEmail } from '../../../../shared/contactFormat.js';
+
 const EMAIL_EXTRACT_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b/g;
 const HIRING_EMAIL_PRIORITY_RE = /^(hr|hiring|careers?|jobs?|talent|recruit(er|ing|ment)?|people|apply|team|hello|contact|founder|ceo|cto)@/i;
 const IGNORED_EMAIL_RE = /^(noreply|no-reply|donotreply|do-not-reply|privacy|legal|abuse|security|billing)/i;
@@ -131,13 +133,14 @@ export function buildQueueItemsFromGeneration({
   };
   const cleanWarnings = Array.isArray(warnings) ? warnings.map((w) => String(w || '')).filter(Boolean) : [];
 
+  const cleanedText = cleanPlainTextEmail({ subject, body });
   return targetList.map((recipientEmail) => ({
     id: makeId(),
     recipientEmail,
     companyName: cleanMeta.companyName,
     jobTitle: cleanMeta.jobTitle,
-    subject: String(subject || ''),
-    body: String(body || ''),
+    subject: cleanedText.subject,
+    body: cleanedText.body,
     attachResume: Boolean(attachResume),
     status: EMAIL_QUEUE_STATUS.PENDING,
     idempotencyKey: makeKey(recipientEmail),
@@ -515,13 +518,13 @@ export function getAutoEmailStorageKey(userId = '') {
   return cleanId ? `${AUTO_EMAIL_STORAGE_PREFIX}:${cleanId}` : AUTO_EMAIL_STORAGE_PREFIX;
 }
 
-function sanitizeQueueItem(item) {
+function sanitizeQueueItem(item, { preserveSending = false } = {}) {
   if (!item || typeof item !== 'object' || !item.id) return null;
   const rawStatus = String(item.status || EMAIL_QUEUE_STATUS.PENDING);
-  // If the extension closed while an item was mid-flight ('sending'), treat it
-  // honestly as 'uncertain' so we never silently resend an ambiguous message.
+  // If the extension closed while an item was mid-flight ('sending') AND the service worker
+  // is no longer actively sending, treat it honestly as 'uncertain'.
   const status =
-    rawStatus === EMAIL_QUEUE_STATUS.SENDING
+    rawStatus === EMAIL_QUEUE_STATUS.SENDING && !preserveSending
       ? EMAIL_QUEUE_STATUS.UNCERTAIN
       : Object.values(EMAIL_QUEUE_STATUS).includes(rawStatus)
         ? rawStatus
@@ -547,7 +550,7 @@ function sanitizeQueueItem(item) {
         ? item.idempotencyKey.trim().slice(0, 160)
         : makeSendIdempotencyKey(item.recipientEmail),
     error:
-      rawStatus === EMAIL_QUEUE_STATUS.SENDING
+      rawStatus === EMAIL_QUEUE_STATUS.SENDING && !preserveSending
         ? 'Interrupted while sending. Check your Sent folder before retrying.'
         : String(item.error || '').slice(0, 500),
     errorCode: String(item.errorCode || '').slice(0, 80),
@@ -565,7 +568,7 @@ function sanitizeQueueItem(item) {
  * Allowlists only non-secret draft inputs, queued emails, and delivery metadata.
  * Never persists OAuth access tokens, refresh tokens, passwords, or client secrets.
  */
-export function sanitizePersistedAutoEmailState(state = {}) {
+export function sanitizePersistedAutoEmailState(state = {}, options = {}) {
   const safe = state && typeof state === 'object' ? state : {};
   const emailInputs =
     Array.isArray(safe.emailInputs) && safe.emailInputs.length > 0
@@ -574,7 +577,7 @@ export function sanitizePersistedAutoEmailState(state = {}) {
 
   const queue = Array.isArray(safe.queue)
     ? safe.queue
-        .map(sanitizeQueueItem)
+        .map((item) => sanitizeQueueItem(item, options))
         .filter(Boolean)
         .slice(0, MAX_AUTO_EMAIL_QUEUE_SIZE)
     : [];
@@ -645,13 +648,13 @@ function getDefaultStorageArea() {
   return null;
 }
 
-export async function loadAutoEmailState(userId = '', storageArea = getDefaultStorageArea()) {
+export async function loadAutoEmailState(userId = '', storageArea = getDefaultStorageArea(), options = {}) {
   if (!storageArea || typeof storageArea.get !== 'function') return null;
   const key = getAutoEmailStorageKey(userId);
   try {
     const result = await storageArea.get(key);
     if (!result || !result[key]) return null;
-    return sanitizePersistedAutoEmailState(result[key]);
+    return sanitizePersistedAutoEmailState(result[key], options);
   } catch {
     return null;
   }

@@ -76,6 +76,10 @@ import {
 import { ensureContentScript } from '../services/formDetection.js';
 import { classifyWebsite } from '../services/siteClassifier.js';
 
+// Tracks in-flight Auto Email batch sends per userId so reopening the side panel
+// mid-batch restores live sending progress instead of marking active items uncertain.
+const activeEmailBatches = new Map();
+
 function initializeServiceWorker() {
   configureTrustedStorageAccess();
   configureSidePanelBehavior();
@@ -922,6 +926,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === EXTENSION_MESSAGES.AUTO_EMAIL_STATUS) {
+    getStoredSession()
+      .then((session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        const active = userId ? activeEmailBatches.get(userId) || null : null;
+        sendResponse({ ok: true, sending: Boolean(active), sendProgress: active?.progress || null });
+      })
+      .catch(() => sendResponse({ ok: true, sending: false, sendProgress: null }));
+    return true;
+  }
+
   if (message?.type === EXTENSION_MESSAGES.GMAIL_SEND_BATCH) {
     // Independent Auto Email background batch runner — survives side-panel closing.
     // Runs strictly AFTER explicit user click on "Send Email" / "Send All Emails (N)".
@@ -970,8 +985,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         };
 
         // Acknowledge immediately so closing the side panel never aborts the batch!
+        activeEmailBatches.set(userId, { progress: { current: 1, total: targetIds.length, email: '', id: '' } });
         sendResponse({ ok: true, accepted: true, total: targetIds.length });
 
+        try {
         const serverStatus = await fetchGmailServerStatus();
         const sendOneItem = async (item) => {
           if (serverStatus?.ok) {
@@ -1032,6 +1049,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           delayMs: AUTO_EMAIL_SEND_DELAY_MS,
           sendOne: sendOneItem,
           onProgress: (progress) => {
+            activeEmailBatches.set(userId, { progress });
             broadcastEmailUpdate({ sending: true, sendProgress: progress });
           },
           onItemUpdate: (nextQueue) => {
@@ -1083,6 +1101,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           remainingFailedCount: remPart.failed.length,
           remainingUncertainCount: remPart.uncertain.length,
         });
+        } finally {
+          activeEmailBatches.delete(userId);
+        }
       })
       .catch(() => sendResponse({ ok: false, error: 'Could not start email send batch.' }));
     return true;

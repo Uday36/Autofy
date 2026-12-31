@@ -161,12 +161,28 @@ export default function AutoEmailScreen({
   }, [userId, onUnauthorized]);
 
   // Restore non-secret queue state across side panel close/reopen, refresh & navigation.
+  // Also query active background send status so returning mid-batch shows "Sending..."
+  // instead of prematurely converting the in-flight item to uncertain.
   useEffect(() => {
     let active = true;
     hydratedUserRef.current = userId;
     setHydrated(false);
-    loadAutoEmailState(userId).then((saved) => {
+    const statusPromise =
+      typeof chrome !== 'undefined' && chrome.runtime?.sendMessage
+        ? chrome.runtime
+            .sendMessage({ type: EXTENSION_MESSAGES.AUTO_EMAIL_STATUS })
+            .catch(() => null)
+        : Promise.resolve(null);
+
+    statusPromise.then(async (statusRes) => {
+      const isSendingNow = Boolean(statusRes?.ok && statusRes.sending);
+      const saved = await loadAutoEmailState(userId, undefined, { preserveSending: isSendingNow });
       if (!active || hydratedUserRef.current !== userId) return;
+      if (isSendingNow) {
+        sendingRef.current = true;
+        setBusy('send');
+        setSendProgress(statusRes.sendProgress || null);
+      }
       if (saved) {
         setEmailInputs(saved.emailInputs);
         setJobData(saved.jobData);
@@ -250,6 +266,9 @@ export default function AutoEmailScreen({
         resumeSetRef.current = true;
         setDefaultAttachResume(true);
       }
+    } else {
+      setResumeInfo({ available: false, fileName: null });
+      setDefaultAttachResume(false);
     }
   }, [resume]);
 

@@ -15,6 +15,7 @@ export default function ProfileHubScreen({
   onBack,
   onUnauthorized,
   onClearGlobalBanners,
+  onResumeChanged,
 }) {
   const [subTab, setSubTab] = useState(initialTab); // 'profile' | 'resume' | 'answers'
 
@@ -73,6 +74,7 @@ export default function ProfileHubScreen({
           onBack={() => handleSelectTab('profile')}
           onUnauthorized={onUnauthorized}
           onClearGlobalBanners={onClearGlobalBanners}
+          onResumeChanged={onResumeChanged}
         />
       ) : (
         <AnswerMemorySection

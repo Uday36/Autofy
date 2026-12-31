@@ -1,5 +1,11 @@
 import mongoose from 'mongoose';
 import { RESUME_MIME_TYPES } from '../../../shared/constants.js';
+import {
+  cleanPlainTextEmail,
+  normalizePhoneNumber,
+  normalizeProfileUrl,
+  verifyGeneratedEmailQuality,
+} from '../../../shared/contactFormat.js';
 import { EmailSendRecord } from '../models/EmailSendRecord.js';
 import { ProfessionalProfile } from '../models/ProfessionalProfile.js';
 import { Resume } from '../models/Resume.js';
@@ -74,9 +80,259 @@ function expandSkillEntries(rawList = []) {
   return out;
 }
 
+const ROLE_PRIORITY_SKILLS = Object.freeze({
+  backend: ['java', 'spring boot', 'node.js', 'express.js', 'mongodb', 'mysql', 'postgresql', 'sql', 'rest', 'api', 'redis', 'docker'],
+  frontend: ['react', 'next.js', 'angular', 'vue', 'javascript', 'typescript', 'html', 'css', 'tailwind', 'ui', 'responsive'],
+  java: ['java', 'spring boot', 'spring', 'hibernate', 'jdbc', 'mysql', 'postgresql', 'sql', 'maven', 'junit', 'rest'],
+  fullstack: ['react', 'node.js', 'express.js', 'java', 'spring boot', 'mongodb', 'mysql', 'sql', 'javascript', 'typescript'],
+  general: [],
+});
+
+const MONTH_INDEX = {
+  jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3,
+  may: 4, jun: 5, june: 5, jul: 6, july: 6, aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11,
+};
+
+function parseFuzzyDate(raw = '') {
+  const m = /(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s*((?:19|20)\d{2})/i.exec(String(raw || ''));
+  if (m) {
+    return new Date(Number(m[2]), MONTH_INDEX[m[1].toLowerCase()] ?? 0, 1);
+  }
+  const yr = /\b((?:19|20)\d{2})\b/.exec(String(raw || ''));
+  return yr ? new Date(Number(yr[1]), 11, 31) : null;
+}
+
+function normalizeEntityKey(text = '') {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/\b(?:pvt\.?|ltd\.?|private|limited|inc\.?|llc|corp\.?|technologies|solutions|innovation|innovations)\b/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Classifies email intent and target technical role focus from user-provided JD,
+ * title, and notes without inventing a vacancy when none was supplied.
+ */
+export function classifyEmailIntentAndRole({
+  jobTitle = '',
+  jobDescription = '',
+  notes = '',
+} = {}) {
+  const combined = `${jobTitle}\n${jobDescription}\n${notes}`.toLowerCase();
+  const hasExplicitRole = Boolean(String(jobTitle || '').trim());
+
+  let intent = 'job_application';
+  if (/\bfollow[\s-]?up\b|\bchecking\s+back\b|\bstatus\s+of\s+my\s+application\b/.test(combined)) {
+    intent = 'recruiter_follow_up';
+  } else if (/\breferral\b|\brefer\s+me\b/.test(combined)) {
+    intent = 'referral_request';
+  } else if (/\binternship\b|\bintern\s+(?:role|position|opening)\b|\bsummer\s+intern\b/.test(combined)) {
+    intent = 'internship_application';
+  } else if (/\bplacement\b|\bcampus\b|\btpo\b|\btraining\s+and\s+placement\b|\bupcoming\s+(?:drives?|opportunities)\b/.test(combined)) {
+    intent = 'placement_enquiry';
+  } else if (
+    !hasExplicitRole &&
+    (String(jobDescription || '').trim().length < 140 ||
+      /\b(?:general\s+enquir|career\s+enquir|future\s+opportunit|any\s+(?:open|suitable)\s+(?:roles?|positions?|openings?)|cold\s+email)\b/.test(combined))
+  ) {
+    intent = 'general_enquiry';
+  }
+
+  let roleFocus = 'general';
+  const titleLower = String(jobTitle || '').toLowerCase();
+  if (/\bback[\s-]?end\b|\bserver[\s-]?side\b|\bapi\s+developer\b|\bnode\.?js\s+developer\b/.test(titleLower)) {
+    roleFocus = 'backend';
+  } else if (/\bfront[\s-]?end\b|\bui\s+developer\b|\breact\s+developer\b|\bweb\s+designer\b/.test(titleLower)) {
+    roleFocus = 'frontend';
+  } else if (/\bjava\s+(?:developer|engineer)\b/.test(titleLower)) {
+    roleFocus = 'java';
+  } else if (/\bfull[\s-]?stack\b/.test(titleLower)) {
+    roleFocus = 'fullstack';
+  } else if (/\bback[\s-]?end\b|\bserver[\s-]?side\b|\bapi\s+developer\b|\bnode\.?js\s+developer\b/.test(combined)) {
+    roleFocus = 'backend';
+  } else if (/\bfront[\s-]?end\b|\bui\s+developer\b|\breact\s+developer\b|\bweb\s+designer\b/.test(combined)) {
+    roleFocus = 'frontend';
+  } else if (/\bjava\s+developer\b|\bjava\s+engineer\b|\bspring\s*boot\b/.test(combined)) {
+    roleFocus = 'java';
+  } else if (/\bfull[\s-]?stack\b/.test(combined)) {
+    roleFocus = 'fullstack';
+  }
+
+  const pretendVacancyExists = !(intent === 'general_enquiry' || intent === 'placement_enquiry') || hasExplicitRole;
+
+  return { intent, roleFocus, pretendVacancyExists };
+}
+
+/**
+ * Builds an Auto Email candidate snapshot where the LATEST uploaded resume is
+ * authoritative for resume-derived data (projects, skills, employment dates, links, phone),
+ * while preserving explicit `source: 'manual'` profile entries.
+ *
+ * Prevents stale older-resume entries previously synced as `user_confirmed` (e.g. an old
+ * project removed from the newest resume or outdated `current: true` employment status)
+ * from leaking into newly generated emails.
+ */
+export function buildAuthoritativeEmailSnapshot({
+  profileDoc = null,
+  resumeDoc = null,
+  nowDate = new Date(),
+} = {}) {
+  const resumeParsed = resumeDoc?.parsedData || null;
+  const resumeRawText = String(resumeDoc?.rawText || '');
+  const hasResumeData = Boolean(
+    resumeParsed &&
+      (resumeRawText.trim().length > 0 ||
+        (resumeParsed.projects || []).length > 0 ||
+        (resumeParsed.skills || []).length > 0 ||
+        (resumeParsed.experience || []).length > 0)
+  );
+  const resumeCorpusLower = `${resumeRawText}\n${JSON.stringify(resumeParsed || {})}`.toLowerCase();
+
+  const base = buildVerifiedCandidateSnapshot(profileDoc, resumeParsed);
+
+  // 1. Normalize phone & links cleanly (prefer latest resume phone/link if profile came from old resume).
+  const rawPhone =
+    (resumeParsed?.phone && (!profileDoc?.personal?.phone || profileDoc?.fieldOrigins?.['personal.phone'] === 'resume'))
+      ? resumeParsed.phone
+      : (base.phone || resumeParsed?.phone || '');
+  const phoneRes = normalizePhoneNumber(rawPhone);
+  const links = {
+    linkedin: normalizeProfileUrl(base.links?.linkedin || resumeParsed?.links?.linkedin || ''),
+    github: normalizeProfileUrl(base.links?.github || resumeParsed?.links?.github || ''),
+    portfolio: normalizeProfileUrl(base.links?.portfolio || resumeParsed?.links?.portfolio || ''),
+  };
+
+  // 2. Projects: latest resume projects are authoritative; keep profile projects ONLY when
+  //    explicitly manual OR still evidenced in the latest uploaded resume.
+  const excludedStaleProjects = [];
+  let authoritativeProjects = [];
+  if (hasResumeData) {
+    const keptProfileProjects = [];
+    for (const p of profileDoc?.projects || []) {
+      const pName = String(p?.name || '').trim();
+      if (!pName) continue;
+      if (p?.source === 'manual') {
+        keptProfileProjects.push({
+          name: pName,
+          description: String(p.description || '').trim(),
+          technologies: Array.isArray(p.technologies) ? p.technologies : [],
+          source: 'profile.projects.manual',
+        });
+        continue;
+      }
+      const key = normalizeEntityKey(pName);
+      const presentInLatestResume = key.length >= 3 && resumeCorpusLower.includes(key.split(/\s+/)[0]);
+      if (presentInLatestResume) {
+        keptProfileProjects.push({
+          name: pName,
+          description: String(p.description || '').trim(),
+          technologies: Array.isArray(p.technologies) ? p.technologies : [],
+          source: 'profile.projects.verified',
+        });
+      } else {
+        excludedStaleProjects.push(pName);
+      }
+    }
+
+    const seenProj = new Set(keptProfileProjects.map((p) => normalizeEntityKey(p.name)));
+    const resumeProjEntries = [];
+    for (const rawProj of resumeParsed?.projects || []) {
+      const str = String(rawProj || '').trim();
+      if (!str) continue;
+      const namePart = str.split(/\s*(?:—|–|:|\s-\s)\s*/)[0].trim();
+      const k = normalizeEntityKey(namePart);
+      if (k && seenProj.has(k)) continue;
+      if (k) seenProj.add(k);
+      resumeProjEntries.push({
+        name: namePart.slice(0, 120),
+        description: str.slice(0, 600),
+        technologies: [],
+        source: 'resume.parsedData.projects',
+      });
+    }
+    authoritativeProjects = [...keptProfileProjects, ...resumeProjEntries];
+  } else {
+    authoritativeProjects = base.projects || [];
+  }
+
+  // 3. Skills: when a resume exists, keep skills evidenced in the latest resume + explicit manual skills.
+  //    (Avoids carrying stale technologies removed from the latest resume.)
+  let authoritativeSkills = base.skills || [];
+  if (hasResumeData && Array.isArray(resumeParsed?.skills) && resumeParsed.skills.length > 0) {
+    const resumeSkillSet = new Set(resumeParsed.skills.map((s) => String(s || '').trim().toLowerCase()));
+    const kept = [];
+    const seen = new Set();
+    const pushSkill = (raw) => {
+      const s = String(raw || '').trim();
+      const key = s.toLowerCase();
+      if (!s || seen.has(key)) return;
+      seen.add(key);
+      kept.push(s);
+    };
+    for (const s of resumeParsed.skills) pushSkill(s);
+    for (const s of base.skills || []) {
+      const key = String(s || '').trim().toLowerCase();
+      if (resumeSkillSet.has(key) || (key.length >= 2 && containsWholeTerm(resumeRawText, s))) {
+        pushSkill(s);
+      }
+    }
+    authoritativeSkills = kept.slice(0, 60);
+  }
+
+  // 4. Experience & Internships: reconcile employment dates & current/previous status.
+  //    If the latest resume gives an explicit endDate (e.g. Aug 2026 - Dec 2026), NEVER leave
+  //    a conflicting `current: true` status from an older profile sync!
+  const resumeExpRanges = [];
+  for (const rawExp of resumeParsed?.experience || []) {
+    const str = String(rawExp || '').trim();
+    const dateRange = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*(?:19|20)\d{2})\s*(?:[-–—]|\bto\b)\s*((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s*(?:19|20)\d{2})/i.exec(str);
+    if (!dateRange) continue;
+    const normText = normalizeEntityKey(str.replace(dateRange[0], ''));
+    resumeExpRanges.push({ normText, startDate: dateRange[1], endDate: dateRange[2] });
+  }
+
+  const normalizedExperience = (base.experience || []).map((exp) => {
+    const compTok = normalizeEntityKey(exp.company).split(/\s+/).find((w) => w.length >= 4);
+    const resumeOverride = compTok
+      ? resumeExpRanges.find((r) => r.normText.includes(compTok))
+      : null;
+    const startDate = resumeOverride?.startDate || exp.startDate || '';
+    const endDateRaw = resumeOverride?.endDate || (exp.endDate && exp.endDate !== 'Present' ? exp.endDate : '');
+    const parsedEnd = endDateRaw ? parseFuzzyDate(endDateRaw) : null;
+    const explicitlyEnded = Boolean(endDateRaw) && !/^(?:present|current)$/i.test(endDateRaw);
+    const endInPast = Boolean(parsedEnd && parsedEnd.getTime() <= nowDate.getTime());
+    const isPrevious = explicitlyEnded || (!resumeOverride && exp.endDate !== 'Present' && endInPast);
+
+    return {
+      ...exp,
+      startDate,
+      endDate: isPrevious ? endDateRaw : exp.endDate,
+      current: isPrevious ? false : exp.endDate === 'Present',
+      status: isPrevious ? 'previous' : exp.endDate === 'Present' ? 'current' : 'unspecified',
+    };
+  });
+
+  return {
+    snapshot: {
+      ...base,
+      phone: phoneRes.formatted,
+      links,
+      skills: authoritativeSkills,
+      projects: authoritativeProjects,
+      resumeProjects: hasResumeData ? (resumeParsed?.projects || []).slice(0, 12) : base.resumeProjects,
+      experience: normalizedExperience,
+    },
+    excludedStaleProjects,
+    phoneWarning: phoneRes.warning,
+    resumeVersion: resumeDoc?.uploadedAt ? new Date(resumeDoc.uploadedAt).toISOString() : null,
+  };
+}
+
 /**
  * Deterministically extracts structured JD context and ranks the candidate's
- * real verified profile/resume evidence against that specific job description.
+ * real verified profile/resume evidence against that specific job description and role focus.
  * Never fabricates skills, experience, projects, or metrics.
  */
 export function buildJobToCandidateAlignment({
@@ -85,6 +341,7 @@ export function buildJobToCandidateAlignment({
   companyName = '',
   snapshot = {},
   resumeRawText = '',
+  roleFocus = 'general',
 } = {}) {
   const parsed = parseJobDescriptionHints(jobDescription, { jobTitle, companyName });
   const info = parsed.jobInfo || {};
@@ -120,10 +377,20 @@ export function buildJobToCandidateAlignment({
 
   const jdTokens = tokenizeKeywords(jdCorpus);
 
-  // Match verified candidate skills literally appearing in the JD.
-  const matchedSkills = (snapshot.skills || []).filter((skill) =>
-    containsWholeTerm(jdCorpus, skill)
-  );
+  // Match verified candidate skills literally appearing in the JD, then prioritize role-specific skills.
+  const roleBoostList = ROLE_PRIORITY_SKILLS[roleFocus] || [];
+  const skillRankScore = (sk) => {
+    const lower = sk.toLowerCase();
+    let score = containsWholeTerm(jdCorpus, sk) ? 10 : 0;
+    const boostIdx = roleBoostList.findIndex((b) => lower === b || lower.includes(b));
+    if (boostIdx !== -1) score += 6 - Math.min(5, Math.floor(boostIdx / 2));
+    return score;
+  };
+  const matchedSkills = (snapshot.skills || [])
+    .map((skill, idx) => ({ skill, score: skillRankScore(skill), idx }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+    .map((entry) => entry.skill);
 
   // Identify explicitly listed JD skills absent from verified candidate evidence (never claim these!).
   const candidateCorpus = [
@@ -387,8 +654,13 @@ export async function generateApplicationEmail(
     ResumeModel.findOne({ userId }).select('+storedFileKey +rawText').lean(),
   ]);
 
-  const resumeRawText = sanitizeUntrustedText(String(resumeDoc?.rawText || ''), 5000);
-  const snapshot = buildVerifiedCandidateSnapshot(profileDoc, resumeDoc?.parsedData || null);
+  const resumeRawText = sanitizeUntrustedText(String(resumeDoc?.rawText || ''), 6000);
+  const {
+    snapshot,
+    excludedStaleProjects,
+    phoneWarning,
+    resumeVersion,
+  } = buildAuthoritativeEmailSnapshot({ profileDoc, resumeDoc });
   if (!snapshot.hasEvidence && !resumeRawText) {
     throw new AppError(
       400,
@@ -403,12 +675,19 @@ export async function generateApplicationEmail(
     ...extractMetricsSet(resumeRawText),
   ]);
 
+  const { intent: emailIntent, roleFocus, pretendVacancyExists } = classifyEmailIntentAndRole({
+    jobTitle,
+    jobDescription,
+    notes,
+  });
+
   const { jdContext, matchedEvidence } = buildJobToCandidateAlignment({
     jobDescription,
     jobTitle,
     companyName,
     snapshot,
     resumeRawText,
+    roleFocus,
   });
 
   const combinedSourceText = `${jobDescription}\n${notes}`;
@@ -422,7 +701,7 @@ export async function generateApplicationEmail(
   );
 
   const hasResume = Boolean(resumeDoc?.storedFileKey);
-  const aiResult = await aiRunner({
+  const baseAiArgs = {
     recipientEmail: manualEmails[0] || regexEmails[0] || '',
     jobTitle: jdContext.jobTitle || jobTitle,
     companyName: jdContext.companyName || companyName,
@@ -433,7 +712,50 @@ export async function generateApplicationEmail(
     matchedEvidence,
     resumeRawText,
     hasResume,
+    emailIntent,
+    roleFocus,
+    pretendVacancyExists,
+  };
+
+  let aiResult = await aiRunner(baseAiArgs);
+  let cleaned = cleanPlainTextEmail({ subject: aiResult.subject, body: aiResult.body });
+  let qualityCheck = verifyGeneratedEmailQuality({
+    subject: cleaned.subject,
+    body: cleaned.body,
+    intent: emailIntent,
+    pretendVacancyExists,
+    experienceEntries: snapshot.experience || [],
+    excludedStaleProjects,
+    verifiedPhone: snapshot.phone,
   });
+
+  // One automatic targeted correction pass if critical quality, style, stale-project,
+  // or employment-status issues were detected before showing the email to the user.
+  let revised = false;
+  if (qualityCheck.critical) {
+    try {
+      const retryResult = await aiRunner({
+        ...baseAiArgs,
+        correctionIssues: qualityCheck.criticalIssues,
+      });
+      if (retryResult?.subject && retryResult?.body) {
+        aiResult = retryResult;
+        cleaned = cleanPlainTextEmail({ subject: aiResult.subject, body: aiResult.body });
+        qualityCheck = verifyGeneratedEmailQuality({
+          subject: cleaned.subject,
+          body: cleaned.body,
+          intent: emailIntent,
+          pretendVacancyExists,
+          experienceEntries: snapshot.experience || [],
+          excludedStaleProjects,
+          verifiedPhone: snapshot.phone,
+        });
+        revised = true;
+      }
+    } catch {
+      // Keep first sanitized draft with explicit warnings instead of failing the request.
+    }
+  }
 
   // Strict grounding check: keep AI-reported emails ONLY if they literally appear in user input.
   const sourceLower = combinedSourceText.toLowerCase();
@@ -446,10 +768,15 @@ export async function generateApplicationEmail(
 
   const extractedRecipientEmails = Array.from(new Set([...regexEmails, ...verifiedAiEmails])).slice(0, 10);
 
-  // Flag any numeric metrics generated in the email body that are not verified in profile/resume/JD.
-  const warnings = Array.isArray(aiResult.warnings) ? [...aiResult.warnings] : [];
+  // Surface honest warnings (never fake quality scores or guarantees).
+  const warnings = [
+    ...(Array.isArray(aiResult.warnings) ? aiResult.warnings : []),
+    ...cleaned.cleanupWarnings,
+    ...qualityCheck.issues,
+    ...(phoneWarning ? [phoneWarning] : []),
+  ];
   const jdMetrics = extractMetricsSet(jobDescription);
-  const generatedMetrics = extractMetricsSet(aiResult.body || '');
+  const generatedMetrics = extractMetricsSet(cleaned.body || '');
   for (const metric of generatedMetrics) {
     if (!combinedAllowedMetrics.has(metric) && !jdMetrics.has(metric)) {
       warnings.push(
@@ -459,10 +786,10 @@ export async function generateApplicationEmail(
   }
 
   return {
-    subject: sanitizeHeaderValue(aiResult.subject),
-    body: String(aiResult.body || '').trim(),
+    subject: sanitizeHeaderValue(cleaned.subject),
+    body: cleaned.body,
     evidenceSources: aiResult.evidenceSources || [],
-    warnings: warnings.slice(0, 6),
+    warnings: Array.from(new Set(warnings)).slice(0, 8),
     extracted: {
       jobTitle: String(aiResult.extractedJobTitle || jdContext.jobTitle || jobTitle || '').trim(),
       companyName: String(aiResult.extractedCompanyName || jdContext.companyName || companyName || '').trim(),
@@ -475,16 +802,21 @@ export async function generateApplicationEmail(
           fileName: resumeDoc.originalFileName || 'resume.pdf',
           mimeType: resumeDoc.mimeType || RESUME_MIME_TYPES.PDF,
           sizeBytes: resumeDoc.fileSizeBytes || 0,
+          version: resumeVersion,
         }
       : {
           available: false,
           fileName: null,
           mimeType: null,
           sizeBytes: 0,
+          version: null,
         },
     meta: {
       provider: aiResult.provider || 'gemini',
       model: aiResult.model || null,
+      intent: emailIntent,
+      roleFocus,
+      revised,
     },
   };
 }

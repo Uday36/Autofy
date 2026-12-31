@@ -227,5 +227,13 @@ describe('Tab Awareness, Per-Tab Isolation & Real-Time UI Sync', () => {
     assert.match(appSrc, /openFoundReqIdRef/);
     assert.match(appSrc, /activeJobContextRef\.current\.tabId === tabId/);
     assert.doesNotMatch(appSrc, /getRetainedJobContext\(tabId, url\) : null\) \|\|\s*activeJobContextRef\.current/);
+
+    // Resume upload/replace/delete propagates refresh to App.jsx, and AutoEmailScreen restores active mid-batch sending state
+    assert.match(appSrc, /onResumeChanged=\{\(\) => \{\s*loadWorkspaceSummary\(\);/);
+    const emailSrc = readExt('src/popup/components/email/AutoEmailScreen.jsx');
+    const swSrc = readExt('src/background/serviceWorker.js');
+    assert.match(emailSrc, /EXTENSION_MESSAGES\.AUTO_EMAIL_STATUS/);
+    assert.match(emailSrc, /preserveSending:\s*isSendingNow/);
+    assert.match(swSrc, /activeEmailBatches/);
   });
 });
