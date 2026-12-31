@@ -303,7 +303,7 @@ export async function runPortalAutonomousWorker(
               status: TASK_STATUSES.WAITING,
               stage: AGENT_STAGES.READY_FOR_REVIEW,
               pauseReason: 'limit_reached',
-              message: `Application limit reached (${applicationLimit} opened/prepared, ${confirmedSoFar} confirmed). Review & submit manually.`,
+              message: `Application limit reached (${applicationLimit} started, ${confirmedSoFar} confirmed).`,
               progress: { submittedCount: confirmedSoFar, current: processedCount, total: eligibleJobs.length },
             });
             return;
@@ -353,7 +353,7 @@ export async function runPortalAutonomousWorker(
     if (!checkStop() && !hitLimit) {
       await updatePortalTask({
         status: finalConfirmed > 0 ? TASK_STATUSES.COMPLETED : TASK_STATUSES.WAITING,
-        stage: finalConfirmed > 0 ? AGENT_STAGES.SUBMITTED : AGENT_STAGES.READY_FOR_REVIEW,
+        stage: finalConfirmed > 0 ? AGENT_STAGES.SUBMITTED : AGENT_STAGES.MONITORING_PAGE,
         message: `Processed ${processedCount} job${processedCount === 1 ? '' : 's'} on ${portal.name} (${finalConfirmed} confirmed submission${finalConfirmed === 1 ? '' : 's'}).`,
         progress: {
           current: processedCount,

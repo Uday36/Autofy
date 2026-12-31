@@ -15,12 +15,13 @@ describe('Zero-budget production reliability safeguards', () => {
     assert.match(apiSource, /function\s+refreshTokensSingleFlight\s*\(/);
     assert.match(apiSource, /return\s+refreshTokensSingleFlight\s*\(\s*session\.refreshToken\s*\)/);
 
-    assert.match(apiSource, /const\s+REQUEST_TIMEOUT_MS\s*=\s*25000;/);
-    assert.match(apiSource, /const\s+HEALTH_CHECK_TIMEOUT_MS\s*=\s*15000;/);
+    assert.match(apiSource, /const\s+REQUEST_TIMEOUT_MS\s*=\s*45000;/);
+    assert.match(apiSource, /const\s+HEALTH_CHECK_TIMEOUT_MS\s*=\s*50000;/);
     assert.match(apiSource, /const\s+DOWNLOAD_TIMEOUT_MS\s*=\s*45000;/);
     assert.match(apiSource, /const\s+AI_REQUEST_TIMEOUT_MS\s*=\s*45000;/);
 
     // Friendly cold-start & network messages (no stale localhost-only wording).
+    assert.match(apiSource, /Waking up Autofy backend/i);
     assert.match(apiSource, /Free hosting may be waking up/i);
     assert.doesNotMatch(apiSource, /Confirm the backend server is running/i);
   });

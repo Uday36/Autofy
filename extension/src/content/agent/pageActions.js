@@ -768,6 +768,118 @@ export function clickAutonomousFinalSubmit({
 }
 
 /**
+ * Safely scrolls the active page and any visible scrollable modal/drawer container
+ * (vertically and horizontally when overflow exists) to trigger lazy-loaded sections
+ * and reveal below-the-fold fields or Apply/Next/Submit buttons.
+ */
+export async function scrollAndDiscoverElements({
+  doc = globalThis.document,
+  win = globalThis.window,
+  maxSteps = 4,
+  stepDelayMs = 180,
+} = {}) {
+  const safeSteps = Math.max(1, Math.min(8, Number(maxSteps) || 4));
+  const wait = (ms) => new Promise((r) => setTimeout(r, Math.max(0, ms)));
+  const countInputs = () =>
+    safeQueryAll(doc, 'input, select, textarea, button, a[href]').filter((el) =>
+      isElementVisibleAndEnabledSafe(el, win)
+    ).length;
+
+  function isElementVisibleAndEnabledSafe(el, w) {
+    return isVisible(el, w);
+  }
+
+  const beforeCount = countInputs();
+  let scrolledWindow = false;
+  let scrolledModal = false;
+  let scrolledHorizontal = false;
+
+  // 1. Scroll any visible open modal/drawer first (LinkedIn Easy Apply, Workday dialogs, etc.)
+  const modal = detectOpenModalOrDrawer(doc, win);
+  if (modal.hasOpenModal && modal.modalEl) {
+    const candidates = [
+      modal.modalEl,
+      ...Array.from(modal.modalEl.querySelectorAll?.('div, section, form') || []).slice(0, 25),
+    ];
+    const scrollContainer = candidates.find(
+      (el) => el && Number(el.scrollHeight) > Number(el.clientHeight) + 60
+    );
+    if (scrollContainer) {
+      const prevTop = scrollContainer.scrollTop || 0;
+      const maxTop = Math.max(0, scrollContainer.scrollHeight - scrollContainer.clientHeight);
+      for (let i = 1; i <= safeSteps; i += 1) {
+        try {
+          scrollContainer.scrollTop = Math.round((maxTop * i) / safeSteps);
+          scrollContainer.dispatchEvent?.(new Event('scroll', { bubbles: true }));
+          scrolledModal = true;
+        } catch {
+          break;
+        }
+        await wait(stepDelayMs);
+      }
+      if (scrollContainer.scrollWidth > scrollContainer.clientWidth + 40) {
+        try {
+          scrollContainer.scrollLeft = Math.max(0, scrollContainer.scrollWidth - scrollContainer.clientWidth);
+          scrolledHorizontal = true;
+          await wait(Math.min(120, stepDelayMs));
+          scrollContainer.scrollLeft = 0;
+        } catch {
+          // Ignore horizontal scroll error.
+        }
+      }
+      if (prevTop === 0) {
+        try {
+          scrollContainer.scrollTop = maxTop;
+        } catch {
+          // Keep footer visible if controls live at bottom.
+        }
+      }
+    }
+  }
+
+  // 2. Scroll the main document vertically (and horizontally if wide layout exists).
+  const docEl = doc?.documentElement || doc?.body;
+  const maxWinY = Math.max(0, Number(docEl?.scrollHeight || 0) - Number(win?.innerHeight || 0));
+  if (maxWinY > 80 && typeof win?.scrollTo === 'function') {
+    for (let i = 1; i <= safeSteps; i += 1) {
+      try {
+        win.scrollTo({ top: Math.round((maxWinY * i) / safeSteps), behavior: 'auto' });
+        win.dispatchEvent?.(new Event('scroll'));
+        scrolledWindow = true;
+      } catch {
+        break;
+      }
+      await wait(stepDelayMs);
+    }
+  }
+  const maxWinX = Math.max(0, Number(docEl?.scrollWidth || 0) - Number(win?.innerWidth || 0));
+  if (maxWinX > 60 && typeof win?.scrollTo === 'function') {
+    try {
+      win.scrollTo({ left: maxWinX, behavior: 'auto' });
+      scrolledHorizontal = true;
+      await wait(Math.min(120, stepDelayMs));
+      win.scrollTo({ left: 0, behavior: 'auto' });
+    } catch {
+      // Ignore horizontal scroll error.
+    }
+  }
+
+  const afterCount = countInputs();
+  const controls = inspectNavigationControls(doc, win);
+  return {
+    ok: true,
+    scrolledWindow,
+    scrolledModal,
+    scrolledHorizontal,
+    beforeCount,
+    afterCount,
+    discoveredMore: afterCount > beforeCount,
+    hasNextControl: Boolean(controls.hasNextControl),
+    hasSubmitControl: Boolean(controls.hasSubmitControl),
+  };
+}
+
+/**
  * Strictly read-only detection of genuine submission confirmation evidence.
  * NEVER treats a filled application form or review page as submitted.
  */

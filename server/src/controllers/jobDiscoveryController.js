@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { USER_JOB_ACTION_TYPES, UserJobAction } from '../models/UserJobAction.js';
 import { discoverAndRegisterCompany } from '../services/discovery/careerDiscoveryService.js';
 import { runDiscoveryWorkerTick } from '../services/discovery/discoveryScheduler.js';
@@ -11,12 +12,19 @@ import { discoverJobsForUser, getJobDetailById } from '../services/jobDiscoveryS
 import { SOURCE_REGISTRY } from '../services/jobSources/index.js';
 import { sanitizeHttpUrl } from '../services/jobSources/sourceHelpers.js';
 
+export function hasValidInternalKey(req) {
+  const configuredKey = String(process.env.DISCOVERY_INTERNAL_KEY || '').trim();
+  if (!configuredKey) return false;
+  const provided = String(req.headers?.['x-internal-key'] || '').trim();
+  if (!provided || provided.length !== configuredKey.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(provided), Buffer.from(configuredKey));
+}
+
 function isInternalAuthorized(req) {
   const configuredKey = String(process.env.DISCOVERY_INTERNAL_KEY || '').trim();
   const isProd = process.env.NODE_ENV === 'production';
   if (configuredKey) {
-    const provided = String(req.headers?.['x-internal-key'] || '').trim();
-    return Boolean(provided && provided === configuredKey);
+    return hasValidInternalKey(req);
   }
   return !isProd;
 }

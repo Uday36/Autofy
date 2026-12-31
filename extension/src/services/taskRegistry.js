@@ -328,8 +328,6 @@ export function createTaskRecord({
 export function acquireTaskLock(taskId) {
   if (!taskId || activeTaskLocks.has(taskId)) return false;
   activeTaskLocks.add(taskId);
-  pauseRequests.delete(taskId);
-  stopRequests.delete(taskId);
   return true;
 }
 
@@ -571,6 +569,23 @@ export async function upsertTask(
   return next;
 }
 
+function notifyTaskTabs(task, message, chromeApi = getChromeApi()) {
+  if (!chromeApi?.tabs?.sendMessage || !task) return;
+  const tabIds = new Set();
+  if (Number.isInteger(task.tabId) && task.tabId > 0) tabIds.add(task.tabId);
+  for (const cid of task.recovery?.childTabIds || []) {
+    if (Number.isInteger(cid) && cid > 0) tabIds.add(cid);
+  }
+  for (const tid of tabIds) {
+    try {
+      const p = chromeApi.tabs.sendMessage(tid, message);
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      // Tab may already be closed — safe to ignore.
+    }
+  }
+}
+
 export async function pauseTask(
   taskId,
   { userId = '', reason = 'Paused by user.', chromeApi = getChromeApi(), syncBackend = false } = {}
@@ -579,6 +594,7 @@ export async function pauseTask(
   if (!existing) return null;
   requestTaskPauseSignal(taskId);
   await clearTaskRetryAlarm(taskId, { chromeApi });
+  notifyTaskTabs(existing, { type: EXTENSION_MESSAGES.AGENT_STOP_CTA_WATCH }, chromeApi);
   if (
     existing.status === TASK_STATUSES.SUBMITTED ||
     existing.status === TASK_STATUSES.STOPPED ||
@@ -586,6 +602,9 @@ export async function pauseTask(
   ) {
     return existing;
   }
+  const pausedCtaRetry = existing.recovery?.ctaRetry
+    ? { ...existing.recovery.ctaRetry, phase: 'paused', nextCheckAtMs: null }
+    : null;
   const updated = await upsertTask(
     {
       taskId,
@@ -593,8 +612,26 @@ export async function pauseTask(
       stage: 'paused',
       pauseReason: reason,
       message: reason,
+      ...(pausedCtaRetry ? { recovery: { ctaRetry: pausedCtaRetry } } : {}),
     },
     { chromeApi, syncBackend }
+  );
+  notifyTaskTabs(
+    updated,
+    {
+      type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE,
+      payload: {
+        taskId,
+        stage: 'paused',
+        message: reason,
+        jobTitle: updated.jobContext?.title || '',
+        company: updated.jobContext?.company || '',
+        jobUrl: updated.jobContext?.url || '',
+        filledCount: updated.progress?.filledCount || 0,
+        completedSteps: [],
+      },
+    },
+    chromeApi
   );
   if (syncBackend) {
     Promise.resolve()
@@ -625,11 +662,42 @@ export async function stopTask(
   if (!existing) return null;
   requestTaskStopSignal(taskId);
   await clearTaskRetryAlarm(taskId, { chromeApi });
+  notifyTaskTabs(existing, { type: EXTENSION_MESSAGES.AGENT_STOP_CTA_WATCH }, chromeApi);
+  notifyTaskTabs(
+    existing,
+    { type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE, hide: true, payload: { taskId, stage: 'stopped' } },
+    chromeApi
+  );
   if (existing.status === TASK_STATUSES.SUBMITTED) {
     if (removeOnStop) {
       await deleteTask(taskId, { userId, chromeApi });
     }
     return existing;
+  }
+  const stoppedCtaRetry = existing.recovery?.ctaRetry
+    ? { ...existing.recovery.ctaRetry, phase: 'stopped', nextCheckAtMs: null }
+    : null;
+  if (removeOnStop) {
+    await deleteTask(taskId, { userId, chromeApi });
+    if (syncBackend) {
+      Promise.resolve()
+        .then(() =>
+          patchAutomationTaskStatus(taskId, {
+            status: TASK_STATUSES.STOPPED,
+            stage: 'stopped',
+            stageMessage: reason,
+          })
+        )
+        .catch(() => {});
+    }
+    return {
+      ...existing,
+      status: TASK_STATUSES.STOPPED,
+      stage: 'stopped',
+      pauseReason: '',
+      message: reason,
+      ...(stoppedCtaRetry ? { recovery: { ...(existing.recovery || {}), ctaRetry: stoppedCtaRetry } } : {}),
+    };
   }
   const updated = await upsertTask(
     {
@@ -638,6 +706,7 @@ export async function stopTask(
       stage: 'stopped',
       pauseReason: '',
       message: reason,
+      ...(stoppedCtaRetry ? { recovery: { ctaRetry: stoppedCtaRetry } } : {}),
     },
     { chromeApi, syncBackend }
   );
@@ -651,9 +720,6 @@ export async function stopTask(
         })
       )
       .catch(() => {});
-  }
-  if (removeOnStop) {
-    await deleteTask(taskId, { userId, chromeApi });
   }
   return updated;
 }
@@ -682,6 +748,12 @@ export async function stopAllTasks({
       if (isActiveTaskStatus(task.status)) {
         requestTaskStopSignal(task.taskId);
         clearTaskRetryAlarm(task.taskId, { chromeApi }).catch(() => {});
+        notifyTaskTabs(task, { type: EXTENSION_MESSAGES.AGENT_STOP_CTA_WATCH }, chromeApi);
+        notifyTaskTabs(
+          task,
+          { type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE, hide: true, payload: { taskId: task.taskId, stage: 'stopped' } },
+          chromeApi
+        );
         if (removeOnStop) {
           delete all[id];
         } else {

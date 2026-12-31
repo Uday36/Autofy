@@ -5,7 +5,8 @@ import { DiscoveryRun } from '../../models/DiscoveryRun.js';
 import { DiscoveryTask } from '../../models/DiscoveryTask.js';
 import { JobSource } from '../../models/JobSource.js';
 
-const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+const FOUR_HOURS_MS = 4 * 60 * 60 * 1000; // 6 daily discovery cycles
+const SIX_HOURS_MS = FOUR_HOURS_MS;
 const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
 
 /**

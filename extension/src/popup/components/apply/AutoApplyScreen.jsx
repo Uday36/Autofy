@@ -305,6 +305,44 @@ export default function AutoApplyScreen({
     }
   };
 
+  const handleStartListingMultiJob = async () => {
+    if (startingAutonomous) return;
+    setStartingAutonomous(true);
+    setErrorMessage('');
+    setInfoMessage('');
+    try {
+      const ctx = await getActivePageContext().catch(() => null);
+      if (!ctx || ctx.pageType !== 'web' || !Number.isInteger(ctx.tabId) || !/^https?:\/\//i.test(ctx.url || '')) {
+        setErrorMessage('Open a job listing page (such as LinkedIn Jobs search) first.');
+        return;
+      }
+      if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+        setErrorMessage('Autonomous Apply requires running Autofy as a Chrome extension.');
+        return;
+      }
+      const res = await chrome.runtime.sendMessage({
+        type: EXTENSION_MESSAGES.TASK_START_AUTONOMOUS,
+        userId,
+        listingTabId: ctx.tabId,
+        listingUrl: ctx.url,
+        applicationLimit: unlimitedMode ? null : applicationLimit,
+        unlimited: unlimitedMode,
+        profile,
+        resume,
+        allowAiAnswers,
+      });
+      if (!res?.ok) {
+        setErrorMessage(res?.error || 'Could not start multi-job Autonomous Apply.');
+        return;
+      }
+      setShowActivityPanel(true);
+      setInfoMessage('Extracting all eligible jobs on this listing tab and launching independent applications.');
+      refreshTasks();
+    } finally {
+      setStartingAutonomous(false);
+    }
+  };
+
   const handleToggleAutonomousPortal = (portalId) => {
     setAutonomousPortalIds((prev) =>
       prev.includes(portalId) ? prev.filter((id) => id !== portalId) : [...prev, portalId]
@@ -1003,13 +1041,23 @@ export default function AutoApplyScreen({
             </>
           ) : null}
         </p>
-        <button
-          type="button"
-          onClick={() => setShowAppliedJobs(true)}
-          className="shrink-0 text-[11px] font-semibold text-[#15453b] hover:underline"
-        >
-          Applied Jobs
-        </button>
+        <div className="flex shrink-0 items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleStartListingMultiJob}
+            disabled={startingAutonomous}
+            className="text-[11px] font-semibold text-[#15453b] hover:underline disabled:opacity-50"
+          >
+            Apply This Listing
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowAppliedJobs(true)}
+            className="text-[11px] font-semibold text-[#15453b] hover:underline"
+          >
+            Applied Jobs
+          </button>
+        </div>
       </div>
 
       {showAutonomousPanel && (

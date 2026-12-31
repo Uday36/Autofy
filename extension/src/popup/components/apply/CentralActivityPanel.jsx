@@ -199,7 +199,7 @@ export default function CentralActivityPanel({
                         onClick={() => onFocusTab(task.tabId)}
                         className="rounded-[4px] border border-[#d8d1c4] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#15453b] hover:bg-[#f6f2e9]"
                       >
-                        Tab
+                        Open
                       </button>
                     )}
 

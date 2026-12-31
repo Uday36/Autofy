@@ -188,12 +188,12 @@ const PORTAL_SELECTORS = {
     link: 'a[href*="/job/"]',
   },
   linkedin: {
-    cards: '.jobs-search__results-list > li, .base-card, [data-job-id], .job-card-container',
-    title: '.base-search-card__title, .job-card-list__title, h3',
-    company: '.base-search-card__subtitle, .job-card-container__primary-description, h4',
-    location: '.job-search-card__location, .job-card-container__metadata-item',
+    cards: '.jobs-search__results-list > li, li.scaffold-layout__list-item, .base-card, [data-occludable-job-id], [data-job-id], .job-card-container, .job-card-list',
+    title: '.base-search-card__title, .job-card-list__title--link, .job-card-list__title, .artdeco-entity-lockup__title a, h3',
+    company: '.base-search-card__subtitle, .job-card-container__primary-description, .artdeco-entity-lockup__subtitle, h4',
+    location: '.job-search-card__location, .job-card-container__metadata-item, .artdeco-entity-lockup__caption',
     salary: '.job-search-card__salary-info',
-    link: 'a.base-card__full-link, a.job-card-list__title, a[href*="/jobs/view/"]',
+    link: 'a.base-card__full-link, a.job-card-list__title--link, a.job-card-list__title, a.job-card-container__link, a[href*="/jobs/view/"]',
   },
 };
 
@@ -238,9 +238,22 @@ export function extractJobsFromPortalPage({
 
   for (const card of cards) {
     const title = readFirstText(card, spec.title);
-    const company = readFirstText(card, spec.company) || (resolvedId === 'unstop' ? 'See listing' : '');
+    const company =
+      readFirstText(card, spec.company) ||
+      (resolvedId === 'unstop' || resolvedId === 'linkedin' ? 'See listing' : '');
     const linkEl = card.tagName === 'A' ? card : card.querySelector?.(spec.link);
-    const applyUrl = resolveHttpUrl(linkEl?.getAttribute?.('href') || '', url);
+    let applyUrl = resolveHttpUrl(linkEl?.getAttribute?.('href') || '', url);
+    if (resolvedId === 'linkedin' && (!applyUrl || /linkedin\.com\/jobs\/search/i.test(applyUrl))) {
+      const rawId =
+        card.getAttribute?.('data-occludable-job-id') ||
+        card.getAttribute?.('data-job-id') ||
+        card.querySelector?.('[data-job-id]')?.getAttribute?.('data-job-id') ||
+        '';
+      const cleanId = String(rawId).replace(/\D+/g, '');
+      if (cleanId.length >= 6) {
+        applyUrl = `https://www.linkedin.com/jobs/view/${cleanId}/`;
+      }
+    }
     if (!title || !company || !applyUrl || seenUrls.has(applyUrl.toLowerCase())) continue;
     if (isNonJobUtilityUrlOrTitle({ url: applyUrl, title })) continue;
     seenUrls.add(applyUrl.toLowerCase());

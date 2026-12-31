@@ -104,11 +104,13 @@ export function createAgentTabProgressOverlay({ doc = globalThis.document, onSto
     const completedSteps = Array.isArray(payload.completedSteps) ? payload.completedSteps : [];
     const remainingNote = TERMINAL_STAGES.has(stage)
       ? 'Done'
-      : stage === 'submitting'
-        ? 'Confirming submission'
-        : stage === 'ready_for_review'
-          ? 'Review & submit'
-          : 'Continue & submit';
+      : stage === 'paused'
+        ? 'Paused — Resume to continue'
+        : stage === 'submitting'
+          ? 'Confirming submission'
+          : stage === 'ready_for_review'
+            ? 'Review & submit'
+            : 'Continue & submit';
     const isTerminal = TERMINAL_STAGES.has(stage);
     const isSubmitted = stage === 'submitted';
 
@@ -116,14 +118,14 @@ export function createAgentTabProgressOverlay({ doc = globalThis.document, onSto
       ? '#dcfce7'
       : isTerminal
         ? '#fee2e2'
-        : stage.startsWith('waiting_')
+        : stage === 'paused' || stage.startsWith('waiting_')
           ? '#fef3c7'
           : '#e6f4ef';
     const badgeColor = isSubmitted
       ? '#166534'
       : isTerminal
         ? '#991b1b'
-        : stage.startsWith('waiting_')
+        : stage === 'paused' || stage.startsWith('waiting_')
           ? '#92400e'
           : '#15453b';
 

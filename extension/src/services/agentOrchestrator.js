@@ -47,6 +47,7 @@ import {
   upsertTask,
 } from './taskRegistry.js';
 import { getLocalSavedAnswers } from './userAnswersStore.js';
+import { recordAtsOutcome } from './atsPatternLearner.js';
 import { saveJobContextForTab } from './jobContextStore.js';
 import { hasAppliedToJob, saveConfirmedAppliedJob } from './appliedJobsStore.js';
 import {
@@ -305,7 +306,20 @@ export async function runAutonomousApplication(
         workflow: APPLICATION_WORKFLOWS.AUTO_APPLY,
       }));
   const waitTabFn = deps.waitForTabReady || ((tid) => waitForTabReady(tid, { chromeApi }));
-  const sleepFn = deps.sleepFn || sleep;
+  const sleepFn = deps.sleepFn || (async (ms) => {
+    const total = Math.max(0, Number(ms) || 0);
+    if (total <= 200) {
+      await sleep(total);
+      return;
+    }
+    let elapsed = 0;
+    while (elapsed < total) {
+      if (getTaskStopSignal(resolvedTaskId) || shouldStop()) return;
+      const chunk = Math.min(100, total - elapsed);
+      await sleep(chunk);
+      elapsed += chunk;
+    }
+  });
   const saveSessionFn = deps.saveSession || ((s) => saveAgentSession(s, { chromeApi }));
   const uploadResumeFn =
     deps.uploadResume === false
@@ -354,6 +368,15 @@ export async function runAutonomousApplication(
   acquireTaskLock(resolvedTaskId);
 
   const emit = async (patch = {}) => {
+    // Hard stale-write guard: never let an in-flight retry/monitoring emit overwrite
+    // a Stop/Pause signal or resurrect a task already removed from active Tasks.
+    const liveSignal = getTaskStopSignal(resolvedTaskId);
+    if (liveSignal === 'stopped' && patch.stage !== AGENT_STAGES.STOPPED) {
+      return session;
+    }
+    if (liveSignal === 'paused' && patch.stage !== AGENT_STAGES.PAUSED) {
+      return session;
+    }
     session = { ...session, ...patch, taskId: resolvedTaskId, mode: resolvedMode };
     await saveSessionFn(session);
     const taskStatus = mapAgentStageToTaskStatus(session.stage);
@@ -441,6 +464,18 @@ export async function runAutonomousApplication(
     }).catch(() => null);
   };
 
+  // Strictly focuses ONLY tabs owned/authorized by this exact Auto Apply task
+  // when genuine user intervention (login / OTP / CAPTCHA) is needed.
+  const focusOwnedTab = async (targetTabId) => {
+    if (!Number.isInteger(targetTabId) || targetTabId <= 0) return;
+    if (targetTabId === originListingTabId) return;
+    const isOwned =
+      targetTabId === session.tabId ||
+      (Array.isArray(session.childTabIds) && session.childTabIds.includes(targetTabId));
+    if (!isOwned || !chromeApi?.tabs?.update) return;
+    await safeTabsUpdate(chromeApi, targetTabId, { active: true }).catch(() => null);
+  };
+
   const recordChildTab = async (childTabId, nextUrl = '') => {
     if (!Number.isInteger(childTabId) || childTabId <= 0) return;
     const prev = Array.isArray(session.childTabIds) ? session.childTabIds : [];
@@ -486,12 +521,53 @@ export async function runAutonomousApplication(
       registrySignal === 'paused' || getStopReason() === AGENT_STAGES.PAUSED
         ? AGENT_STAGES.PAUSED
         : AGENT_STAGES.STOPPED;
+    await clearTaskRetryAlarm(resolvedTaskId, { chromeApi }).catch(() => {});
+    if (Number.isInteger(session.tabId) && session.tabId > 0) {
+      await disableDomWatch(session.tabId);
+    }
+    const stoppedOrPausedRetry = session.ctaRetry
+      ? {
+          ...session.ctaRetry,
+          phase: reason === AGENT_STAGES.PAUSED ? 'paused' : 'stopped',
+          nextCheckAtMs: null,
+        }
+      : null;
+
+    if (reason === AGENT_STAGES.STOPPED) {
+      // Never resurrect a task that stopTask({ removeOnStop: true }) already deleted!
+      const stillExists = await getTask(resolvedTaskId, { chromeApi }).catch(() => null);
+      session = {
+        ...session,
+        stage: AGENT_STAGES.STOPPED,
+        message: 'Automation stopped.',
+        ...(stoppedOrPausedRetry ? { ctaRetry: stoppedOrPausedRetry } : {}),
+      };
+      if (stillExists) {
+        await emit({
+          stage: AGENT_STAGES.STOPPED,
+          pauseReason: '',
+          message: 'Automation stopped.',
+          ...(stoppedOrPausedRetry ? { ctaRetry: stoppedOrPausedRetry } : {}),
+        });
+      } else if (Number.isInteger(session.tabId) && session.tabId > 0 && chromeApi?.tabs?.sendMessage) {
+        Promise.resolve()
+          .then(() =>
+            chromeApi.tabs.sendMessage(session.tabId, {
+              type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE,
+              hide: true,
+              payload: { taskId: resolvedTaskId, stage: AGENT_STAGES.STOPPED },
+            })
+          )
+          .catch(() => {});
+      }
+      onProgress(session);
+      return true;
+    }
+
     await emit({
-      stage: reason,
-      message:
-        reason === AGENT_STAGES.PAUSED
-          ? 'Automation paused. Click Resume anytime to continue.'
-          : 'Automation stopped.',
+      stage: AGENT_STAGES.PAUSED,
+      message: 'Automation paused. Click Resume anytime to continue.',
+      ...(stoppedOrPausedRetry ? { ctaRetry: stoppedOrPausedRetry } : {}),
     });
     return true;
   };
@@ -647,7 +723,9 @@ export async function runAutonomousApplication(
       }
 
       if (state.captchaDetected) {
+        if (await checkCancelled()) return session;
         await enableDomWatch(tabId);
+        await focusOwnedTab(tabId);
         await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
         return emit({
           stage: AGENT_STAGES.WAITING_FOR_CAPTCHA,
@@ -657,7 +735,9 @@ export async function runAutonomousApplication(
       }
 
       if (state.otpRequired) {
+        if (await checkCancelled()) return session;
         await enableDomWatch(tabId);
+        await focusOwnedTab(tabId);
         await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
         return emit({
           stage: AGENT_STAGES.WAITING_FOR_OTP,
@@ -667,7 +747,9 @@ export async function runAutonomousApplication(
       }
 
       if (state.loginRequired) {
+        if (await checkCancelled()) return session;
         await enableDomWatch(tabId);
+        await focusOwnedTab(tabId);
         await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
         return emit({
           stage: AGENT_STAGES.WAITING_FOR_LOGIN,
@@ -737,6 +819,7 @@ export async function runAutonomousApplication(
         });
       }
       if (aiDecision?.nextAction === 'pause_captcha') {
+        if (await checkCancelled()) return session;
         await enableDomWatch(tabId);
         await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
         return emit({
@@ -746,6 +829,7 @@ export async function runAutonomousApplication(
         });
       }
       if (aiDecision?.nextAction === 'pause_login') {
+        if (await checkCancelled()) return session;
         await enableDomWatch(tabId);
         await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
         return emit({
@@ -913,6 +997,13 @@ export async function runAutonomousApplication(
               : `Searching for application CTA — Attempt ${nextRetry.attempt} of ${MAX_CTA_RETRY_ATTEMPTS}...`,
           });
 
+          if (strategyIdx === 2 || strategyIdx === 5) {
+            await sendMessageFn(tabId, {
+              type: EXTENSION_MESSAGES.AGENT_SCROLL_DISCOVER,
+              maxSteps: 3,
+            }).catch(() => null);
+          }
+
           const probe = await sendMessageFn(tabId, {
             type: EXTENSION_MESSAGES.AGENT_DISCOVER_CTA,
             strategyIndex: strategyIdx,
@@ -953,6 +1044,7 @@ export async function runAutonomousApplication(
               });
             }
             if (probe.reason === 'captcha') {
+              if (await checkCancelled()) return session;
               await enableDomWatch(tabId);
               await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
               return emit({
@@ -962,6 +1054,7 @@ export async function runAutonomousApplication(
               });
             }
             if (probe.reason === 'otp') {
+              if (await checkCancelled()) return session;
               await enableDomWatch(tabId);
               await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
               return emit({
@@ -971,6 +1064,7 @@ export async function runAutonomousApplication(
               });
             }
             if (probe.reason === 'login') {
+              if (await checkCancelled()) return session;
               await enableDomWatch(tabId);
               await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
               return emit({
@@ -1007,6 +1101,7 @@ export async function runAutonomousApplication(
         // Neither a CTA nor a form was found during the 9 attempts -> DO NOT pause!
         // Keep the task ACTIVE, enable DOM mutation monitoring, and schedule a durable MV3 alarm.
         if (!discoveredCta && !legacyFallbackHit) {
+          if (await checkCancelled()) return session;
           await enableDomWatch(tabId);
           await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'cta_retry' });
           return emit({
@@ -1069,6 +1164,7 @@ export async function runAutonomousApplication(
           });
 
           if (!applyRes?.ok) {
+            if (await checkCancelled()) return session;
             return emit({
               stage: AGENT_STAGES.MONITORING_PAGE,
               ctaRetry: { ...retryState, phase: 'monitoring' },
@@ -1079,6 +1175,16 @@ export async function runAutonomousApplication(
           const nextSigs = applyRes.signature
             ? Array.from(new Set([...visitedSigs, applyRes.signature])).slice(-40)
             : visitedSigs;
+
+          await recordAtsOutcome(
+            {
+              url: currentUrl,
+              adapterName: session.adapterName || '',
+              ctaLabel: applyRes.label || preferredLabel || '',
+              success: true,
+            },
+            { chromeApi }
+          ).catch(() => null);
 
           await emit({
             entryHops: session.entryHops + 1,
@@ -1261,14 +1367,28 @@ export async function runAutonomousApplication(
         await execRepFn(tabId, profile).catch(() => null);
       }
 
-      // STEP 7 (per step) — Verify actual webpage state after filling
+      // STEP 7 (per step) — Verify actual webpage state after filling.
+      // Scroll form / modal containers when controls aren't visible yet to reveal
+      // lazy-loaded fields or below-the-fold Next / Submit buttons.
       await emit({
         stage: AGENT_STAGES.VERIFYING,
         message: 'Verifying application fields...',
       });
-      const verifiedState = await sendMessageFn(tabId, {
+      let verifiedState = await sendMessageFn(tabId, {
         type: EXTENSION_MESSAGES.AGENT_INSPECT_PAGE,
       });
+      const preScrollControls = verifiedState?.controls || state.controls;
+      if (!preScrollControls?.hasNextControl && !preScrollControls?.hasSubmitControl) {
+        const scrollRes = await sendMessageFn(tabId, {
+          type: EXTENSION_MESSAGES.AGENT_SCROLL_DISCOVER,
+          maxSteps: 4,
+        }).catch(() => null);
+        if (scrollRes?.scrolledWindow || scrollRes?.scrolledModal || scrollRes?.discoveredMore) {
+          verifiedState = (await sendMessageFn(tabId, {
+            type: EXTENSION_MESSAGES.AGENT_INSPECT_PAGE,
+          })) || verifiedState;
+        }
+      }
 
       const validationErrors = verifiedState?.validation?.invalidFields || [];
       const emptyRequired = verifiedState?.validation?.emptyRequired || [];
@@ -1396,8 +1516,11 @@ export async function runAutonomousApplication(
 
           // Poll strictly read-only for reliable confirmation evidence — NEVER re-click Submit!
           let confirmation = null;
-          for (let attempt = 0; attempt < 5; attempt += 1) {
+          for (let attempt = 0; attempt < 8; attempt += 1) {
             await sleepFn(attempt === 0 ? 1200 : 1000);
+            if (attempt === 2) {
+              await waitTabFn(tabId).catch(() => null);
+            }
             const detectRes = await sendMessageFn(tabId, {
               type: EXTENSION_MESSAGES.AGENT_DETECT_SUBMISSION,
             });
@@ -1415,6 +1538,17 @@ export async function runAutonomousApplication(
               confirmedAt,
               url: String(confirmation.url || currentUrl).slice(0, 900),
             };
+            await recordAtsOutcome(
+              {
+                url: evidence.url || currentUrl,
+                adapterName: session.adapterName || '',
+                submitLabel: submitRes.label || '',
+                confirmationPhrase: evidence.confirmationText,
+                fieldsFilledCount: nextFilledTotal,
+                success: true,
+              },
+              { chromeApi }
+            ).catch(() => null);
             const saveAppliedFn =
               deps.saveAppliedJob ||
               ((entry) => saveConfirmedAppliedJob(userId, entry, { chromeApi, syncBackend }));

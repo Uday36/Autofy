@@ -50,6 +50,9 @@ const JOB_CARD_SELECTORS = [
   '[data-job-id]',
   '[data-jk]',
   '[data-occludable-job-id]',
+  'li.scaffold-layout__list-item',
+  '.job-card-container',
+  '.job-card-list',
   'article[class*="job"]',
   'li[class*="job"]',
   'div[class*="job-card"]',
@@ -467,10 +470,28 @@ function extractCardMetadata(card, baseUrl = '') {
     '[class*="desc"], [class*="snippet"], p'
   );
 
-  const href = resolveHttpHref(linkEl, baseUrl);
+  let href = resolveHttpHref(linkEl, baseUrl);
   const listingId = extractListingId(card, href);
-  const company = cleanSafeText(companyEl?.textContent || '', 120);
-  const location = cleanSafeText(locationEl?.textContent || '', 120);
+  // LinkedIn split-pane search cards sometimes omit direct /jobs/view/<id> hrefs
+  // or point back to the search URL; synthesize the canonical job detail URL safely.
+  if (listingId && (!href || /linkedin\.com\/jobs\/search/i.test(href)) && /linkedin\.com/i.test(baseUrl)) {
+    const cleanId = String(listingId).replace(/\D+/g, '');
+    if (cleanId.length >= 6) {
+      href = `https://www.linkedin.com/jobs/view/${cleanId}/`;
+    }
+  }
+  const company = cleanSafeText(
+    companyEl?.textContent ||
+      card.querySelector?.('.artdeco-entity-lockup__subtitle, .job-card-container__primary-description')?.textContent ||
+      '',
+    120
+  );
+  const location = cleanSafeText(
+    locationEl?.textContent ||
+      card.querySelector?.('.artdeco-entity-lockup__caption, .job-card-container__metadata-item')?.textContent ||
+      '',
+    120
+  );
   const experienceRequirement = cleanSafeText(expEl?.textContent || '', 80);
   const descriptionExcerpt = cleanSafeText(descEl?.textContent || '', 300);
 

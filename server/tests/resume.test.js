@@ -221,7 +221,7 @@ describe('Private resume storage service', () => {
       const content = Buffer.from('%PDF-1.4\nhello world');
       const { storageKey } = await saveResumeFile(
         { userId, extension: 'pdf', buffer: content },
-        { baseDir: tempBase }
+        { baseDir: tempBase, provider: 'local' }
       );
       assert.equal(storageKey.startsWith(`${userId}/`), true);
 

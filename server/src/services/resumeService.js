@@ -13,6 +13,8 @@ import { mapResumeToProfileDraft } from './profileSyncService.js';
 import { parseResumeText } from './resumeParserService.js';
 import {
   deleteResumeFile,
+  isGridFsStorageKey,
+  isR2StorageKey,
   openResumeReadStream,
   saveResumeFile,
 } from './storageService.js';
@@ -285,12 +287,33 @@ export async function uploadOrReplaceResume(
   };
 }
 
-export async function getCurrentResume({ userId }, { ResumeModel = Resume } = {}) {
+export async function getCurrentResume({ userId }, { ResumeModel = Resume, config = env } = {}) {
   assertDatabaseConnected();
 
-  const resume = await ResumeModel.findOne({ userId }).lean();
+  const resume = await ResumeModel.findOne({ userId }).select('+storedFileKey').lean();
+  if (!resume) {
+    return { resume: null };
+  }
+  const key = String(resume.storedFileKey || '');
+  const storageProvider = isGridFsStorageKey(key)
+    ? 'gridfs'
+    : isR2StorageKey(key)
+      ? 'r2'
+      : 'local';
+  const storageAvailableInProd = storageProvider === 'gridfs' || storageProvider === 'r2';
+  const { storedFileKey: _omitted, ...safeResume } = resume;
   return {
-    resume: resume ? toPublicResume(resume) : null,
+    resume: {
+      ...toPublicResume(safeResume),
+      storageProvider,
+      storageAvailableInProd,
+      ...(config?.isProduction && !storageAvailableInProd
+        ? {
+            storageWarning:
+              'This resume references local disk storage and is unavailable on Render. Re-upload it once so it is saved in MongoDB GridFS.',
+          }
+        : {}),
+    },
   };
 }
 

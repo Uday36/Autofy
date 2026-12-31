@@ -6,6 +6,7 @@ import {
   normalizeProfileUrl,
   verifyGeneratedEmailQuality,
 } from '../../../shared/contactFormat.js';
+import { env } from '../config/env.js';
 import { EmailSendRecord } from '../models/EmailSendRecord.js';
 import { ProfessionalProfile } from '../models/ProfessionalProfile.js';
 import { Resume } from '../models/Resume.js';
@@ -14,7 +15,11 @@ import { runGeminiApplicationEmail } from './aiProviderService.js';
 import { buildVerifiedCandidateSnapshot } from './applicationAnswerGuardService.js';
 import { getValidServerGmailAccessToken } from './gmailConnectionService.js';
 import { parseJobDescriptionHints, sanitizeUntrustedText } from './jobDescriptionParser.js';
-import { openResumeReadStream } from './storageService.js';
+import {
+  isGridFsStorageKey,
+  isR2StorageKey,
+  openResumeReadStream,
+} from './storageService.js';
 
 const EMAIL_STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'from', 'that', 'this', 'your', 'our', 'will', 'are',
@@ -757,6 +762,7 @@ export async function generateApplicationEmail(
     notes = '',
   },
   {
+    config = env,
     ProfileModel = ProfessionalProfile,
     ResumeModel = Resume,
     aiRunner = runGeminiApplicationEmail,
@@ -815,7 +821,14 @@ export async function generateApplicationEmail(
     )
   );
 
-  const hasResume = Boolean(resumeDoc?.storedFileKey);
+  const rawStoredKey = String(resumeDoc?.storedFileKey || '');
+  const isLocalOnlyInProd = Boolean(
+    rawStoredKey &&
+      config?.isProduction &&
+      !isGridFsStorageKey(rawStoredKey) &&
+      !isR2StorageKey(rawStoredKey)
+  );
+  const hasResume = Boolean(rawStoredKey) && !isLocalOnlyInProd;
   const baseAiArgs = {
     recipientEmail: manualEmails[0] || regexEmails[0] || '',
     jobTitle: jdContext.jobTitle || jobTitle,
@@ -895,6 +908,9 @@ export async function generateApplicationEmail(
 
   // Surface honest warnings (never fake quality scores or guarantees).
   const warnings = [
+    ...(isLocalOnlyInProd
+      ? ['Your saved resume references local disk storage and is unavailable on the server. Please re-upload your resume once so Auto Email can attach it.']
+      : []),
     ...(Array.isArray(aiResult.warnings) ? aiResult.warnings : []),
     ...cleaned.cleanupWarnings,
     ...qualityCheck.issues,
@@ -964,6 +980,7 @@ export async function sendGmailEmail(
     idempotencyKey = '',
   },
   {
+    config = env,
     ResumeModel = Resume,
     SendRecordModel = EmailSendRecord,
     openStream = openResumeReadStream,
@@ -1044,8 +1061,25 @@ export async function sendGmailEmail(
     if (attachResume) {
       const resumeDoc = await ResumeModel.findOne({ userId }).select('+storedFileKey').lean();
       if (resumeDoc?.storedFileKey) {
-        const stream = await openStream(resumeDoc.storedFileKey);
+        const keyStr = String(resumeDoc.storedFileKey);
+        const unwrappedKey = keyStr.replace(/^(?:gridfs|r2):/i, '');
+        const keyOwnerPrefix = unwrappedKey.split('/')[0] || '';
+        if (/^[a-f0-9]{24}$/i.test(keyOwnerPrefix) && keyOwnerPrefix !== String(userId)) {
+          throw new AppError(403, 'Resume file ownership check failed.', {
+            code: 'RESUME_ACCESS_DENIED',
+          });
+        }
+        const stream = await openStream(keyStr, {
+          baseDir: config.resumeStorageDir,
+          config,
+          r2Config: config.r2,
+        });
         const buffer = await readStreamToBuffer(stream);
+        if (!buffer || buffer.length === 0) {
+          throw new AppError(404, 'Resume file was not found in private storage.', {
+            code: 'RESUME_FILE_MISSING',
+          });
+        }
         attachment = {
           fileName: resumeDoc.originalFileName || 'resume.pdf',
           mimeType: resumeDoc.mimeType || RESUME_MIME_TYPES.PDF,

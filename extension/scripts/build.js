@@ -35,9 +35,9 @@ function loadPublicExtensionEnv() {
   });
 }
 
-async function writeConfiguredManifest(publicEnv) {
+async function writeConfiguredManifest(publicEnv, outDirName) {
   const sourceManifestPath = path.resolve(extensionRoot, 'public/manifest.json');
-  const distManifestPath = path.resolve(extensionRoot, 'dist/manifest.json');
+  const distManifestPath = path.resolve(extensionRoot, outDirName, 'manifest.json');
   const raw = await fs.readFile(sourceManifestPath, 'utf8');
   const baseManifest = JSON.parse(raw);
   const outputManifest = buildManifestForConfig(baseManifest, publicEnv);
@@ -46,8 +46,8 @@ async function writeConfiguredManifest(publicEnv) {
   return manifestText;
 }
 
-async function verifyReleaseBundleHasNoLocalhost() {
-  const distDir = path.resolve(extensionRoot, 'dist');
+async function verifyReleaseBundleHasNoLocalhost(outDirName) {
+  const distDir = path.resolve(extensionRoot, outDirName);
   const targets = [
     path.join(distDir, 'manifest.json'),
     path.join(distDir, 'index.html'),
@@ -85,6 +85,8 @@ async function verifyReleaseBundleHasNoLocalhost() {
 async function buildExtension() {
   const mode = 'production';
   const publicEnv = loadPublicExtensionEnv();
+  // Separate output directories so development builds NEVER overwrite the production bundle.
+  const outDirName = publicEnv.releaseMode ? 'dist' : 'dist-dev';
 
   const envDefine = {
     'import.meta.env.VITE_API_BASE_URL': JSON.stringify(publicEnv.apiBaseUrl),
@@ -93,7 +95,7 @@ async function buildExtension() {
   };
 
   console.info(
-    `[build] Mode=${publicEnv.releaseMode ? 'release' : 'dev'}, VITE_API_BASE_URL=${publicEnv.apiBaseUrl}, VITE_GOOGLE_CLIENT_ID=${publicEnv.googleClientId ? 'configured' : 'missing'}`
+    `[build] Mode=${publicEnv.releaseMode ? 'release' : 'dev'}, outDir=extension/${outDirName}, VITE_API_BASE_URL=${publicEnv.apiBaseUrl}, VITE_GOOGLE_CLIENT_ID=${publicEnv.googleClientId ? 'configured' : 'missing'}`
   );
 
   if (!publicEnv.releaseMode && !publicEnv.googleClientId) {
@@ -109,6 +111,11 @@ async function buildExtension() {
     envDir: extensionRoot,
     configFile: path.resolve(extensionRoot, 'vite.config.js'),
     define: envDefine,
+    build: {
+      outDir: outDirName,
+      emptyOutDir: true,
+      sourcemap: false,
+    },
   });
 
   console.info('[build] Building background service worker...');
@@ -120,7 +127,7 @@ async function buildExtension() {
     publicDir: false,
     define: envDefine,
     build: {
-      outDir: 'dist/background',
+      outDir: `${outDirName}/background`,
       emptyOutDir: false,
       sourcemap: false,
       lib: {
@@ -144,7 +151,7 @@ async function buildExtension() {
     configFile: false,
     publicDir: false,
     build: {
-      outDir: 'dist/content',
+      outDir: `${outDirName}/content`,
       emptyOutDir: false,
       sourcemap: false,
       lib: {
@@ -161,14 +168,14 @@ async function buildExtension() {
     },
   });
 
-  await writeConfiguredManifest(publicEnv);
+  await writeConfiguredManifest(publicEnv, outDirName);
   if (publicEnv.releaseMode) {
-    await verifyReleaseBundleHasNoLocalhost();
+    await verifyReleaseBundleHasNoLocalhost(outDirName);
     console.info('[build] Release artifact scan passed: zero localhost URLs found.');
   }
 
   console.info(
-    `[build] Chrome extension build complete: extension/dist (host_permissions: ${publicEnv.hostPermission})`
+    `[build] Chrome extension build complete: extension/${outDirName} (host_permissions: ${publicEnv.hostPermission})`
   );
 }
 

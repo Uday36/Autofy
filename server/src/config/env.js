@@ -319,10 +319,18 @@ const otpMaxPerHour = parsePositiveInt(
 
 const ALLOWED_STORAGE_PROVIDERS = new Set(['local', 'gridfs', 'r2']);
 
-function parseStorageProvider(rawProvider, { nodeEnv, isR2Configured }) {
+export function parseStorageProvider(
+  rawProvider,
+  { nodeEnv, isR2Configured = false, isMongoConfigured = false } = {}
+) {
   const value = String(rawProvider ?? '').trim().toLowerCase();
   if (!value) {
     if (nodeEnv === 'production') {
+      return isR2Configured ? 'r2' : 'gridfs';
+    }
+    // Use shared GridFS in development when MongoDB is configured so resumes uploaded
+    // locally stay readable by Render (and vice versa). Keep tests/offline dev on local.
+    if (nodeEnv === 'development' && isMongoConfigured) {
       return isR2Configured ? 'r2' : 'gridfs';
     }
     return isR2Configured ? 'r2' : 'local';
@@ -395,6 +403,7 @@ const isR2Configured = Boolean(
 const resumeStorageProvider = parseStorageProvider(process.env.RESUME_STORAGE_PROVIDER, {
   nodeEnv,
   isR2Configured,
+  isMongoConfigured: Boolean(mongoUri),
 });
 
 const geminiApiKey = (process.env.GEMINI_API_KEY || '').trim();

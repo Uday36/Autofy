@@ -7,11 +7,12 @@ import {
   updateStoredUser,
 } from './authStorage.js';
 
-const REQUEST_TIMEOUT_MS = 25000;
-const HEALTH_CHECK_TIMEOUT_MS = 15000;
+const REQUEST_TIMEOUT_MS = 45000;
+const HEALTH_CHECK_TIMEOUT_MS = 50000;
 const DOWNLOAD_TIMEOUT_MS = 45000;
 const AI_REQUEST_TIMEOUT_MS = 45000;
 const ACCESS_TOKEN_REFRESH_BUFFER_MS = 30 * 1000;
+const WAKEUP_RETRY_DELAY_MS = 1500;
 
 // Deduplicates concurrent refresh-token rotations so parallel requests never trigger
 // false refresh-token reuse detection on the backend.
@@ -86,7 +87,13 @@ export async function requestWith429Retry(
   return lastResult;
 }
 
-async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+async function requestJson(
+  path,
+  { method = 'GET', body, accessToken, timeoutMs = REQUEST_TIMEOUT_MS, _retriedWakeup = false } = {}
+) {
+  const normalizedMethod = String(method || 'GET').toUpperCase();
+  const canRetryIdempotent =
+    !_retriedWakeup && (normalizedMethod === 'GET' || normalizedMethod === 'HEAD');
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
   const url = `${extensionConfig.apiBaseUrl}${path}`;
@@ -105,7 +112,7 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
 
   try {
     const response = await fetch(url, {
-      method,
+      method: normalizedMethod,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: controller.signal,
@@ -116,13 +123,24 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
       response.status === 502 || response.status === 503 || response.status === 504;
 
     if (!contentType.includes('application/json')) {
+      if (isTransientGatewayStatus && canRetryIdempotent) {
+        clearTimeout(timeoutId);
+        await defaultSleep(WAKEUP_RETRY_DELAY_MS);
+        return requestJson(path, {
+          method: normalizedMethod,
+          body,
+          accessToken,
+          timeoutMs,
+          _retriedWakeup: true,
+        });
+      }
       if (isTransientGatewayStatus) {
         return {
           ok: false,
           status: response.status,
           code: 'SERVER_UNAVAILABLE',
           retryable: true,
-          error: `The server is temporarily unavailable or waking up (HTTP ${response.status}). Please retry in a few seconds.`,
+          error: `Waking up Autofy backend (HTTP ${response.status}). Free hosting may be waking up—please retry in a few seconds.`,
         };
       }
       return {
@@ -143,7 +161,7 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
           status: response.status,
           code: 'SERVER_UNAVAILABLE',
           retryable: true,
-          error: `The server returned an incomplete response (HTTP ${response.status}). Please retry in a few seconds.`,
+          error: `Waking up Autofy backend (HTTP ${response.status}). Please retry in a few seconds.`,
         };
       }
       return {
@@ -155,6 +173,17 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
     }
 
     if (!response.ok) {
+      if (isTransientGatewayStatus && canRetryIdempotent) {
+        clearTimeout(timeoutId);
+        await defaultSleep(WAKEUP_RETRY_DELAY_MS);
+        return requestJson(path, {
+          method: normalizedMethod,
+          body,
+          accessToken,
+          timeoutMs,
+          _retriedWakeup: true,
+        });
+      }
       const headerRetryAfter = response.status === 429 ? parseRetryAfterHeaderSeconds(response) : undefined;
       return {
         ok: false,
@@ -174,14 +203,25 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
     };
   } catch (error) {
     const isTimeout = error?.name === 'AbortError';
+    if (!isTimeout && canRetryIdempotent) {
+      clearTimeout(timeoutId);
+      await defaultSleep(WAKEUP_RETRY_DELAY_MS);
+      return requestJson(path, {
+        method: normalizedMethod,
+        body,
+        accessToken,
+        timeoutMs,
+        _retriedWakeup: true,
+      });
+    }
     return {
       ok: false,
       status: 0,
       code: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
       retryable: !isTimeout,
       error: isTimeout
-        ? 'Request timed out while contacting the server. Free hosting may be waking up—please retry in a few seconds.'
-        : 'Unable to reach the server. Check your internet connection and try again.',
+        ? 'Waking up Autofy backend timed out. Free hosting may be waking up—please retry in a few seconds.'
+        : 'Unable to reach the Autofy backend. Check your internet connection and try again.',
     };
   } finally {
     clearTimeout(timeoutId);

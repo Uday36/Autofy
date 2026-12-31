@@ -401,6 +401,7 @@ export async function openResumeReadStream(
   storageKey,
   {
     baseDir = env.resumeStorageDir,
+    config = env,
     r2Config = env.r2,
     gridFsBucket = null,
     fetchImpl = globalThis.fetch,
@@ -459,8 +460,12 @@ export async function openResumeReadStream(
     stat = await fsp.stat(targetPath);
   } catch (error) {
     if (error?.code === 'ENOENT') {
-      throw new AppError(404, 'Resume file was not found in private storage.', {
+      const msg = config?.isProduction
+        ? 'Resume file was not found in private storage. It appears to reference local disk storage that is unavailable in production — please re-upload your resume.'
+        : 'Resume file was not found in private storage.';
+      throw new AppError(404, msg, {
         code: 'RESUME_FILE_MISSING',
+        ...(config?.isProduction ? { details: { reason: 'LOCAL_KEY_UNAVAILABLE_IN_PRODUCTION' } } : {}),
       });
     }
     throw error;

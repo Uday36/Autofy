@@ -507,7 +507,14 @@ export function evaluateJobEligibility(job, candidate) {
     }
 
     // Any candidate: reject roles 2+ full levels above them
-    if (gap >= 2 && !(candidateLevelAllowsManager(careerLevel) && jobLevel === CAREER_LEVELS.MANAGER)) {
+    // (allow fresher candidates to see Junior / SDE-I / Associate roles as stretch/acceptable).
+    const allowFresherJunior =
+      careerLevel === CAREER_LEVELS.FRESHER && jobLevel === CAREER_LEVELS.JUNIOR;
+    if (
+      gap >= 2 &&
+      !allowFresherJunior &&
+      !(candidateLevelAllowsManager(careerLevel) && jobLevel === CAREER_LEVELS.MANAGER)
+    ) {
       reasons.push('Requires higher seniority');
       return { status: 'not_eligible', experienceFit: 'ineligible', jobLevel, reasons };
     }
@@ -698,8 +705,14 @@ export function scoreJobMatch(job, candidate, { query = '', eligibility = null }
   const missingMandatory = mandatorySkills.filter(
     (ms) => !skills.some((cs) => matchWholeSkill(cs, ms) || matchWholeSkill(ms, cs))
   );
-  if (mandatorySkills.length >= 2 && missingMandatory.length === mandatorySkills.length) {
+  if (mandatorySkills.length >= 2 && missingMandatory.length === mandatorySkills.length && matchedSkills.length === 0) {
     score = Math.min(score, 32);
+  }
+
+  // Ensure relevant roles matching even 1–2 candidate skills are never unfairly hidden
+  // from the personalized feed (especially fresher/entry-level roles with long optional lists).
+  if (elig.status !== 'not_eligible' && matchedSkills.length >= 1) {
+    score = Math.max(score, matchedSkills.length >= 2 ? 32 : 24);
   }
 
   if (elig.status === 'not_eligible') {

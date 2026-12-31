@@ -12,6 +12,7 @@ import {
   inspectAgentPageState,
   openJobCardOnPage,
   runPortalSearchOnPage,
+  scrollAndDiscoverElements,
 } from './agent/pageActions.js';
 import { extractJobsFromPortalPage } from './discovery/portalExtractor.js';
 import {
@@ -687,11 +688,27 @@ import { createAgentTabProgressOverlay } from './ui/agentProgressOverlay.js';
       return false;
     }
 
+    if (type === EXTENSION_MESSAGES.AGENT_SCROLL_DISCOVER) {
+      scrollAndDiscoverElements({
+        doc: globalThis.document,
+        win: globalThis.window,
+        maxSteps: message?.maxSteps || 4,
+      })
+        .then((outcome) => sendResponse(outcome))
+        .catch(() => sendResponse({ ok: false, discoveredMore: false }));
+      return true;
+    }
+
     if (type === EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE) {
+      if (message?.hide || message?.payload?.stage === 'stopped' || message?.payload?.stage === 'paused') {
+        stopCtaWatch();
+      }
       if (!agentTabOverlay) {
         agentTabOverlay = createAgentTabProgressOverlay({
           doc: globalThis.document,
           onStopTask: (stopTaskId) => {
+            stopCtaWatch();
+            agentTabOverlay?.hide();
             try {
               const p = chrome.runtime?.sendMessage?.({
                 type: EXTENSION_MESSAGES.TASK_STOP,

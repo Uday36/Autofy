@@ -37,6 +37,6 @@
     "http://*/*"
   ],
   "host_permissions": [
-    "http://localhost:5000/*"
+    "https://autofy-api-c94a.onrender.com/*"
   ]
 }

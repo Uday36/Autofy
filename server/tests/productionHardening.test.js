@@ -355,7 +355,7 @@ describe('Priority 5 exportVersion, deletion ordering & empty dir cleanup', () =
     try {
       const { storageKey } = await saveResumeFile(
         { userId, extension: 'pdf', buffer: Buffer.from('%PDF-1.4 test') },
-        { baseDir: tmpBase }
+        { baseDir: tmpBase, provider: 'local' }
       );
       const userDir = path.join(tmpBase, userId);
       assert.equal((await fsp.stat(userDir)).isDirectory(), true);

@@ -50,6 +50,7 @@ import { findPortalById, getAllPortals } from '../services/portalRegistry.js';
 import { deriveSearchFromProfile } from '../services/browserDiscoveryAgent.js';
 import {
   attachChildTabToTask,
+  clearTaskSignals,
   deleteTask,
   findActiveTaskForTab,
   getTask,
@@ -95,8 +96,9 @@ import { classifyWebsite } from '../services/siteClassifier.js';
 async function handlePersistentTaskWakeup({ taskId, kind = 'cta_retry', targetTabId = null } = {}) {
   if (!taskId || isTaskLocked(taskId)) return;
   const task = await getTask(taskId).catch(() => null);
-  if (!task || task.workflow !== TASK_WORKFLOWS.AUTO_APPLY) return;
   if (
+    !task ||
+    task.workflow !== TASK_WORKFLOWS.AUTO_APPLY ||
     task.status === TASK_STATUSES.STOPPED ||
     task.status === TASK_STATUSES.PAUSED ||
     task.status === TASK_STATUSES.SUBMITTED ||
@@ -104,6 +106,10 @@ async function handlePersistentTaskWakeup({ taskId, kind = 'cta_retry', targetTa
     task.status === TASK_STATUSES.FAILED
   ) {
     await clearTaskRetryAlarm(taskId).catch(() => {});
+    const stopTabId = Number.isInteger(targetTabId) ? targetTabId : task?.tabId;
+    if (Number.isInteger(stopTabId) && stopTabId > 0) {
+      chrome.tabs.sendMessage(stopTabId, { type: EXTENSION_MESSAGES.AGENT_STOP_CTA_WATCH }).catch(() => {});
+    }
     return;
   }
 
@@ -384,7 +390,7 @@ if (chrome.tabs?.onRemoved?.addListener) {
         if (task && (task.status === TASK_STATUSES.RUNNING || task.status === TASK_STATUSES.WAITING)) {
           clearTaskRetryAlarm(task.taskId).catch(() => {});
           pauseTask(task.taskId, {
-            reason: 'Tab was closed. Open the job link again to resume.',
+            reason: 'Application tab was closed. Click Open or Resume to continue this job.',
             syncBackend: true,
           }).catch(() => {});
         }
@@ -808,6 +814,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           syncBackend: true,
           removeOnStop: true,
         });
+        // If stopping a coordinator/portal task, also stop its child tasks (same user, Auto Apply only).
+        const children = await listTasks({ userId, workflow: TASK_WORKFLOWS.AUTO_APPLY });
+        for (const child of children) {
+          if (child.parentTaskId === message.taskId) {
+            await stopTask(child.taskId, {
+              userId,
+              reason: 'Stopped with parent task.',
+              syncBackend: true,
+              removeOnStop: true,
+            }).catch(() => {});
+          }
+        }
         sendResponse({ ok: Boolean(task), task });
       })
       .catch(() => sendResponse({ ok: false }));
@@ -827,8 +845,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: false, error: 'Auto Apply task not found.' });
           return;
         }
-        const removed = await deleteTask(message.taskId, { userId });
-        sendResponse({ ok: removed });
+        // Cancel any live retries, MutationObservers, alarms, and tab overlays before removing.
+        await stopTask(message.taskId, {
+          userId,
+          reason: 'Removed by user.',
+          syncBackend: true,
+          removeOnStop: true,
+        });
+        sendResponse({ ok: true });
       })
       .catch(() => sendResponse({ ok: false }));
     return true;
@@ -869,6 +893,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: false, error: 'Task not found.' });
           return;
         }
+        clearTaskSignals(taskId);
         const [profileRes, resumeRes, prefs] = await Promise.all([
           fetchProfile(),
           fetchCurrentResume(),

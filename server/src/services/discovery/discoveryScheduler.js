@@ -7,6 +7,8 @@ import { getSourceAdapterById } from '../jobSources/index.js';
 import { syncSingleSourceCatalog } from '../jobCatalogService.js';
 import { seedJobSources, updateSourceHealth } from './sourceRegistryService.js';
 
+export const DAILY_DISCOVERY_CYCLES = 6;
+export const FOUR_HOURS_MS = Math.floor((24 * 60 * 60 * 1000) / DAILY_DISCOVERY_CYCLES); // 6 cycles/day
 const DEFAULT_LEASE_MS = 10 * 60 * 1000; // 10 min stale-task recovery window
 const TICK_INTERVAL_MS = 15 * 60 * 1000; // Poll due MongoDB tasks every 15 min
 const BASE_BACKOFF_MS = 15 * 60 * 1000; // 15 min exponential backoff base
@@ -81,7 +83,7 @@ export async function enqueueDueSourceTasks(
       : src.lastAttemptedSync
         ? new Date(src.lastAttemptedSync).getTime()
         : 0;
-    const intervalMs = Math.max(60 * 1000, Number(src.refreshIntervalMs) || 6 * 3600 * 1000);
+    const intervalMs = Math.max(60 * 1000, Number(src.refreshIntervalMs) || FOUR_HOURS_MS);
     if (lastSync && now.getTime() - lastSync < intervalMs) {
       continue;
     }
