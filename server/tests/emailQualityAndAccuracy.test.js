@@ -18,6 +18,7 @@ import {
   refreshResumeDerivedProfile,
   uploadOrReplaceResume,
 } from '../src/services/resumeService.js';
+import { parseResumeText } from '../src/services/resumeParserService.js';
 
 function withConnectedDb(fn) {
   return async () => {
@@ -318,5 +319,136 @@ describe('Auto Email Quality, Contact Normalization & Resume Authority', () => {
     assert.equal(check.critical, true);
     assert.ok(check.issues.some((i) => /vacancy/i.test(i)));
     assert.ok(check.issues.some((i) => /too many skills/i.test(i)));
+  });
+
+  it('parses spaced-letter PDF headings without corrupting normal text and populates all sections', () => {
+    const raw = [
+      'Uday Sahu',
+      'usahu4996@gmail.com | +91 8982174979',
+      'https://linkedin.com/in/udaysahuu | https://github.com/Uday36 | https://portfolio-two-mu-thdvrbhxbc.vercel.app/',
+      'S U M M A R Y',
+      'B.Tech Information Technology graduate building Java and React web applications.',
+      'E X P E R I E N C E',
+      'Software Developer Trainee/Intern | Codentrixx Innovation Solution Pvt. Ltd. Aug 2026 – Dec 2026',
+      '• Built reusable React components and REST APIs.',
+      'P R O J E C T S',
+      'SettleUp — expense-sharing and group settlement platform.',
+      'IRAYA — fashion e-commerce platform.',
+      'E D U C A T I O N',
+      'Oriental College of Technology, Bhopal — B.Tech in Information Technology (2022–2026)',
+      'T E C H N I C A L S K I L L S',
+      'Languages: Java, JavaScript, SQL.',
+      'Databases/Tools: MongoDB, MySQL, Git, Vercel.',
+      'A C T I V I T I E S',
+      'Participated in college coding club.',
+      'C E R T I F I C A T I O N S & A C H I E V E M E N T S',
+      'Java Programming — Sheryians Coding School (2023)',
+      'I N T E R E S T S',
+      'Web development, reading.',
+    ].join('\n');
+
+    const { parsedData } = parseResumeText(raw);
+    assert.match(parsedData.summary, /Java and React web applications/);
+    assert.equal(parsedData.links.portfolio, 'https://portfolio-two-mu-thdvrbhxbc.vercel.app/');
+    assert.equal(parsedData.links.linkedin, 'https://linkedin.com/in/udaysahuu');
+    assert.equal(parsedData.links.github, 'https://github.com/Uday36');
+    assert.ok(parsedData.experience.some((e) => /Codentrixx/i.test(e)));
+    assert.ok(parsedData.projects.some((p) => /SettleUp/i.test(p)));
+    assert.ok(parsedData.projects.some((p) => /IRAYA/i.test(p)));
+    assert.ok(parsedData.education.some((e) => /Oriental College/i.test(e)));
+    assert.ok(parsedData.skills.includes('Java'));
+    assert.ok(parsedData.skills.includes('SQL'));
+    assert.ok(parsedData.skills.includes('Vercel'));
+    assert.ok(!parsedData.skills.some((s) => /\.$/.test(s)));
+    // _ignored boundaries must NOT bleed Activities into skills or Interests into certifications
+    assert.ok(!parsedData.skills.some((s) => /coding club/i.test(s)));
+    assert.ok(parsedData.certifications.some((c) => /Java Programming/i.test(c)));
+    assert.ok(!parsedData.certifications.some((c) => /reading/i.test(c)));
+    // Normal spaced text inside a sentence must remain untouched
+    assert.match(parsedData.summary, /B\.Tech Information Technology graduate/);
+  });
+
+  it('rejects stale profile summary & weak first-word project fragments, honors underscore fieldOrigins, and overrides blank-company Codentrixx current status', () => {
+    const profileDoc = {
+      personal: { fullName: 'Uday Sahu', email: 'usahu4996@gmail.com', phone: '91918982174979' },
+      links: { portfolio: 'https://portfolio-two-mu-thdvrbhxbc.vercel.app/?utm_source=chatgpt.com' },
+      summary: 'Working as a Software Developer at Codentrixx Innovation Solutions. Built a Laundry Booking Platform.',
+      skills: { technical: ['Java', 'MongoDB'] },
+      projects: [
+        { name: 'Building separate customer and laundry', source: DATA_ORIGINS.USER_CONFIRMED },
+        { name: 'Designing MongoDB collections for users, shops, services, bookings, and payments.', source: DATA_ORIGINS.USER_CONFIRMED },
+        { name: 'Laundry Booking Platform | React.js, Node.js', source: DATA_ORIGINS.USER_CONFIRMED },
+        { name: 'SettleUp', description: 'Expense sharing platform', source: DATA_ORIGINS.USER_CONFIRMED },
+        { name: 'Vexaro', description: 'Courier and logistics website', source: DATA_ORIGINS.MANUAL },
+      ],
+      experience: [
+        {
+          company: '',
+          jobTitle: 'Software Developer',
+          startDate: '',
+          endDate: '',
+          current: true,
+          responsibilities: ['Worked at Codentrixx Innovation Solutions on web apps.'],
+          source: DATA_ORIGINS.USER_CONFIRMED,
+        },
+      ],
+      fieldOrigins: {
+        personal__phone: DATA_ORIGINS.RESUME,
+        links__portfolio: DATA_ORIGINS.MANUAL,
+        summary: DATA_ORIGINS.USER_CONFIRMED,
+      },
+    };
+
+    const resumeDoc = {
+      uploadedAt: new Date('2026-12-31T00:00:00Z'),
+      rawText: 'Building reusable components. Designing APIs. SettleUp expense sharing platform. Software Developer Trainee/Intern | Codentrixx Innovation Solution Pvt. Ltd. Aug 2026 - Dec 2026',
+      parsedData: {
+        fullName: 'Uday Sahu',
+        phone: '+91 8982174979',
+        summary: '',
+        skills: ['Java', 'MongoDB', 'React'],
+        projects: ['SettleUp — expense-sharing and settlement platform'],
+        experience: ['Software Developer Trainee/Intern | Codentrixx Innovation Solution Pvt. Ltd. Aug 2026 - Dec 2026'],
+      },
+    };
+
+    const { snapshot, excludedStaleProjects } = buildAuthoritativeEmailSnapshot({
+      profileDoc,
+      resumeDoc,
+      nowDate: new Date('2026-12-31T12:00:00Z'),
+    });
+
+    // Stale user_confirmed summary rejected (never falls back to Laundry Booking / Working as...)
+    assert.equal(snapshot.summary, '');
+    assert.ok(excludedStaleProjects.includes('Laundry Booking Platform'));
+
+    // Broken sentence fragments rejected despite "building"/"designing" appearing in rawText
+    const names = snapshot.projects.map((p) => p.name);
+    assert.ok(!names.some((n) => /Building separate|Designing MongoDB|Laundry Booking/i.test(n)));
+    assert.ok(names.includes('SettleUp'));
+    assert.ok(names.includes('Vexaro')); // manual entry preserved!
+
+    // Underscore-encoded fieldOrigins handled properly
+    assert.equal(snapshot.phone, '+91 8982174979');
+    assert.equal(snapshot.links.portfolio, 'https://portfolio-two-mu-thdvrbhxbc.vercel.app/');
+
+    // Blank-company Codentrixx entry overridden to previous using explicit resume end date
+    assert.equal(snapshot.experience[0].current, false);
+    assert.equal(snapshot.experience[0].status, 'previous');
+    assert.equal(snapshot.experience[0].endDate, 'Dec 2026');
+  });
+
+  it('preserves explicit manual summary even when a newer resume has an empty summary', () => {
+    const { snapshot } = buildAuthoritativeEmailSnapshot({
+      profileDoc: {
+        summary: 'Backend developer focused on Java and REST APIs.',
+        fieldOrigins: { summary: DATA_ORIGINS.MANUAL },
+      },
+      resumeDoc: {
+        rawText: 'Java, SQL, Spring Boot',
+        parsedData: { fullName: 'Uday Sahu', summary: '', skills: ['Java', 'SQL'] },
+      },
+    });
+    assert.equal(snapshot.summary, 'Backend developer focused on Java and REST APIs.');
   });
 });

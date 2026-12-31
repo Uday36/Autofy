@@ -63,6 +63,10 @@ const SECTION_HEADINGS = Object.freeze({
     'licenses and certifications',
     'courses & certifications',
     'courses and certifications',
+    'certifications & achievements',
+    'certifications and achievements',
+    'certificates & achievements',
+    'certificates and achievements',
   ],
   achievements: [
     'achievements',
@@ -80,12 +84,25 @@ const SECTION_HEADINGS = Object.freeze({
     'language proficiency',
     'known languages',
   ],
+  // Recognized section boundaries whose content should terminate the previous section
+  // without polluting skills, certifications, or experience.
+  _ignored: [
+    'activities',
+    'extracurricular',
+    'extracurricular activities',
+    'interests',
+    'hobbies',
+    'references',
+    'declaration',
+  ],
 });
 
 const HEADING_LOOKUP = new Map();
+const COMPACT_HEADING_LOOKUP = new Map();
 for (const [sectionKey, aliases] of Object.entries(SECTION_HEADINGS)) {
   for (const alias of aliases) {
     HEADING_LOOKUP.set(alias, sectionKey);
+    COMPACT_HEADING_LOOKUP.set(alias.replace(/[^a-z0-9&]/g, ''), sectionKey);
   }
 }
 
@@ -95,6 +112,9 @@ const LINKEDIN_REGEX = /(?:https?:\/\/)?(?:www\.)?linkedin\.com\/(?:in|pub)\/[A-
 const GITHUB_REGEX = /(?:https?:\/\/)?(?:www\.)?github\.com\/[A-Za-z0-9\-_.]+/i;
 const URL_REGEX = /https?:\/\/[^\s,|<>()]+/gi;
 const BULLET_PREFIX_REGEX = /^[\s•·▪◦‣*\-–—]+/;
+// Matches spaced-letter PDF headings like "E D U C A T I O N", "T E C H N I C A L S K I L L S",
+// or "C E R T I F I C A T I O N S & A C H I E V E M E N T S" without matching normal prose.
+const SPACED_LETTER_HEADING_RE = /^(?:[A-Za-z&/\-:|]\s+){3,}[A-Za-z&/\-:|]$/;
 
 function normalizeHeadingCandidate(line) {
   return line
@@ -106,7 +126,18 @@ function normalizeHeadingCandidate(line) {
 
 function detectSectionHeading(line) {
   const trimmed = line.trim();
-  if (!trimmed || trimmed.length > 50 || EMAIL_REGEX.test(trimmed)) {
+  if (!trimmed || EMAIL_REGEX.test(trimmed)) {
+    return null;
+  }
+
+  // Handle spaced-letter headings safely (allow up to 80 chars solely for spaced-letter lines).
+  const strippedTrailing = trimmed.replace(/[:\-–—|]+$/g, '').trim();
+  if (strippedTrailing.length <= 80 && SPACED_LETTER_HEADING_RE.test(strippedTrailing)) {
+    const compact = strippedTrailing.replace(/\s+/g, '').toLowerCase();
+    return COMPACT_HEADING_LOOKUP.get(compact) || null;
+  }
+
+  if (trimmed.length > 50) {
     return null;
   }
 
@@ -274,7 +305,7 @@ function parseListItems(lines, maxItems = 60) {
 
     const parts = content.split(/[,;|•·]/);
     for (const part of parts) {
-      const cleaned = part.trim();
+      const cleaned = part.trim().replace(/\.+$/, '');
       if (cleaned) {
         tokens.push(cleaned);
       }
@@ -366,13 +397,13 @@ export function parseResumeText(rawText) {
   for (const line of allLines) {
     const detected = detectSectionHeading(line);
     if (detected) {
-      activeSection = detected;
+      activeSection = detected === '_ignored' ? null : detected;
       continue;
     }
 
     if (activeSection) {
       sections[activeSection].push(line);
-    } else if (line.trim()) {
+    } else if (line.trim() && headerLines.length < 15 && Object.values(sections).every((arr) => arr.length === 0)) {
       headerLines.push(line.trim());
     }
   }

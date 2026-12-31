@@ -165,14 +165,87 @@ export function classifyEmailIntentAndRole({
   return { intent, roleFocus, pretendVacancyExists };
 }
 
+function getFieldOrigin(fieldOrigins, dottedKey = '') {
+  if (!fieldOrigins || !dottedKey) return null;
+  const underscored = dottedKey.replace(/\./g, '__');
+  if (fieldOrigins instanceof Map) {
+    return fieldOrigins.get(dottedKey) ?? fieldOrigins.get(underscored) ?? null;
+  }
+  if (typeof fieldOrigins === 'object') {
+    return fieldOrigins[dottedKey] ?? fieldOrigins[underscored] ?? null;
+  }
+  return null;
+}
+
+const PROJECT_FRAGMENT_START_RE =
+  /^(?:building|designing|integrating|developing|implementing|handling|contributing|working|using|creating|managing|and|or|with|for|status)\b/i;
+
+const GENERIC_PROJECT_WORDS = new Set([
+  'app', 'web', 'website', 'platform', 'system', 'portal', 'project', 'application',
+  'tool', 'dashboard', 'page', 'site', 'full', 'stack', 'react', 'node', 'express',
+  'mongodb', 'mysql', 'java', 'spring', 'boot', 'api', 'apis', 'rest', 'using',
+  'built', 'building', 'designing', 'developed', 'developing', 'integrating',
+  'implementing', 'handling', 'customer', 'separate', 'status', 'with', 'and', 'for',
+]);
+
+function extractCanonicalProjectTitle(rawName = '') {
+  return String(rawName || '')
+    .split(/\s*(?:\||—|–|:|\s-\s|\()\s*/)[0]
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Strictly determines whether a profile project genuinely appears in the latest resume.
+ * Rejects broken PDF line fragments (e.g. "Building separate customer and laundry")
+ * and refuses single-word generic substring matches ("building", "designing", "and").
+ */
+function isProjectPresentInResume(rawProjectName = '', resumeParsed = null, resumeRawText = '') {
+  const fullName = String(rawProjectName || '').trim();
+  if (!fullName) return false;
+  const canonical = extractCanonicalProjectTitle(fullName);
+  if (!canonical || canonical.length < 3) return false;
+
+  // Broken prose/sentence fragments synced from older buggy PDF parses are never real project titles.
+  const wordCount = canonical.split(/\s+/).filter(Boolean).length;
+  if (PROJECT_FRAGMENT_START_RE.test(canonical)) return false;
+  if (/\.$/.test(canonical) && wordCount >= 5) return false;
+  if (wordCount >= 7) return false;
+
+  const normCanonical = normalizeEntityKey(canonical);
+  if (!normCanonical || normCanonical.length < 3) return false;
+
+  // First check exact canonical title match against parsed resume project entries.
+  const parsedProjects = Array.isArray(resumeParsed?.projects) ? resumeParsed.projects : [];
+  for (const rawEntry of parsedProjects) {
+    const entryTitle = normalizeEntityKey(extractCanonicalProjectTitle(rawEntry));
+    if (entryTitle && entryTitle === normCanonical) {
+      return true;
+    }
+  }
+
+  const normalizedRaw = ` ${normalizeEntityKey(resumeRawText)} `;
+  // Require full normalized phrase match (word-bounded) when canonical title has >= 2 words.
+  if (normCanonical.includes(' ')) {
+    return normalizedRaw.includes(` ${normCanonical} `);
+  }
+
+  // Single-word project names (e.g. "SettleUp", "IRAYA", "Reffto", "Vexaro") must be
+  // distinctive (not a generic noun/verb) and match as a whole word in raw resume text.
+  if (GENERIC_PROJECT_WORDS.has(normCanonical) || normCanonical.length < 4) {
+    return false;
+  }
+  return normalizedRaw.includes(` ${normCanonical} `);
+}
+
 /**
  * Builds an Auto Email candidate snapshot where the LATEST uploaded resume is
- * authoritative for resume-derived data (projects, skills, employment dates, links, phone),
+ * authoritative for resume-derived data (projects, skills, summary, employment dates, links, phone),
  * while preserving explicit `source: 'manual'` profile entries.
  *
  * Prevents stale older-resume entries previously synced as `user_confirmed` (e.g. an old
- * project removed from the newest resume or outdated `current: true` employment status)
- * from leaking into newly generated emails.
+ * project removed from the newest resume, stale summary prose, or outdated `current: true`
+ * employment status) from leaking into newly generated emails.
  */
 export function buildAuthoritativeEmailSnapshot({
   profileDoc = null,
@@ -188,24 +261,43 @@ export function buildAuthoritativeEmailSnapshot({
         (resumeParsed.skills || []).length > 0 ||
         (resumeParsed.experience || []).length > 0)
   );
-  const resumeCorpusLower = `${resumeRawText}\n${JSON.stringify(resumeParsed || {})}`.toLowerCase();
+  const origins = profileDoc?.fieldOrigins || null;
 
   const base = buildVerifiedCandidateSnapshot(profileDoc, resumeParsed);
 
-  // 1. Normalize phone & links cleanly (prefer latest resume phone/link if profile came from old resume).
+  // 1. Normalize phone & links cleanly (handle BOTH dotted & underscore-encoded fieldOrigins keys).
+  const phoneOrigin = getFieldOrigin(origins, 'personal.phone');
   const rawPhone =
-    (resumeParsed?.phone && (!profileDoc?.personal?.phone || profileDoc?.fieldOrigins?.['personal.phone'] === 'resume'))
+    resumeParsed?.phone && (!profileDoc?.personal?.phone || phoneOrigin === 'resume')
       ? resumeParsed.phone
       : (base.phone || resumeParsed?.phone || '');
   const phoneRes = normalizePhoneNumber(rawPhone);
+
+  const linkVal = (key, fallback) => {
+    const origin = getFieldOrigin(origins, `links.${key}`);
+    const latestVal = resumeParsed?.links?.[key] || '';
+    const profileVal = profileDoc?.links?.[key] || '';
+    if (latestVal && (!profileVal || origin === 'resume')) return latestVal;
+    return fallback || latestVal || '';
+  };
   const links = {
-    linkedin: normalizeProfileUrl(base.links?.linkedin || resumeParsed?.links?.linkedin || ''),
-    github: normalizeProfileUrl(base.links?.github || resumeParsed?.links?.github || ''),
-    portfolio: normalizeProfileUrl(base.links?.portfolio || resumeParsed?.links?.portfolio || ''),
+    linkedin: normalizeProfileUrl(linkVal('linkedin', base.links?.linkedin)),
+    github: normalizeProfileUrl(linkVal('github', base.links?.github)),
+    portfolio: normalizeProfileUrl(linkVal('portfolio', base.links?.portfolio)),
   };
 
-  // 2. Projects: latest resume projects are authoritative; keep profile projects ONLY when
-  //    explicitly manual OR still evidenced in the latest uploaded resume.
+  // 2. Summary: when a newer valid resume exists, NEVER fall back to stale professional_profiles.summary
+  //    unless it was explicitly entered as `manual` (not `user_confirmed` from old resume sync).
+  const summaryOrigin = getFieldOrigin(origins, 'summary');
+  const authoritativeSummary = hasResumeData
+    ? String(
+        resumeParsed?.summary ||
+          (summaryOrigin === 'manual' ? profileDoc?.summary || '' : '')
+      ).trim()
+    : base.summary;
+
+  // 3. Projects: latest resume projects are authoritative; keep profile projects ONLY when
+  //    explicitly `manual` OR strictly matched inside the latest uploaded resume.
   const excludedStaleProjects = [];
   let authoritativeProjects = [];
   if (hasResumeData) {
@@ -222,9 +314,7 @@ export function buildAuthoritativeEmailSnapshot({
         });
         continue;
       }
-      const key = normalizeEntityKey(pName);
-      const presentInLatestResume = key.length >= 3 && resumeCorpusLower.includes(key.split(/\s+/)[0]);
-      if (presentInLatestResume) {
+      if (isProjectPresentInResume(pName, resumeParsed, resumeRawText)) {
         keptProfileProjects.push({
           name: pName,
           description: String(p.description || '').trim(),
@@ -232,16 +322,16 @@ export function buildAuthoritativeEmailSnapshot({
           source: 'profile.projects.verified',
         });
       } else {
-        excludedStaleProjects.push(pName);
+        excludedStaleProjects.push(extractCanonicalProjectTitle(pName) || pName);
       }
     }
 
-    const seenProj = new Set(keptProfileProjects.map((p) => normalizeEntityKey(p.name)));
+    const seenProj = new Set(keptProfileProjects.map((p) => normalizeEntityKey(extractCanonicalProjectTitle(p.name))));
     const resumeProjEntries = [];
     for (const rawProj of resumeParsed?.projects || []) {
       const str = String(rawProj || '').trim();
       if (!str) continue;
-      const namePart = str.split(/\s*(?:—|–|:|\s-\s)\s*/)[0].trim();
+      const namePart = extractCanonicalProjectTitle(str);
       const k = normalizeEntityKey(namePart);
       if (k && seenProj.has(k)) continue;
       if (k) seenProj.add(k);
@@ -257,11 +347,25 @@ export function buildAuthoritativeEmailSnapshot({
     authoritativeProjects = base.projects || [];
   }
 
-  // 3. Skills: when a resume exists, keep skills evidenced in the latest resume + explicit manual skills.
-  //    (Avoids carrying stale technologies removed from the latest resume.)
+  // Also record stale project terms mentioned in an excluded profile summary so the
+  // quality verifier flags/regenerates if the AI ever mentions them.
+  if (hasResumeData && !resumeParsed?.summary && profileDoc?.summary && summaryOrigin !== 'manual') {
+    const staleSummaryMatch = String(profileDoc.summary).match(/\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2}\s+(?:Platform|System|Portal|App))\b/g) || [];
+    for (const candidate of staleSummaryMatch) {
+      if (!isProjectPresentInResume(candidate, resumeParsed, resumeRawText)) {
+        excludedStaleProjects.push(candidate);
+      }
+    }
+  }
+
+  // 4. Skills: when a resume exists, keep skills evidenced in the latest resume
+  //    (using parsedData.skills when available, or whole-term match against rawText).
   let authoritativeSkills = base.skills || [];
-  if (hasResumeData && Array.isArray(resumeParsed?.skills) && resumeParsed.skills.length > 0) {
-    const resumeSkillSet = new Set(resumeParsed.skills.map((s) => String(s || '').trim().toLowerCase()));
+  if (hasResumeData) {
+    const hasParsedSkills = Array.isArray(resumeParsed?.skills) && resumeParsed.skills.length > 0;
+    const resumeSkillSet = new Set(
+      (resumeParsed?.skills || []).map((s) => String(s || '').trim().toLowerCase())
+    );
     const kept = [];
     const seen = new Set();
     const pushSkill = (raw) => {
@@ -271,19 +375,24 @@ export function buildAuthoritativeEmailSnapshot({
       seen.add(key);
       kept.push(s);
     };
-    for (const s of resumeParsed.skills) pushSkill(s);
+    if (hasParsedSkills) {
+      for (const s of resumeParsed.skills) pushSkill(s);
+    }
     for (const s of base.skills || []) {
       const key = String(s || '').trim().toLowerCase();
       if (resumeSkillSet.has(key) || (key.length >= 2 && containsWholeTerm(resumeRawText, s))) {
         pushSkill(s);
       }
     }
-    authoritativeSkills = kept.slice(0, 60);
+    if (kept.length > 0) {
+      authoritativeSkills = kept.slice(0, 60);
+    }
   }
 
-  // 4. Experience & Internships: reconcile employment dates & current/previous status.
-  //    If the latest resume gives an explicit endDate (e.g. Aug 2026 - Dec 2026), NEVER leave
-  //    a conflicting `current: true` status from an older profile sync!
+  // 5. Experience & Internships: reconcile employment dates & current/previous status.
+  //    Matches across company, jobTitle, AND responsibilities (handles legacy entries where
+  //    profile.experience[].company was left empty!).
+  const EXP_STOP_WORDS = new Set(['software', 'developer', 'engineer', 'intern', 'internship', 'trainee', 'working', 'contributing', 'company', 'team', 'frontend', 'backend', 'full', 'stack', 'design', 'web', 'applications', 'application']);
   const resumeExpRanges = [];
   for (const rawExp of resumeParsed?.experience || []) {
     const str = String(rawExp || '').trim();
@@ -294,9 +403,14 @@ export function buildAuthoritativeEmailSnapshot({
   }
 
   const normalizedExperience = (base.experience || []).map((exp) => {
-    const compTok = normalizeEntityKey(exp.company).split(/\s+/).find((w) => w.length >= 4);
-    const resumeOverride = compTok
-      ? resumeExpRanges.find((r) => r.normText.includes(compTok))
+    const combinedExpKey = normalizeEntityKey(
+      [exp.company, exp.jobTitle, ...(exp.responsibilities || [])].join(' ')
+    );
+    const distinctiveTokens = combinedExpKey
+      .split(/\s+/)
+      .filter((w) => w.length >= 5 && !EXP_STOP_WORDS.has(w));
+    const resumeOverride = distinctiveTokens.length > 0
+      ? resumeExpRanges.find((r) => distinctiveTokens.some((tok) => r.normText.includes(tok)))
       : null;
     const startDate = resumeOverride?.startDate || exp.startDate || '';
     const endDateRaw = resumeOverride?.endDate || (exp.endDate && exp.endDate !== 'Present' ? exp.endDate : '');
@@ -319,12 +433,13 @@ export function buildAuthoritativeEmailSnapshot({
       ...base,
       phone: phoneRes.formatted,
       links,
+      summary: authoritativeSummary,
       skills: authoritativeSkills,
       projects: authoritativeProjects,
       resumeProjects: hasResumeData ? (resumeParsed?.projects || []).slice(0, 12) : base.resumeProjects,
       experience: normalizedExperience,
     },
-    excludedStaleProjects,
+    excludedStaleProjects: Array.from(new Set(excludedStaleProjects)),
     phoneWarning: phoneRes.warning,
     resumeVersion: resumeDoc?.uploadedAt ? new Date(resumeDoc.uploadedAt).toISOString() : null,
   };
