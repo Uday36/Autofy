@@ -8,6 +8,7 @@ import {
   stopAllBackendAutomationTasks,
   upsertBackendAutomationTask,
 } from './api.js';
+import { clearTaskRetryAlarm } from './retryScheduler.js';
 
 export const TASKS_STORAGE_KEY = 'autofy_tasks_v1';
 const MAX_STORED_TASKS = 80;
@@ -237,6 +238,10 @@ export function createTaskRecord({
       processedJobUrls: Array.isArray(recovery.processedJobUrls)
         ? recovery.processedJobUrls.slice(-100)
         : [],
+      childTabIds: Array.isArray(recovery.childTabIds)
+        ? recovery.childTabIds.filter((id) => Number.isInteger(id) && id > 0).slice(-10)
+        : [],
+      ctaRetry: recovery.ctaRetry && typeof recovery.ctaRetry === 'object' ? recovery.ctaRetry : null,
     },
     submissionEvidence: {
       confirmed: false,
@@ -320,7 +325,11 @@ export async function findActiveTaskForTab(tabId, { chromeApi = getChromeApi() }
   if (!Number.isInteger(tabId) || tabId <= 0) return null;
   const all = await readAllTasks(chromeApi);
   const candidates = Object.values(all)
-    .filter((t) => t.tabId === tabId)
+    .filter(
+      (t) =>
+        t.tabId === tabId ||
+        (Array.isArray(t.recovery?.childTabIds) && t.recovery.childTabIds.includes(tabId))
+    )
     .sort((a, b) => Number(b.updatedAtMs || 0) - Number(a.updatedAtMs || 0));
   return (
     candidates.find(
@@ -332,6 +341,37 @@ export async function findActiveTaskForTab(tabId, { chromeApi = getChromeApi() }
     candidates[0] ||
     null
   );
+}
+
+/**
+ * Associates a newly opened job-detail or external-ATS child tab with an active
+ * Auto Apply task without ever bleeding context across unrelated tabs.
+ */
+export async function attachChildTabToTask(
+  taskId,
+  childTabId,
+  { chromeApi = getChromeApi(), nowMs = Date.now() } = {}
+) {
+  if (!taskId || !Number.isInteger(childTabId) || childTabId <= 0) return null;
+  return withWriteLock(async () => {
+    const all = await readAllTasks(chromeApi);
+    const task = all[taskId];
+    if (!task) return null;
+    const prevIds = Array.isArray(task.recovery?.childTabIds) ? task.recovery.childTabIds : [];
+    const nextIds = Array.from(new Set([...prevIds, childTabId])).slice(-10);
+    const updated = {
+      ...task,
+      recovery: {
+        ...(task.recovery || {}),
+        childTabIds: nextIds,
+      },
+      updatedAtMs: nowMs,
+      updatedAt: new Date(nowMs).toISOString(),
+    };
+    all[taskId] = updated;
+    await writeAllTasks(all, chromeApi);
+    return updated;
+  });
 }
 
 export async function upsertTask(
@@ -397,6 +437,7 @@ export async function pauseTask(
   const existing = await getTask(taskId, { userId, chromeApi });
   if (!existing) return null;
   requestTaskPauseSignal(taskId);
+  await clearTaskRetryAlarm(taskId, { chromeApi });
   if (
     existing.status === TASK_STATUSES.SUBMITTED ||
     existing.status === TASK_STATUSES.STOPPED ||
@@ -436,6 +477,7 @@ export async function stopTask(
   const existing = await getTask(taskId, { userId, chromeApi });
   if (!existing) return null;
   requestTaskStopSignal(taskId);
+  await clearTaskRetryAlarm(taskId, { chromeApi });
   if (existing.status === TASK_STATUSES.SUBMITTED) {
     return existing;
   }
@@ -492,8 +534,12 @@ export async function stopAllTasks({
         task.stage = 'stopped';
         task.message = 'Stopped by user (Stop All).';
         task.pauseReason = '';
+        if (task.recovery?.ctaRetry) {
+          task.recovery.ctaRetry = { ...task.recovery.ctaRetry, phase: 'stopped', nextCheckAtMs: null };
+        }
         task.updatedAtMs = nowMs;
         task.updatedAt = nowIso;
+        clearTaskRetryAlarm(task.taskId, { chromeApi }).catch(() => {});
         count += 1;
       }
     }
@@ -524,7 +570,23 @@ export async function recoverInterruptedTasks({
   let recovered = 0;
   for (const task of Object.values(all)) {
     const isStale = nowMs - Number(task.updatedAtMs || 0) >= STALE_RUNNING_MS;
+    const isMonitoringCta =
+      task.stage === 'monitoring_page' ||
+      task.stage === 'searching_cta' ||
+      task.recovery?.ctaRetry?.phase === 'monitoring' ||
+      task.recovery?.ctaRetry?.phase === 'retrying';
     if (task.status === TASK_STATUSES.RUNNING && (!activeTaskLocks.has(task.taskId) || isStale)) {
+      if (isMonitoringCta) {
+        // Keep CTA retry / monitoring tasks active across MV3 SW suspension; alarms wake them up!
+        task.message =
+          task.recovery?.ctaRetry?.phase === 'monitoring'
+            ? 'Monitoring page changes for application CTA...'
+            : `Searching for application CTA (Attempt ${task.recovery?.ctaRetry?.attempt || 1} of 9)...`;
+        task.updatedAtMs = nowMs;
+        task.updatedAt = new Date(nowMs).toISOString();
+        recovered += 1;
+        continue;
+      }
       task.status = TASK_STATUSES.PAUSED;
       task.stage = 'paused';
       task.pauseReason = 'worker_restarted';

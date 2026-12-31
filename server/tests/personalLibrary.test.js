@@ -14,11 +14,16 @@ import {
   deletePersonalAnswer,
   deletePersonalQuestion,
   getPersonalAnswerDetail,
+  getPersonalLibrarySnapshot,
   getPersonalQuestionDetail,
   linkAnswerToQuestion,
+  listPersonalAnswers,
+  listPersonalQuestions,
   retrievePersonalLibraryAnswers,
   seedInitialPersonalLibrary,
   unlinkAnswerFromQuestion,
+  updatePersonalAnswer,
+  updatePersonalQuestion,
 } from '../src/services/personalLibraryService.js';
 
 function withConnectedDb(fn) {
@@ -273,6 +278,47 @@ describe('Personal Answer Library — M:N Model, Ownership Isolation & Cleanup',
     assert.equal(models.QuestionModel.docs.length, 0);
     assert.equal(models.AnswerModel.docs.length, 0);
     assert.equal(models.LinkModel.docs.length, 0);
+  }));
+
+  it('auto-seeds strictly once on concurrent first load for owner only, preserves manual edits on re-seed, and never seeds other users', withConnectedDb(async () => {
+    const models = createLibraryModels();
+    const ownerId = new mongoose.Types.ObjectId();
+    const otherId = new mongoose.Types.ObjectId();
+
+    // Non-owner remains empty (NEVER receives owner dataset)
+    const otherQ = await listPersonalQuestions({ userId: otherId, userEmail: 'udaysahuji1212ji@gmail.com' }, models);
+    assert.equal(otherQ.items.length, 0);
+    assert.equal(models.QuestionModel.docs.length, 0);
+
+    // Concurrent initial loads for owner must seed EXACTLY ONCE with zero duplicates
+    const [qList, aList, snap] = await Promise.all([
+      listPersonalQuestions({ userId: ownerId, userEmail: INITIAL_DATASET_OWNER_EMAIL, limit: 100 }, models),
+      listPersonalAnswers({ userId: ownerId, userEmail: INITIAL_DATASET_OWNER_EMAIL, limit: 100 }, models),
+      getPersonalLibrarySnapshot({ userId: ownerId, userEmail: INITIAL_DATASET_OWNER_EMAIL }, models),
+    ]);
+    assert.ok(qList.total > 40);
+    assert.ok(aList.total > 30);
+    assert.ok(snap.questions.length > 40);
+    const countAfterFirst = models.AnswerModel.docs.length;
+
+    // Manually edit the owner's portfolio answer text, then re-run seedInitialPersonalLibrary
+    const portDoc = models.AnswerModel.docs.find((a) => a.key === 'portfolio_url');
+    assert.ok(portDoc);
+    await updatePersonalAnswer(
+      { userId: ownerId, answerId: portDoc._id, patch: { answerText: 'https://custom-edited.example.com/' } },
+      models
+    );
+
+    const reseed = await seedInitialPersonalLibrary(
+      { userId: ownerId, userEmail: INITIAL_DATASET_OWNER_EMAIL },
+      models
+    );
+    assert.equal(reseed.answersCreated, 0, 'Must NOT duplicate a manually edited seeded answer');
+    assert.equal(models.AnswerModel.docs.length, countAfterFirst);
+    assert.equal(
+      models.AnswerModel.docs.find((a) => a.key === 'portfolio_url').answerText,
+      'https://custom-edited.example.com/'
+    );
   }));
 });
 

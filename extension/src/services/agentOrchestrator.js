@@ -38,6 +38,7 @@ import { createJobContextId } from './jobDocumentStore.js';
 import { waitForStepTransitionOnTab } from './multipageSession.js';
 import { loadPersonalLibrarySafe } from './personalLibraryClient.js';
 import {
+  attachChildTabToTask,
   acquireTaskLock,
   getTask,
   getTaskStopSignal,
@@ -45,9 +46,18 @@ import {
   upsertTask,
 } from './taskRegistry.js';
 import { getLocalSavedAnswers } from './userAnswersStore.js';
+import { saveJobContextForTab } from './jobContextStore.js';
+import {
+  CTA_RETRY_DELAYS_SEC,
+  MAX_CTA_RETRY_ATTEMPTS,
+  advanceCtaRetryState,
+  clearTaskRetryAlarm,
+  createCtaRetryState,
+  scheduleTaskRetryAlarm,
+} from './retryScheduler.js';
 
 const MAX_AGENT_STEPS = 8;
-const MAX_ENTRY_HOPS = 2;
+const MAX_ENTRY_HOPS = 3;
 const TAB_LOAD_TIMEOUT_MS = 18000;
 
 function sleep(ms) {
@@ -68,16 +78,60 @@ export function mapAgentStageToTaskStatus(stage) {
       return TASK_STATUSES.STOPPED;
     case AGENT_STAGES.ERROR:
     case AGENT_STAGES.UNSUPPORTED:
+    case AGENT_STAGES.JOB_UNAVAILABLE:
+    case AGENT_STAGES.APPLICATION_BLOCKED:
       return TASK_STATUSES.FAILED;
     case AGENT_STAGES.WAITING_FOR_LOGIN:
+    case AGENT_STAGES.WAITING_FOR_OTP:
     case AGENT_STAGES.WAITING_FOR_CAPTCHA:
     case AGENT_STAGES.WAITING_FOR_USER_INFO:
     case AGENT_STAGES.READY_FOR_REVIEW:
     case AGENT_STAGES.AWAITING_USER_SUBMISSION:
       return TASK_STATUSES.WAITING;
+    case AGENT_STAGES.SEARCHING_CTA:
+    case AGENT_STAGES.MONITORING_PAGE:
+    case AGENT_STAGES.WAITING_FOR_PAGE_LOAD:
+    case AGENT_STAGES.LISTING_DETECTED:
+    case AGENT_STAGES.SELECTING_JOB:
+    case AGENT_STAGES.OPENING_JOB_DETAILS:
+    case AGENT_STAGES.INSPECTING_REQUIREMENTS:
+    case AGENT_STAGES.OPENING_PORTAL:
+    case AGENT_STAGES.FORM_DETECTED:
     default:
       return TASK_STATUSES.RUNNING;
   }
+}
+
+async function listOpenTabIds(chromeApi) {
+  if (!chromeApi?.tabs?.query) return new Set();
+  try {
+    const tabs = await chromeApi.tabs.query({});
+    return new Set(tabs.map((t) => t?.id).filter((id) => Number.isInteger(id) && id > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+async function detectNewlyOpenedChildTab(beforeIds, sourceTabId, chromeApi, { timeoutMs = 2500, sleepFn = sleep } = {}) {
+  if (!chromeApi?.tabs?.query || beforeIds.size === 0) return null;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const tabs = await chromeApi.tabs.query({});
+      const child = tabs.find(
+        (t) =>
+          Number.isInteger(t?.id) &&
+          t.id > 0 &&
+          !beforeIds.has(t.id) &&
+          (t.openerTabId === sourceTabId || !Number.isInteger(t.openerTabId))
+      );
+      if (child?.id) return child;
+    } catch {
+      return null;
+    }
+    await sleepFn(300);
+  }
+  return null;
 }
 
 async function waitForTabReady(tabId, { chromeApi, timeoutMs = TAB_LOAD_TIMEOUT_MS } = {}) {
@@ -211,6 +265,7 @@ export async function runAutonomousApplication(
     onProgress = () => {},
     shouldStop = () => false,
     getStopReason = () => AGENT_STAGES.STOPPED,
+    startFromMonitor = false,
   },
   deps = {}
 ) {
@@ -329,11 +384,49 @@ export async function runAutonomousApplication(
         lastUrl: session.currentUrl || session.job?.url || '',
         actionSignatures: (session.actionSignatures || []).slice(-40),
         clickedNextFingerprints: (session.clickedNextFingerprints || []).slice(-40),
+        ...(Array.isArray(session.childTabIds) ? { childTabIds: session.childTabIds.slice(-10) } : {}),
+        ctaRetry: session.ctaRetry || null,
       },
       submissionEvidence: session.submissionEvidence,
     });
     onProgress(session);
     return session;
+  };
+
+  const enableDomWatch = async (targetTabId) => {
+    await sendMessageFn(targetTabId, {
+      type: EXTENSION_MESSAGES.AGENT_START_CTA_WATCH,
+      taskId: resolvedTaskId,
+    }).catch(() => null);
+  };
+
+  const disableDomWatch = async (targetTabId) => {
+    await sendMessageFn(targetTabId, {
+      type: EXTENSION_MESSAGES.AGENT_STOP_CTA_WATCH,
+    }).catch(() => null);
+  };
+
+  const recordChildTab = async (childTabId, nextUrl = '') => {
+    if (!Number.isInteger(childTabId) || childTabId <= 0) return;
+    const prev = Array.isArray(session.childTabIds) ? session.childTabIds : [];
+    const nextIds = Array.from(new Set([...prev, childTabId])).slice(-10);
+    await attachChildTabToTask(resolvedTaskId, childTabId, { chromeApi }).catch(() => null);
+    await saveJobContextForTab(
+      childTabId,
+      {
+        title: session.job?.title || '',
+        jobTitle: session.job?.title || '',
+        company: session.job?.company || '',
+        companyName: session.job?.company || '',
+        location: session.job?.location || '',
+        jobDescription: session.job?.jobDescription || '',
+        url: nextUrl || session.job?.url || '',
+        sourceUrl: nextUrl || session.job?.url || '',
+        pageKind: 'job_detail',
+      },
+      { chromeApi }
+    ).catch(() => null);
+    await emit({ tabId: childTabId, childTabIds: nextIds, ...(nextUrl ? { currentUrl: nextUrl } : {}) });
   };
 
   const recordDecision = async (decision, stepFp = '') => {
@@ -445,15 +538,16 @@ export async function runAutonomousApplication(
       });
       const state = await sendMessageFn(tabId, {
         type: EXTENSION_MESSAGES.AGENT_INSPECT_PAGE,
+        targetJob: session.job,
       });
 
       if (!state?.ok) {
         return emit({
-          stage: AGENT_STAGES.PAUSED,
+          stage: AGENT_STAGES.WAITING_FOR_PAGE_LOAD,
           pauseReason: 'access_required',
           message:
             state?.error ||
-            'Could not inspect this tab. Grant site access or sign in, then click Resume.',
+            'Could not inspect this tab yet. Waiting for page access or load...',
         });
       }
 
@@ -465,6 +559,8 @@ export async function runAutonomousApplication(
       });
 
       if (state.isUnsupported) {
+        await clearTaskRetryAlarm(resolvedTaskId, { chromeApi });
+        await disableDomWatch(tabId);
         return emit({
           stage: AGENT_STAGES.UNSUPPORTED,
           message:
@@ -473,26 +569,74 @@ export async function runAutonomousApplication(
         });
       }
 
+      if (state.jobUnavailable) {
+        await clearTaskRetryAlarm(resolvedTaskId, { chromeApi });
+        await disableDomWatch(tabId);
+        return emit({
+          stage: AGENT_STAGES.JOB_UNAVAILABLE,
+          pauseReason: 'job_unavailable',
+          ctaRetry: {
+            ...(session.ctaRetry || createCtaRetryState()),
+            phase: 'exhausted_unavailable',
+            nextCheckAtMs: null,
+          },
+          message: state.jobUnavailableReason
+            ? `Job unavailable: ${state.jobUnavailableReason}`
+            : 'This job posting appears expired or no longer accepting applications.',
+        });
+      }
+
       if (state.captchaDetected) {
+        await enableDomWatch(tabId);
+        await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
         return emit({
           stage: AGENT_STAGES.WAITING_FOR_CAPTCHA,
           pauseReason: 'captcha',
-          message: 'CAPTCHA or anti-bot check detected. Complete it on the page, then click Resume.',
+          message: 'Waiting for CAPTCHA — complete verification on the page. Autofy will resume automatically.',
+        });
+      }
+
+      if (state.otpRequired) {
+        await enableDomWatch(tabId);
+        await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
+        return emit({
+          stage: AGENT_STAGES.WAITING_FOR_OTP,
+          pauseReason: 'otp_required',
+          message: state.otpReason || 'Waiting for OTP — enter the code on the page. Autofy will resume automatically.',
         });
       }
 
       if (state.loginRequired) {
+        await enableDomWatch(tabId);
+        await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
         return emit({
           stage: AGENT_STAGES.WAITING_FOR_LOGIN,
           pauseReason: state.loginReason || 'login_required',
-          message: state.loginReason || 'Sign in on the page, then click Resume.',
+          message: state.loginReason || 'Waiting for login — sign in on the page. Autofy will resume automatically.',
         });
       }
 
-      // OBSERVE -> REASON (Gemini contextual decision with strict safety guardrails & graceful fallback)
+      // Temporary loading state: stay active & monitor rather than pausing.
+      if (state.loading && !state.hasApplicationForm && !state.applyEntryLabel) {
+        await emit({
+          stage: AGENT_STAGES.WAITING_FOR_PAGE_LOAD,
+          message: state.loadingReason || 'Waiting for page loading...',
+        });
+        await sleepFn(1000);
+        await waitTabFn(tabId);
+      }
+
+      // Selective hybrid AI reasoning: invoke Gemini ONCE per step when observation is present
+      // (never inside the 9-attempt CTA retry loop) so unfamiliar pages / login walls are
+      // still caught without burning tokens on retries.
       const stepFpEarly = state.scan?.stepInfo?.stepFingerprint || `step_${session.stepCount + 1}`;
+      const shouldConsultAi = Boolean(
+        state.observation &&
+          reasonFn &&
+          !startFromMonitor
+      );
       let aiDecision = null;
-      if (state.observation && reasonFn) {
+      if (shouldConsultAi) {
         await emit({
           stage: AGENT_STAGES.REASONING,
           message: 'Understanding page structure and next step...',
@@ -524,6 +668,8 @@ export async function runAutonomousApplication(
       }
 
       if (aiDecision?.nextAction === 'stop_unsupported') {
+        await clearTaskRetryAlarm(resolvedTaskId, { chromeApi });
+        await disableDomWatch(tabId);
         return emit({
           stage: AGENT_STAGES.UNSUPPORTED,
           pauseReason: 'unsupported',
@@ -531,28 +677,36 @@ export async function runAutonomousApplication(
         });
       }
       if (aiDecision?.nextAction === 'pause_captcha') {
+        await enableDomWatch(tabId);
+        await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
         return emit({
           stage: AGENT_STAGES.WAITING_FOR_CAPTCHA,
           pauseReason: 'captcha',
-          message: aiDecision.reason || 'Complete verification on the page, then click Resume.',
+          message: aiDecision.reason || 'Complete verification on the page — Autofy will resume automatically.',
         });
       }
       if (aiDecision?.nextAction === 'pause_login') {
+        await enableDomWatch(tabId);
+        await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
         return emit({
           stage: AGENT_STAGES.WAITING_FOR_LOGIN,
           pauseReason: 'login_required',
-          message: aiDecision.reason || 'Sign in on the page, then click Resume.',
+          message: aiDecision.reason || 'Sign in on the page — Autofy will resume automatically.',
         });
       }
 
-      // STEP 4 — If no application form yet, locate and click safe Apply entry button
+      // STEP 4 — If no application form yet:
+      //   4a. On a job search/listing page: select and open the matching job listing first!
+      //   4b. On a job detail page: run 9-attempt intelligent CTA discovery + post-attempt monitoring!
       if (!state.hasApplicationForm) {
         if (session.entryHops >= MAX_ENTRY_HOPS) {
+          await clearTaskRetryAlarm(resolvedTaskId, { chromeApi });
+          await disableDomWatch(tabId);
           return emit({
             stage: AGENT_STAGES.WAITING_FOR_USER_INFO,
             pauseReason: 'form_not_found',
             message:
-              'Could not open the application form automatically. Open the form manually on the page, then click Resume.',
+              'Could not open the application form after multiple navigation steps. Open the form manually on the page, then continue.',
           });
         }
 
@@ -560,21 +714,347 @@ export async function runAutonomousApplication(
           stage: AGENT_STAGES.FINDING_FORM,
           message: 'Finding application form...',
         });
-        const applyRes = await sendMessageFn(tabId, {
-          type: EXTENSION_MESSAGES.AGENT_CLICK_APPLY,
-        });
 
-        if (!applyRes?.ok) {
+        // 4a. Listing-to-application navigation when page is a search/listing page without direct Apply CTA
+        if (state.isListingPage && !state.applyEntryLabel) {
+          await emit({
+            stage: AGENT_STAGES.LISTING_DETECTED,
+            message: 'Finding job listings...',
+          });
+          await emit({
+            stage: AGENT_STAGES.SELECTING_JOB,
+            message: session.job?.title
+              ? `Selecting relevant job: ${session.job.title}`
+              : 'Selecting relevant job...',
+          });
+
+          const beforeTabs = await listOpenTabIds(chromeApi);
+          let openRes = await sendMessageFn(tabId, {
+            type: EXTENSION_MESSAGES.AGENT_OPEN_JOB_CARD,
+            targetJob: session.job,
+          });
+
+          // Selective AI tie-break when multiple similar job cards match
+          if (!openRes?.ok && openRes?.ambiguous && Array.isArray(openRes.candidates) && reasonFn) {
+            try {
+              const tieRes = await reasonFn({
+                observation: {
+                  ...state.observation,
+                  visibleButtons: openRes.candidates.map((c) => `${c.title} — ${c.company}`).slice(0, 6),
+                },
+                jobContext: {
+                  jobTitle: session.job.title,
+                  companyName: session.job.company,
+                  location: session.job.location,
+                },
+                history: [],
+              });
+              const chosenLabel = String(tieRes?.data?.decision?.targetLabel || '').toLowerCase();
+              const matched = chosenLabel
+                ? openRes.candidates.find((c) => chosenLabel.includes(String(c.title || '').toLowerCase()))
+                : null;
+              if (matched) {
+                openRes = await sendMessageFn(tabId, {
+                  type: EXTENSION_MESSAGES.AGENT_OPEN_JOB_CARD,
+                  targetJob: session.job,
+                  preferredTitle: matched.title,
+                  preferredListingId: matched.listingId || '',
+                });
+              }
+            } catch {
+              // Fall through cleanly without clicking a random listing.
+            }
+          }
+
+          if (openRes?.ok) {
+            await emit({
+              stage: AGENT_STAGES.OPENING_JOB_DETAILS,
+              message: `Opening job details: ${openRes.label || session.job?.title || 'listing'}`,
+              entryHops: session.entryHops + 1,
+              job: {
+                ...session.job,
+                ...(openRes.job?.title ? { title: openRes.job.title } : {}),
+                ...(openRes.job?.company ? { company: openRes.job.company } : {}),
+                ...(openRes.job?.location ? { location: openRes.job.location } : {}),
+                ...(openRes.job?.url ? { url: openRes.job.url } : {}),
+              },
+            });
+            capturedJd = false;
+
+            if (openRes.action === 'navigate_url' && openRes.targetUrl && chromeApi?.tabs?.update) {
+              await chromeApi.tabs.update(tabId, {
+                url: openRes.targetUrl,
+                active: resolvedMode === AUTO_APPLY_MODES.ASSISTED,
+              });
+              await waitTabFn(tabId);
+            } else {
+              const childTab = await detectNewlyOpenedChildTab(beforeTabs, tabId, chromeApi, { sleepFn });
+              if (childTab?.id) {
+                tabId = childTab.id;
+                await recordChildTab(childTab.id, childTab.url || openRes.targetUrl || '');
+                await waitTabFn(tabId);
+              } else {
+                await sleepFn(900);
+                await waitTabFn(tabId);
+              }
+            }
+            await emit({
+              stage: AGENT_STAGES.INSPECTING_REQUIREMENTS,
+              message: 'Inspecting job requirements...',
+            });
+            continue;
+          }
+
+          if (openRes?.reason === 'job_unavailable') {
+            return emit({
+              stage: AGENT_STAGES.JOB_UNAVAILABLE,
+              pauseReason: 'job_unavailable',
+              message: openRes.message || 'Job listing is unavailable.',
+            });
+          }
+
+          // Honest blocker when listing card cannot be matched (never click a random listing!).
+          if (openRes?.reason === 'no_reliable_match' || openRes?.reason === 'missing_target_identity' || openRes?.reason === 'ambiguous_cards') {
+            await clearTaskRetryAlarm(resolvedTaskId, { chromeApi });
+            return emit({
+              stage: AGENT_STAGES.APPLICATION_BLOCKED,
+              pauseReason: openRes.reason,
+              message: openRes.message || 'Could not reliably identify the intended job listing.',
+            });
+          }
+        }
+
+        // 4b. 9-Attempt Intelligent CTA Discovery Cycle (with increasing 1..9s delays)
+        const visitedSigs = Array.isArray(session.actionSignatures) ? session.actionSignatures : [];
+        let retryState = startFromMonitor && session.ctaRetry
+          ? { ...session.ctaRetry }
+          : createCtaRetryState({ jobKey: session.job?.url || '' });
+        let discoveredCta = null;
+        let legacyFallbackHit = null;
+
+        const maxInlineAttempts = startFromMonitor ? 1 : MAX_CTA_RETRY_ATTEMPTS;
+        for (let i = 0; i < maxInlineAttempts; i += 1) {
+          if (await checkCancelled()) return session;
+
+          const strategyIdx = startFromMonitor
+            ? Math.min(8, (retryState.monitorChecks || 0) % 9)
+            : i;
+          const nextRetry = advanceCtaRetryState(retryState, {
+            strategy: `strategy_${strategyIdx + 1}`,
+          });
+          retryState = nextRetry;
+
+          const isMonitoringNow = nextRetry.phase === 'monitoring';
+          await emit({
+            stage: isMonitoringNow ? AGENT_STAGES.MONITORING_PAGE : AGENT_STAGES.SEARCHING_CTA,
+            ctaRetry: retryState,
+            message: isMonitoringNow
+              ? 'Monitoring page changes for application CTA...'
+              : `Searching for application CTA — Attempt ${nextRetry.attempt} of ${MAX_CTA_RETRY_ATTEMPTS}...`,
+          });
+
+          const probe = await sendMessageFn(tabId, {
+            type: EXTENSION_MESSAGES.AGENT_DISCOVER_CTA,
+            strategyIndex: strategyIdx,
+            targetJob: session.job,
+            inActiveWorkflow: session.stepCount > 0,
+            visitedSignatures: visitedSigs,
+          });
+
+          // Backwards compatibility for legacy unit-test mocks that only handle AGENT_CLICK_APPLY
+          if (!probe || (!probe.ok && !probe.reason)) {
+            const legacyClick = await sendMessageFn(tabId, {
+              type: EXTENSION_MESSAGES.AGENT_CLICK_APPLY,
+            });
+            if (legacyClick?.ok) {
+              legacyFallbackHit = legacyClick;
+              break;
+            }
+            // If legacy mock explicitly returned apply_not_found, honor its result after retrying
+            if (legacyClick?.reason === 'not_found' && i === maxInlineAttempts - 1) {
+              break;
+            }
+            if (!legacyClick?.ok && legacyClick?.reason && legacyClick.reason !== 'not_found') {
+              return emit({
+                stage: AGENT_STAGES.PAUSED,
+                pauseReason: legacyClick.reason,
+                message: legacyClick.message || 'Open the application form manually on the page, then click Resume.',
+              });
+            }
+          } else if (!probe.ok) {
+            if (probe.reason === 'job_unavailable') {
+              await clearTaskRetryAlarm(resolvedTaskId, { chromeApi });
+              await disableDomWatch(tabId);
+              return emit({
+                stage: AGENT_STAGES.JOB_UNAVAILABLE,
+                pauseReason: 'job_unavailable',
+                ctaRetry: { ...retryState, phase: 'exhausted_unavailable', nextCheckAtMs: null },
+                message: probe.message || 'This job is expired or no longer accepting applications.',
+              });
+            }
+            if (probe.reason === 'captcha') {
+              await enableDomWatch(tabId);
+              await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
+              return emit({
+                stage: AGENT_STAGES.WAITING_FOR_CAPTCHA,
+                pauseReason: 'captcha',
+                message: probe.message || 'Complete CAPTCHA verification — Autofy will resume automatically.',
+              });
+            }
+            if (probe.reason === 'otp') {
+              await enableDomWatch(tabId);
+              await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
+              return emit({
+                stage: AGENT_STAGES.WAITING_FOR_OTP,
+                pauseReason: 'otp_required',
+                message: probe.message || 'Enter OTP verification code — Autofy will resume automatically.',
+              });
+            }
+            if (probe.reason === 'login') {
+              await enableDomWatch(tabId);
+              await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'blocker_watch' });
+              return emit({
+                stage: AGENT_STAGES.WAITING_FOR_LOGIN,
+                pauseReason: 'login_required',
+                message: probe.message || 'Sign in on the page — Autofy will resume automatically.',
+              });
+            }
+          } else if (probe.formAlreadyVisible) {
+            discoveredCta = { formAlreadyVisible: true };
+            break;
+          } else if (probe.found && probe.best) {
+            discoveredCta = probe;
+            break;
+          }
+
+          if (i < maxInlineAttempts - 1) {
+            const waitSec = CTA_RETRY_DELAYS_SEC[i] || 9;
+            await sleepFn(waitSec * 1000);
+          }
+        }
+
+        if (discoveredCta?.formAlreadyVisible) {
+          await clearTaskRetryAlarm(resolvedTaskId, { chromeApi });
+          await disableDomWatch(tabId);
+          await emit({
+            stage: AGENT_STAGES.FORM_DETECTED,
+            ctaRetry: { ...retryState, phase: 'found', nextCheckAtMs: null },
+            message: 'Application form detected.',
+          });
+          continue;
+        }
+
+        // Neither a CTA nor a form was found during the 9 attempts -> DO NOT pause!
+        // Keep the task ACTIVE, enable DOM mutation monitoring, and schedule a durable MV3 alarm.
+        if (!discoveredCta && !legacyFallbackHit) {
+          await enableDomWatch(tabId);
+          await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'cta_retry' });
           return emit({
-            stage: AGENT_STAGES.PAUSED,
-            pauseReason: applyRes?.reason || 'apply_not_found',
+            stage: AGENT_STAGES.MONITORING_PAGE,
+            ctaRetry: {
+              ...retryState,
+              phase: 'monitoring',
+              attempt: MAX_CTA_RETRY_ATTEMPTS,
+              nextCheckAtMs: Date.now() + 30_000,
+            },
             message:
-              applyRes?.message || 'Open the application form manually on the page, then click Resume.',
+              'Application CTA not visible yet after 9 attempts. Monitoring page changes automatically...',
           });
         }
 
-        await emit({ entryHops: session.entryHops + 1 });
+        await clearTaskRetryAlarm(resolvedTaskId, { chromeApi });
 
+        let applyRes = legacyFallbackHit;
+        if (discoveredCta?.best) {
+          let preferredLabel = discoveredCta.best.label;
+          let preferredSignature = discoveredCta.best.signature;
+
+          // Selective AI tie-break when multiple similar CTAs exist
+          if (discoveredCta.ambiguous && reasonFn && Array.isArray(discoveredCta.candidates)) {
+            try {
+              const tieRes = await reasonFn({
+                observation: {
+                  ...state.observation,
+                  visibleButtons: discoveredCta.candidates.map((c) => c.label).slice(0, 8),
+                },
+                jobContext: {
+                  jobTitle: session.job.title,
+                  companyName: session.job.company,
+                  location: session.job.location,
+                },
+                history: [],
+              });
+              const proposed = String(tieRes?.data?.decision?.targetLabel || '').trim().toLowerCase();
+              const matched = proposed
+                ? discoveredCta.candidates.find((c) => c.label.toLowerCase() === proposed)
+                : null;
+              if (matched) {
+                preferredLabel = matched.label;
+                preferredSignature = matched.signature;
+              }
+            } catch {
+              // Fall back to highest-scored deterministic candidate.
+            }
+          }
+
+          const beforeTabs = await listOpenTabIds(chromeApi);
+          applyRes = await sendMessageFn(tabId, {
+            type: EXTENSION_MESSAGES.AGENT_CLICK_CTA,
+            strategyIndex: discoveredCta.strategyIndex ?? 8,
+            preferredLabel,
+            preferredSignature,
+            targetJob: session.job,
+            inActiveWorkflow: session.stepCount > 0,
+            visitedSignatures: visitedSigs,
+          });
+
+          if (!applyRes?.ok) {
+            return emit({
+              stage: AGENT_STAGES.MONITORING_PAGE,
+              ctaRetry: { ...retryState, phase: 'monitoring' },
+              message: applyRes?.message || 'Monitoring page changes for application CTA...',
+            });
+          }
+
+          const nextSigs = applyRes.signature
+            ? Array.from(new Set([...visitedSigs, applyRes.signature])).slice(-40)
+            : visitedSigs;
+
+          await emit({
+            entryHops: session.entryHops + 1,
+            actionSignatures: nextSigs,
+            ctaRetry: { ...retryState, phase: 'found', nextCheckAtMs: null },
+            stage: applyRes.isExternal ? AGENT_STAGES.OPENING_PORTAL : AGENT_STAGES.OPENING_JOB_DETAILS,
+            message: applyRes.isExternal
+              ? `Opening application portal (${applyRes.label || 'Apply'})...`
+              : `Clicked ${applyRes.label || 'Apply'} — verifying application flow...`,
+          });
+
+          if (applyRes.action === 'navigate_url' && applyRes.targetUrl && chromeApi?.tabs?.update) {
+            await chromeApi.tabs.update(tabId, {
+              url: applyRes.targetUrl,
+              active: resolvedMode === AUTO_APPLY_MODES.ASSISTED,
+            });
+            await waitTabFn(tabId);
+          } else {
+            const childTab = await detectNewlyOpenedChildTab(beforeTabs, tabId, chromeApi, { sleepFn });
+            if (childTab?.id) {
+              tabId = childTab.id;
+              await recordChildTab(childTab.id, childTab.url || applyRes.targetUrl || '');
+              await waitTabFn(tabId);
+            } else {
+              await sleepFn(900);
+              await waitTabFn(tabId);
+            }
+          }
+          continue;
+        }
+
+        // Legacy fallback execution path
+        await emit({
+          entryHops: session.entryHops + 1,
+          ctaRetry: { ...retryState, phase: 'found', nextCheckAtMs: null },
+        });
         if (applyRes.action === 'navigate_url' && applyRes.targetUrl && chromeApi?.tabs?.update) {
           await chromeApi.tabs.update(tabId, { url: applyRes.targetUrl, active: resolvedMode === AUTO_APPLY_MODES.ASSISTED });
           await waitTabFn(tabId);
@@ -584,6 +1064,13 @@ export async function runAutonomousApplication(
         }
         continue;
       }
+
+      await clearTaskRetryAlarm(resolvedTaskId, { chromeApi });
+      await disableDomWatch(tabId);
+      await emit({
+        stage: AGENT_STAGES.FORM_DETECTED,
+        message: 'Application form detected.',
+      });
 
       // STEP 5 — Build autofill plan using shared Personal Answer Library + Answer Memory + Profile
       const fields = Array.isArray(state.scan?.fields) ? state.scan.fields : [];

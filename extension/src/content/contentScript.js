@@ -2,10 +2,14 @@ import { EXTENSION_MESSAGES } from '../../../shared/constants.js';
 import { selectAdapterForUrl } from './adapters/index.js';
 import {
   clickApplyEntryControl,
+  clickClassifiedCtaOnPage,
   clickSafeNextStepControl,
   detectPortalConnectionState,
   detectSubmissionConfirmation,
+  discoverCtaForStrategy,
+  discoverListingState,
   inspectAgentPageState,
+  openJobCardOnPage,
   runPortalSearchOnPage,
 } from './agent/pageActions.js';
 import { extractJobsFromPortalPage } from './discovery/portalExtractor.js';
@@ -47,9 +51,92 @@ import { createProgressOverlay } from './ui/progressOverlay.js';
   let lastStepFingerprint = null;
   let lastKnownHref = globalThis.location?.href || '';
   let observer = null;
+  let ctaMutationObserver = null;
+  let ctaWatchTimer = null;
+  let ctaWatchLastSignalAt = 0;
+  let ctaWatchTaskId = '';
   let navListenersBound = false;
   let transitionCancelRequested = false;
   let repeatableStopRequested = false;
+
+  const stopCtaWatch = () => {
+    if (ctaMutationObserver) {
+      try {
+        ctaMutationObserver.disconnect();
+      } catch {
+        // Ignore disconnect failures.
+      }
+      ctaMutationObserver = null;
+    }
+    if (ctaWatchTimer !== null) {
+      clearTimeout(ctaWatchTimer);
+      ctaWatchTimer = null;
+    }
+    ctaWatchTaskId = '';
+  };
+
+  const emitDomSignal = (reason = 'mutation') => {
+    if (!ctaWatchTaskId) return;
+    const now = Date.now();
+    if (now - ctaWatchLastSignalAt < 650) return;
+    ctaWatchLastSignalAt = now;
+    try {
+      const p = chrome.runtime?.sendMessage?.({
+        type: EXTENSION_MESSAGES.AGENT_DOM_SIGNAL,
+        taskId: ctaWatchTaskId,
+        reason,
+        url: globalThis.location?.href || lastKnownHref,
+      });
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      // Service worker may be waking up.
+    }
+  };
+
+  const startCtaWatch = (taskId = '') => {
+    if (!taskId || typeof globalThis.MutationObserver !== 'function') return false;
+    stopCtaWatch();
+    ctaWatchTaskId = String(taskId);
+    const root = getObserverRoot();
+    if (!root) return false;
+
+    const relevantNodeRe = /^(?:BUTTON|A|FORM|INPUT|SELECT|TEXTAREA|DIALOG)$/;
+    const isRelevantMutation = (mutation) => {
+      if (mutation.type === 'attributes') {
+        const attr = String(mutation.attributeName || '');
+        return attr === 'disabled' || attr === 'aria-disabled' || attr === 'aria-busy' || attr === 'hidden' || attr === 'open';
+      }
+      for (const node of Array.from(mutation.addedNodes || [])) {
+        if (!node || node.nodeType !== 1) continue;
+        if (relevantNodeRe.test(node.tagName || '')) return true;
+        if (node.getAttribute?.('role') === 'button' || node.getAttribute?.('role') === 'dialog') return true;
+        if (node.querySelector?.('button, a[href], [role="button"], form, [role="dialog"], input[type="password"]')) return true;
+      }
+      return false;
+    };
+
+    try {
+      ctaMutationObserver = new globalThis.MutationObserver((mutations) => {
+        if (!ctaWatchTaskId) return;
+        if (!mutations.some(isRelevantMutation)) return;
+        if (ctaWatchTimer !== null) clearTimeout(ctaWatchTimer);
+        ctaWatchTimer = setTimeout(() => {
+          ctaWatchTimer = null;
+          emitDomSignal('relevant_dom_mutation');
+        }, 250);
+      });
+      ctaMutationObserver.observe(root, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['disabled', 'aria-disabled', 'aria-busy', 'hidden', 'open'],
+      });
+      return true;
+    } catch {
+      ctaMutationObserver = null;
+      return false;
+    }
+  };
 
   const emitAutofillProgress = (progress) => {
     try {
@@ -220,6 +307,7 @@ import { createProgressOverlay } from './ui/progressOverlay.js';
 
   const handlePageUnload = () => {
     transitionCancelRequested = true;
+    stopCtaWatch();
     stopWatching();
     autofillController.requestStop();
     progressOverlay.hide();
@@ -481,11 +569,77 @@ import { createProgressOverlay } from './ui/progressOverlay.js';
         doc: globalThis.document,
         win: globalThis.window,
         url: globalThis.location?.href || '',
+        targetJob: message?.targetJob || null,
       });
       lastResult = state.scan;
       lastStepFingerprint = state.scan?.stepInfo?.stepFingerprint || lastStepFingerprint;
       startWatching();
       sendResponse(state);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_DISCOVER_LISTING) {
+      const listing = discoverListingState({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+      });
+      sendResponse(listing);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_OPEN_JOB_CARD) {
+      const outcome = openJobCardOnPage({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+        targetJob: message?.targetJob || {},
+        preferredTitle: message?.preferredTitle || '',
+        preferredListingId: message?.preferredListingId || '',
+      });
+      sendResponse(outcome);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_DISCOVER_CTA) {
+      const outcome = discoverCtaForStrategy({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+        strategyIndex: message?.strategyIndex ?? 0,
+        targetJob: message?.targetJob || null,
+        inActiveWorkflow: Boolean(message?.inActiveWorkflow),
+        visitedSignatures: message?.visitedSignatures || [],
+      });
+      sendResponse(outcome);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_CLICK_CTA) {
+      const outcome = clickClassifiedCtaOnPage({
+        doc: globalThis.document,
+        win: globalThis.window,
+        url: globalThis.location?.href || '',
+        strategyIndex: message?.strategyIndex ?? 8,
+        preferredLabel: message?.preferredLabel || '',
+        preferredSignature: message?.preferredSignature || '',
+        targetJob: message?.targetJob || null,
+        inActiveWorkflow: Boolean(message?.inActiveWorkflow),
+        visitedSignatures: message?.visitedSignatures || [],
+      });
+      sendResponse(outcome);
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_START_CTA_WATCH) {
+      const watching = startCtaWatch(message?.taskId || '');
+      sendResponse({ ok: true, watching });
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_STOP_CTA_WATCH) {
+      stopCtaWatch();
+      sendResponse({ ok: true, watching: false });
       return false;
     }
 

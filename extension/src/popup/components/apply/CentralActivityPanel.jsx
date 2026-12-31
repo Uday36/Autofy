@@ -2,13 +2,25 @@ import { useState } from 'react';
 import { TASK_STATUSES } from '../../../../../shared/constants.js';
 
 const STATUS_BADGE = {
-  [TASK_STATUSES.RUNNING]: { label: 'Running', cls: 'bg-[#edf7f0] text-[#14532d]' },
+  [TASK_STATUSES.RUNNING]: { label: 'Active', cls: 'bg-[#edf7f0] text-[#14532d]' },
   [TASK_STATUSES.WAITING]: { label: 'Waiting', cls: 'bg-amber-50 text-amber-900' },
   [TASK_STATUSES.PAUSED]: { label: 'Paused', cls: 'bg-[#f1ede2] text-[#4c5652]' },
   [TASK_STATUSES.SUBMITTED]: { label: 'Submitted', cls: 'bg-emerald-100 text-emerald-900' },
   [TASK_STATUSES.COMPLETED]: { label: 'Completed', cls: 'bg-[#edf7f0] text-[#114239]' },
-  [TASK_STATUSES.FAILED]: { label: 'Failed', cls: 'bg-rose-50 text-rose-800' },
+  [TASK_STATUSES.FAILED]: { label: 'Blocked', cls: 'bg-rose-50 text-rose-800' },
   [TASK_STATUSES.STOPPED]: { label: 'Stopped', cls: 'bg-[#f1ede2] text-[#5c6562]' },
+};
+
+const RETRY_STAGE_BADGE = {
+  searching_cta: 'Searching CTA',
+  monitoring_page: 'Monitoring',
+  waiting_for_page_load: 'Loading',
+  waiting_for_login: 'Waiting login',
+  waiting_for_otp: 'Waiting OTP',
+  waiting_for_captcha: 'Waiting CAPTCHA',
+  job_unavailable: 'Unavailable',
+  application_blocked: 'Blocked',
+  ready_for_review: 'Final review',
 };
 
 const MODE_LABEL = {
@@ -116,7 +128,13 @@ export default function CentralActivityPanel({
       ) : (
         <ul className="max-h-[280px] space-y-2 overflow-y-auto pr-0.5">
           {tasks.map((task) => {
-            const badge = STATUS_BADGE[task.status] || STATUS_BADGE[TASK_STATUSES.PAUSED];
+            const baseBadge = STATUS_BADGE[task.status] || STATUS_BADGE[TASK_STATUSES.PAUSED];
+            const retryInfo = task.recovery?.ctaRetry;
+            const customLabel =
+              task.stage === 'searching_cta' && retryInfo?.attempt > 0
+                ? `Attempt ${retryInfo.attempt} of ${retryInfo.maxAttempts || 9}`
+                : RETRY_STAGE_BADGE[task.stage] || baseBadge.label;
+            const badge = { ...baseBadge, label: customLabel };
             const modeLabel = MODE_LABEL[task.mode] || 'Auto Apply';
             const titleLine = [task.jobContext?.title, task.jobContext?.company]
               .filter(Boolean)

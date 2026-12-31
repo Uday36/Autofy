@@ -109,6 +109,7 @@ describe('Phase 12 Manifest V3 least-privilege, secret hygiene & exports', () =>
     assert.equal(manifest.manifest_version, 3);
     assert.deepEqual(manifest.permissions.slice().sort(), [
       'activeTab',
+      'alarms',
       'identity',
       'scripting',
       'sidePanel',

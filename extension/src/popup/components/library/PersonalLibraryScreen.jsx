@@ -53,6 +53,7 @@ export default function PersonalLibraryScreen({
   const [questions, setQuestions] = useState([]);
   const [answers, setAnswers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
@@ -99,21 +100,31 @@ export default function PersonalLibraryScreen({
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
+    setErrorMessage('');
     try {
       const [qRes, aRes] = await Promise.all([
-        fetchLibraryQuestions({ q: search.trim(), category, limit: 100 }),
-        fetchLibraryAnswers({ q: search.trim(), category, limit: 100 }),
+        fetchLibraryQuestions({ q: search.trim(), category, limit: 250 }),
+        fetchLibraryAnswers({ q: search.trim(), category, limit: 250 }),
       ]);
       if (!qRes.ok) {
-        handleAuthOrError(qRes, 'Could not load Personal Answer Library questions.');
+        const msg = qRes.error || 'Could not load Personal Answer Library questions.';
+        setLoadError(msg);
+        handleAuthOrError(qRes, msg);
         return;
       }
       if (!aRes.ok) {
-        handleAuthOrError(aRes, 'Could not load Personal Answer Library answers.');
+        const msg = aRes.error || 'Could not load Personal Answer Library answers.';
+        setLoadError(msg);
+        handleAuthOrError(aRes, msg);
         return;
       }
       setQuestions(Array.isArray(qRes.data?.items) ? qRes.data.items : []);
       setAnswers(Array.isArray(aRes.data?.items) ? aRes.data.items : []);
+    } catch {
+      const msg = 'Could not load Personal Answer Library. Check your connection and retry.';
+      setLoadError(msg);
+      setErrorMessage(msg);
     } finally {
       setLoading(false);
     }
@@ -353,7 +364,7 @@ export default function PersonalLibraryScreen({
             Reusable questions, approved answers, and links shared across Fill, Auto Apply, and Tailor.
           </p>
         </div>
-        {canSeedOwner && questions.length === 0 && !loading && (
+        {canSeedOwner && questions.length === 0 && !loading && !loadError && (
           <button
             type="button"
             disabled={busy}
@@ -731,10 +742,27 @@ export default function PersonalLibraryScreen({
       {/* Main Lists */}
       {loading ? (
         <LoadingState message="Loading Personal Answer Library..." />
+      ) : loadError ? (
+        <div
+          role="alert"
+          className="space-y-2 rounded-[4px] border border-rose-200 bg-rose-50 p-4 text-center text-[11px] text-rose-800"
+        >
+          <p className="font-semibold">Failed to load Personal Answer Library.</p>
+          <p className="text-[10.5px]">{loadError}</p>
+          <button
+            type="button"
+            onClick={loadData}
+            className="rounded-[4px] border border-rose-300 bg-white px-3 py-1 text-[11px] font-semibold text-rose-800 hover:bg-rose-100"
+          >
+            Retry
+          </button>
+        </div>
       ) : tab === 'questions' ? (
         questions.length === 0 ? (
           <div className="rounded-[4px] border border-[#dcd5c8] bg-white p-5 text-center text-[12px] text-[#5c6562]">
-            No questions saved yet.
+            {search.trim() || category !== 'all'
+              ? 'No matching questions found.'
+              : 'No questions saved yet.'}
           </div>
         ) : (
           <ul className="space-y-1.5">
@@ -783,7 +811,9 @@ export default function PersonalLibraryScreen({
         )
       ) : answers.length === 0 ? (
         <div className="rounded-[4px] border border-[#dcd5c8] bg-white p-5 text-center text-[12px] text-[#5c6562]">
-          No answers saved yet.
+          {search.trim() || category !== 'all'
+            ? 'No matching answers found.'
+            : 'No answers saved yet.'}
         </div>
       ) : (
         <ul className="space-y-1.5">

@@ -45,8 +45,10 @@ import {
 import { findPortalById, getAllPortals } from '../services/portalRegistry.js';
 import { deriveSearchFromProfile } from '../services/browserDiscoveryAgent.js';
 import {
+  attachChildTabToTask,
   findActiveTaskForTab,
   getTask,
+  isTaskLocked,
   listTasks,
   pauseTask,
   recoverInterruptedTasks,
@@ -55,10 +57,16 @@ import {
   upsertTask,
 } from '../services/taskRegistry.js';
 import {
+  clearTaskRetryAlarm,
+  parseTaskIdFromAlarm,
+  scheduleTaskRetryAlarm,
+} from '../services/retryScheduler.js';
+import {
   fetchCurrentResume,
   fetchProfile,
 } from '../services/api.js';
 import {
+  AGENT_STAGES,
   AUTO_APPLY_MODES,
   TASK_STATUSES,
   TASK_WORKFLOWS,
@@ -76,6 +84,106 @@ import {
 import { ensureContentScript } from '../services/formDetection.js';
 import { classifyWebsite } from '../services/siteClassifier.js';
 
+// Checks whether a waiting login/OTP/CAPTCHA blocker has cleared on a task's tab,
+// or wakes a monitoring CTA task for its next persistent discovery check.
+async function handlePersistentTaskWakeup({ taskId, kind = 'cta_retry', targetTabId = null } = {}) {
+  if (!taskId || isTaskLocked(taskId)) return;
+  const task = await getTask(taskId).catch(() => null);
+  if (!task || task.workflow !== TASK_WORKFLOWS.AUTO_APPLY) return;
+  if (
+    task.status === TASK_STATUSES.STOPPED ||
+    task.status === TASK_STATUSES.PAUSED ||
+    task.status === TASK_STATUSES.SUBMITTED ||
+    task.status === TASK_STATUSES.COMPLETED ||
+    task.status === TASK_STATUSES.FAILED
+  ) {
+    await clearTaskRetryAlarm(taskId).catch(() => {});
+    return;
+  }
+
+  const tabId = Number.isInteger(targetTabId) && targetTabId > 0 ? targetTabId : task.tabId;
+  if (!Number.isInteger(tabId) || tabId <= 0) return;
+
+  const isBlockerWait =
+    task.stage === AGENT_STAGES.WAITING_FOR_LOGIN ||
+    task.stage === AGENT_STAGES.WAITING_FOR_OTP ||
+    task.stage === AGENT_STAGES.WAITING_FOR_CAPTCHA;
+  const isCtaMonitor =
+    task.stage === AGENT_STAGES.MONITORING_PAGE ||
+    task.stage === AGENT_STAGES.SEARCHING_CTA ||
+    task.recovery?.ctaRetry?.phase === 'monitoring' ||
+    task.recovery?.ctaRetry?.phase === 'retrying';
+
+  if (kind === 'blocker_watch' || isBlockerWait) {
+    const state = await chrome.tabs
+      .sendMessage(tabId, { type: EXTENSION_MESSAGES.AGENT_INSPECT_PAGE, targetJob: task.jobContext })
+      .catch(() => null);
+    if (!state?.ok) {
+      await scheduleTaskRetryAlarm(taskId, 30_000, { kind: 'blocker_watch' }).catch(() => {});
+      return;
+    }
+    if (state.captchaDetected || state.otpRequired || state.loginRequired) {
+      // Still waiting for user to finish login/OTP/CAPTCHA — keep watching cleanly.
+      await scheduleTaskRetryAlarm(taskId, 30_000, { kind: 'blocker_watch' }).catch(() => {});
+      return;
+    }
+  } else if (!isCtaMonitor) {
+    return;
+  }
+
+  const [profileRes, resumeRes, prefs] = await Promise.all([
+    fetchProfile().catch(() => null),
+    fetchCurrentResume().catch(() => null),
+    getPreferences({ userId: task.userId }).catch(() => ({})),
+  ]);
+  const allowedAiNow = Boolean(task.allowAiAnswers) && canAutoFillAiAnswers(prefs);
+
+  await clearTaskRetryAlarm(taskId).catch(() => {});
+  runAutonomousApplication({
+    userId: task.userId,
+    taskId: task.taskId,
+    parentTaskId: task.parentTaskId || null,
+    mode: task.mode || AUTO_APPLY_MODES.AUTONOMOUS,
+    portalId: task.portalId || '',
+    portalName: task.portalName || '',
+    existingTabId: tabId,
+    existingSession: {
+      id: task.taskId,
+      taskId: task.taskId,
+      userId: task.userId,
+      tabId,
+      childTabIds: task.recovery?.childTabIds || [],
+      mode: task.mode || AUTO_APPLY_MODES.AUTONOMOUS,
+      portalId: task.portalId || '',
+      portalName: task.portalName || '',
+      job: task.jobContext || {},
+      currentUrl: task.recovery?.lastUrl || task.jobContext?.url || '',
+      stepCount: task.progress?.stepsCompleted || 0,
+      entryHops: task.recovery?.entryHops || 0,
+      filledTotal: task.progress?.filledCount || 0,
+      clickedNextFingerprints: task.recovery?.clickedNextFingerprints || [],
+      actionSignatures: task.recovery?.actionSignatures || [],
+      ctaRetry: task.recovery?.ctaRetry || null,
+      completedSteps: [],
+      filledValues: [],
+      aiDecisions: task.aiDecisions || [],
+      manualItems: task.manualItems || [],
+    },
+    profile: profileRes?.ok ? profileRes.data?.profile || null : null,
+    resume: resumeRes?.ok ? resumeRes.data?.resume || null : null,
+    allowAiAnswers: allowedAiNow,
+    syncBackend: true,
+    startFromMonitor: isCtaMonitor && !isBlockerWait,
+  }).catch(() => {});
+}
+
+if (chrome.alarms?.onAlarm?.addListener) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    const parsed = parseTaskIdFromAlarm(alarm?.name || '');
+    if (!parsed?.taskId) return;
+    handlePersistentTaskWakeup({ taskId: parsed.taskId, kind: parsed.kind }).catch(() => {});
+  });
+}
 // Tracks in-flight Auto Email batch sends per userId so reopening the side panel
 // mid-batch restores live sending progress instead of marking active items uncertain.
 const activeEmailBatches = new Map();
@@ -201,9 +309,8 @@ if (chrome.tabs?.onUpdated?.addListener) {
         // Passive read-only submission confirmation check for tabs awaiting user Submit.
         findActiveTaskForTab(tabId)
           .then((task) => {
+            if (!task || task.workflow !== TASK_WORKFLOWS.AUTO_APPLY) return;
             if (
-              task &&
-              task.workflow === TASK_WORKFLOWS.AUTO_APPLY &&
               task.status === TASK_STATUSES.WAITING &&
               task.pauseReason === 'awaiting_user_submission'
             ) {
@@ -212,6 +319,20 @@ if (chrome.tabs?.onUpdated?.addListener) {
                 tabId,
                 userId: task.userId,
               }, { syncBackend: true }).catch(() => {});
+              return;
+            }
+            // Auto-resume when user finishes login/OTP/CAPTCHA navigation or reload.
+            if (
+              task.status === TASK_STATUSES.WAITING &&
+              (task.stage === AGENT_STAGES.WAITING_FOR_LOGIN ||
+                task.stage === AGENT_STAGES.WAITING_FOR_OTP ||
+                task.stage === AGENT_STAGES.WAITING_FOR_CAPTCHA)
+            ) {
+              handlePersistentTaskWakeup({
+                taskId: task.taskId,
+                kind: 'blocker_watch',
+                targetTabId: tabId,
+              }).catch(() => {});
             }
           })
           .catch(() => {});
@@ -231,6 +352,18 @@ if (chrome.tabs?.onCreated?.addListener) {
   chrome.tabs.onCreated.addListener((tab) => {
     if (Number.isInteger(tab?.id) && Number.isInteger(tab?.openerTabId)) {
       linkOpenerTabContext(tab.id, tab.openerTabId).catch(() => {});
+      // If opener belongs to an active Auto Apply task, associate the new child tab with it.
+      findActiveTaskForTab(tab.openerTabId)
+        .then((task) => {
+          if (
+            task &&
+            task.workflow === TASK_WORKFLOWS.AUTO_APPLY &&
+            (task.status === TASK_STATUSES.RUNNING || task.status === TASK_STATUSES.WAITING)
+          ) {
+            attachChildTabToTask(task.taskId, tab.id).catch(() => {});
+          }
+        })
+        .catch(() => {});
     }
   });
 }
@@ -243,6 +376,7 @@ if (chrome.tabs?.onRemoved?.addListener) {
     findActiveTaskForTab(tabId)
       .then((task) => {
         if (task && (task.status === TASK_STATUSES.RUNNING || task.status === TASK_STATUSES.WAITING)) {
+          clearTaskRetryAlarm(task.taskId).catch(() => {});
           pauseTask(task.taskId, {
             reason: 'Tab was closed. Open the job link again to resume.',
             syncBackend: true,
@@ -310,6 +444,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         });
       });
     return true;
+  }
+
+  // Content script reporting relevant DOM mutations for a monitored Auto Apply task
+  // (newly appeared CTA, modal, form, or cleared login/OTP/CAPTCHA blocker).
+  if (
+    message?.type === EXTENSION_MESSAGES.AGENT_DOM_SIGNAL &&
+    sender?.id === chrome.runtime.id &&
+    Number.isInteger(sender?.tab?.id) &&
+    message?.taskId
+  ) {
+    handlePersistentTaskWakeup({
+      taskId: String(message.taskId),
+      targetTabId: sender.tab.id,
+    }).catch(() => {});
+    sendResponse({ ok: true });
+    return false;
   }
 
   // Content script notifying SPA navigation inside its own tab.
@@ -750,6 +900,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             filledTotal: task.progress?.filledCount || 0,
             clickedNextFingerprints: task.recovery?.clickedNextFingerprints || [],
             actionSignatures: task.recovery?.actionSignatures || [],
+            childTabIds: task.recovery?.childTabIds || [],
+            ctaRetry: task.recovery?.ctaRetry || null,
             completedSteps: [],
             filledValues: [],
             aiDecisions: task.aiDecisions || [],

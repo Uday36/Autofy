@@ -302,6 +302,7 @@ describe('Priority 2 & 3 validation, auto-scan & minimal popup wiring', () => {
     assert.equal(/^export\s+(?:async\s+)?function\s+deleteAnswerMemory\s*\(/m.test(apiSrc), true);
     assert.deepEqual(manifest.permissions.slice().sort(), [
       'activeTab',
+      'alarms',
       'identity',
       'scripting',
       'sidePanel',

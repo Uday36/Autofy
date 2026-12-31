@@ -147,10 +147,11 @@ export async function createPersonalQuestion(
 }
 
 export async function listPersonalQuestions(
-  { userId, q = '', category = '', page = 1, limit = 50, includeInactive = false },
+  { userId, userEmail = '', q = '', category = '', page = 1, limit = 50, includeInactive = false },
   models = {}
 ) {
   assertDatabaseConnected();
+  await ensureOwnerInitialLibrarySeeded({ userId, userEmail }, models);
   const { QuestionModel, LinkModel } = defaultModels(models);
   const filter = { userId };
   if (!includeInactive) filter.active = true;
@@ -160,7 +161,7 @@ export async function listPersonalQuestions(
     filter.questionText = { $regex: escaped, $options: 'i' };
   }
 
-  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+  const safeLimit = Math.min(250, Math.max(1, Number(limit) || 50));
   const safePage = Math.max(1, Number(page) || 1);
   const skip = (safePage - 1) * safeLimit;
 
@@ -336,10 +337,11 @@ export async function createPersonalAnswer(
 }
 
 export async function listPersonalAnswers(
-  { userId, q = '', category = '', answerType = '', page = 1, limit = 50, includeInactive = false, includeUnapproved = true },
+  { userId, userEmail = '', q = '', category = '', answerType = '', page = 1, limit = 50, includeInactive = false, includeUnapproved = true },
   models = {}
 ) {
   assertDatabaseConnected();
+  await ensureOwnerInitialLibrarySeeded({ userId, userEmail }, models);
   const { AnswerModel, LinkModel } = defaultModels(models);
   const filter = { userId };
   if (!includeInactive) filter.active = true;
@@ -351,7 +353,7 @@ export async function listPersonalAnswers(
     filter.answerText = { $regex: escaped, $options: 'i' };
   }
 
-  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+  const safeLimit = Math.min(250, Math.max(1, Number(limit) || 50));
   const safePage = Math.max(1, Number(page) || 1);
   const skip = (safePage - 1) * safeLimit;
 
@@ -615,8 +617,9 @@ export async function retrievePersonalLibraryAnswers(
  * for fast client-side deterministic resolution across Fill Application, Auto Apply,
  * and Tailor & Apply (never blocks filling if empty or unavailable).
  */
-export async function getPersonalLibrarySnapshot({ userId }, models = {}) {
+export async function getPersonalLibrarySnapshot({ userId, userEmail = '' }, models = {}) {
   assertDatabaseConnected();
+  await ensureOwnerInitialLibrarySeeded({ userId, userEmail }, models);
   const { QuestionModel, AnswerModel, LinkModel } = defaultModels(models);
   const [questions, answers, links] = await Promise.all([
     QuestionModel.find({ userId, active: true }).lean(),
@@ -633,10 +636,69 @@ export async function getPersonalLibrarySnapshot({ userId }, models = {}) {
 
 // ---------- OWNER-GATED IDEMPOTENT SEED ----------
 
+// Deduplicates parallel first-load requests (e.g. GET /questions + GET /answers + GET /snapshot)
+// so concurrent initial loads execute owner seeding strictly once.
+const seedInFlightByUser = new Map();
+
+/**
+ * Automatically populates the initial Personal Answer Library dataset ONCE on first
+ * authenticated access strictly when:
+ * - the user is the verified owner account (`usahu4996@gmail.com`), AND
+ * - both `personal_questions` and `personal_answers` are completely empty for that user.
+ *
+ * Never runs for other accounts, never overwrites edits, and never re-inserts records
+ * once the owner already has library data.
+ */
+export async function ensureOwnerInitialLibrarySeeded(
+  { userId, userEmail = '' },
+  models = {}
+) {
+  if (!userId) return { seeded: false };
+  const { QuestionModel, AnswerModel, UserModel } = defaultModels(models);
+
+  let effectiveEmail = String(userEmail || '').trim().toLowerCase();
+  if (!effectiveEmail && typeof UserModel?.findById === 'function') {
+    try {
+      const q = UserModel.findById(userId);
+      const u = typeof q?.lean === 'function' ? await q.lean() : await q;
+      effectiveEmail = String(u?.email || '').trim().toLowerCase();
+    } catch {
+      effectiveEmail = '';
+    }
+  }
+
+  if (effectiveEmail !== INITIAL_DATASET_OWNER_EMAIL) {
+    return { seeded: false };
+  }
+
+  const key = String(userId);
+  if (seedInFlightByUser.has(key)) {
+    return seedInFlightByUser.get(key);
+  }
+
+  const run = (async () => {
+    const [qCount, aCount] = await Promise.all([
+      QuestionModel.countDocuments({ userId }),
+      AnswerModel.countDocuments({ userId }),
+    ]);
+    if (qCount > 0 || aCount > 0) {
+      return { seeded: false, alreadyPopulated: true };
+    }
+    const res = await seedInitialPersonalLibrary({ userId, userEmail: effectiveEmail }, models);
+    return { seeded: true, ...res };
+  })().finally(() => {
+    seedInFlightByUser.delete(key);
+  });
+
+  seedInFlightByUser.set(key, run);
+  return run;
+}
+
 /**
  * Imports the initial curated Personal Answer Library dataset STRICTLY for the
  * authenticated owner account (usahu4996@gmail.com). Refuses to seed other users.
- * Completely idempotent — re-running creates zero duplicates.
+ * Completely idempotent — re-running creates zero duplicates and NEVER overwrites
+ * manually edited or approved answers.
  */
 export async function seedInitialPersonalLibrary({ userId, userEmail = '' }, models = {}) {
   assertDatabaseConnected();
@@ -665,48 +727,73 @@ export async function seedInitialPersonalLibrary({ userId, userEmail = '' }, mod
     for (const ansDef of group.answers) {
       const normalizedAnswer = normalizeLibraryText(ansDef.answerText);
       const context = ansDef.context || '';
-      let aDoc = await AnswerModel.findOne({
-        userId,
-        normalizedAnswer,
-        category: group.category,
-        context,
-      }).lean();
+      const stableKey = String(ansDef.key || '').trim();
 
+      // Match by stable seed `key` FIRST so manually edited answers are preserved
+      // untouched instead of creating duplicates with the old seed text!
+      let aDoc = stableKey
+        ? await AnswerModel.findOne({ userId, key: stableKey }).lean()
+        : null;
       if (!aDoc) {
-        aDoc = await AnswerModel.create({
+        aDoc = await AnswerModel.findOne({
           userId,
-          answerText: ansDef.answerText,
           normalizedAnswer,
           category: group.category,
-          answerType: ansDef.answerType || 'text',
           context,
-          applicableRoles: ansDef.applicableRoles || [],
-          applicableIndustries: ansDef.applicableIndustries || [],
-          priority: ansDef.priority ?? 5,
-          approved: ansDef.approved !== false,
-          active: ansDef.active !== false,
-          notes: ansDef.notes || '',
-          key: ansDef.key || '',
-        });
-        answersCreated += 1;
+        }).lean();
       }
-      answerDocs.push(aDoc);
+
+      if (!aDoc) {
+        try {
+          aDoc = await AnswerModel.create({
+            userId,
+            answerText: ansDef.answerText,
+            normalizedAnswer,
+            category: group.category,
+            answerType: ansDef.answerType || 'text',
+            context,
+            applicableRoles: ansDef.applicableRoles || [],
+            applicableIndustries: ansDef.applicableIndustries || [],
+            priority: ansDef.priority ?? 5,
+            approved: ansDef.approved !== false,
+            active: ansDef.active !== false,
+            notes: ansDef.notes || '',
+            key: stableKey,
+          });
+          answersCreated += 1;
+        } catch (err) {
+          if (err?.code !== 11000) throw err;
+          aDoc = await AnswerModel.findOne({
+            userId,
+            normalizedAnswer,
+            category: group.category,
+            context,
+          }).lean();
+        }
+      }
+      if (aDoc) answerDocs.push(aDoc);
     }
 
     for (const qText of group.questions) {
       const normalizedQuestion = normalizeLibraryText(qText);
       let qDoc = await QuestionModel.findOne({ userId, normalizedQuestion }).lean();
       if (!qDoc) {
-        qDoc = await QuestionModel.create({
-          userId,
-          questionText: qText,
-          normalizedQuestion,
-          category: group.category,
-          description: group.description || '',
-          active: true,
-        });
-        questionsCreated += 1;
+        try {
+          qDoc = await QuestionModel.create({
+            userId,
+            questionText: qText,
+            normalizedQuestion,
+            category: group.category,
+            description: group.description || '',
+            active: true,
+          });
+          questionsCreated += 1;
+        } catch (err) {
+          if (err?.code !== 11000) throw err;
+          qDoc = await QuestionModel.findOne({ userId, normalizedQuestion }).lean();
+        }
       }
+      if (!qDoc) continue;
 
       for (const aDoc of answerDocs) {
         const existingLink = await LinkModel.findOne({
@@ -715,14 +802,18 @@ export async function seedInitialPersonalLibrary({ userId, userEmail = '' }, mod
           answerId: aDoc._id,
         }).lean();
         if (!existingLink) {
-          await LinkModel.create({
-            userId,
-            questionId: qDoc._id,
-            answerId: aDoc._id,
-            priority: Number(aDoc.priority ?? 5),
-            contextOverride: '',
-          });
-          linksCreated += 1;
+          try {
+            await LinkModel.create({
+              userId,
+              questionId: qDoc._id,
+              answerId: aDoc._id,
+              priority: Number(aDoc.priority ?? 5),
+              contextOverride: '',
+            });
+            linksCreated += 1;
+          } catch (err) {
+            if (err?.code !== 11000) throw err;
+          }
         }
       }
     }

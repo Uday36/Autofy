@@ -428,6 +428,8 @@ export default function AutoApplyScreen({
         filledTotal: activeTabTask.progress?.filledCount || 0,
         adapterName: activeTabTask.portalName || '',
         manualItems: activeTabTask.manualItems || [],
+        ctaRetry: activeTabTask.recovery?.ctaRetry || null,
+        recovery: activeTabTask.recovery || null,
         _fromTaskRegistry: true,
         _status: activeTabTask.status,
       };

@@ -5,10 +5,23 @@ import {
   findNavigationControl,
   inspectNavigationControls,
 } from '../multipage/stepDetector.js';
+import {
+  CTA_CLASSES,
+  DISCOVERY_STRATEGIES,
+  FINAL_SUBMIT_DENYLIST as SHARED_SUBMIT_DENYLIST,
+  clickDiscoveredCta,
+  detectJobUnavailableOnPage,
+  detectLoadingStateOnPage,
+  detectOpenModalOrDrawer,
+  detectOtpChallengeOnPage,
+  discoverApplicationCtas,
+  discoverJobCardsOnPage,
+  isListingPageForAgent,
+  openMatchingJobCard,
+} from './ctaDiscovery.js';
 
 // Never click any control matching final submission or destructive actions.
-const FINAL_SUBMIT_DENYLIST =
-  /\b(submit|send\s+application|complete\s+application|finish\s+application|confirm\s*(?:&|and)\s*submit|review\s*(?:&|and)\s*submit|final\s+submit|place\s+order|delete|withdraw|cancel)\b/i;
+const FINAL_SUBMIT_DENYLIST = SHARED_SUBMIT_DENYLIST;
 
 // Entry buttons that open an application form from a job listing page.
 const APPLY_ENTRY_PATTERN =
@@ -161,7 +174,28 @@ export function findBlockingValidationErrors(doc = globalThis.document, win = gl
   };
 }
 
-export function findApplyEntryControl(doc = globalThis.document, win = globalThis.window) {
+export function findApplyEntryControl(doc = globalThis.document, win = globalThis.window, options = {}) {
+  const discovered = discoverApplicationCtas({
+    doc,
+    win,
+    url: options.url || globalThis.location?.href || '',
+    strategyIndex: options.strategyIndex ?? 8,
+    targetJob: options.targetJob || null,
+    hasApplicationForm: false,
+    inActiveWorkflow: false,
+    visitedSignatures: options.visitedSignatures || [],
+  });
+  if (discovered.best?.el && discovered.best.ctaClass === CTA_CLASSES.START) {
+    return {
+      el: discovered.best.el,
+      label: discovered.best.label,
+      ctaClass: discovered.best.ctaClass,
+      href: discovered.best.href,
+      isExternal: discovered.best.isExternal,
+      opensNewTab: discovered.best.opensNewTab,
+      signature: discovered.best.signature,
+    };
+  }
   const candidates = safeQueryAll(
     doc,
     'button, a[href], [role="button"], input[type="button"], input[type="submit"]'
@@ -172,7 +206,7 @@ export function findApplyEntryControl(doc = globalThis.document, win = globalThi
     if (!label || label.length > 55) continue;
     if (FINAL_SUBMIT_DENYLIST.test(label)) continue;
     if (!APPLY_ENTRY_PATTERN.test(label)) continue;
-    return { el, label };
+    return { el, label, ctaClass: CTA_CLASSES.START };
   }
   return null;
 }
@@ -184,20 +218,41 @@ export function inspectAgentPageState({
   doc = globalThis.document,
   win = globalThis.window,
   url = globalThis.location?.href || '',
+  targetJob = null,
 } = {}) {
   const adapter = selectAdapterForUrl(url);
   const scan = adapter.scan({ doc, win, url });
   const editableFields = Array.isArray(scan?.fields) ? scan.fields : [];
   const captchaDetected = detectCaptchaOnPage(doc, win) || Boolean(scan?.stepInfo?.captchaDetected);
+  const otp = detectOtpChallengeOnPage(doc, win);
   const login = detectLoginWallOnPage(doc, win);
+  const unavailable = detectJobUnavailableOnPage(doc, win);
+  const loadingState = detectLoadingStateOnPage(doc, win);
+  const modalInfo = detectOpenModalOrDrawer(doc, win);
   const controls = inspectNavigationControls(doc, win);
-  const applyEntry = findApplyEntryControl(doc, win);
+  const applyEntry = findApplyEntryControl(doc, win, { url, targetJob });
   const validation = findBlockingValidationErrors(doc, win);
+  const isListingPage = !editableFields.length && isListingPageForAgent({ doc, win, url });
 
   const isUnsupported = adapter.supportTier === 'unsupported';
-  const hasApplicationForm = editableFields.length >= 2 || Boolean(scan?.isApplicationPage);
+  const hasApplicationForm =
+    editableFields.length >= 2 ||
+    Boolean(scan?.isApplicationPage) ||
+    (modalInfo.hasOpenModal && modalInfo.fieldCount >= 2);
   const isFinalReviewStep =
     hasApplicationForm && Boolean(controls.hasSubmitControl) && !controls.hasNextControl;
+
+  const ctaDiscovery = !hasApplicationForm
+    ? discoverApplicationCtas({
+        doc,
+        win,
+        url,
+        strategyIndex: 8,
+        targetJob,
+        hasApplicationForm: false,
+        inActiveWorkflow: false,
+      })
+    : { candidates: [], ambiguous: false, strategyName: 'form_open' };
 
   const headings = safeQueryAll(doc, 'h1, h2, h3, [role="heading"]')
     .filter((el) => isVisible(el, win))
@@ -229,12 +284,23 @@ export function inspectAgentPageState({
     fieldCount: editableFields.length,
     requiredEmptyCount: validation.emptyRequired.length,
     hasApplicationForm,
+    hasOpenModal: modalInfo.hasOpenModal,
+    isListingPage,
+    loading: loadingState.loading,
+    jobUnavailable: unavailable.unavailable,
     hasNextControl: Boolean(controls.hasNextControl),
     hasSubmitControl: Boolean(controls.hasSubmitControl),
     loginRequired: login.loginRequired,
+    otpRequired: otp.otpRequired,
     captchaDetected,
     validationErrors: validation.invalidFields.slice(0, 8),
     fieldSummaries,
+    ctaCandidates: ctaDiscovery.candidates.slice(0, 6).map((c) => ({
+      label: c.label,
+      ctaClass: c.ctaClass,
+      isExternal: c.isExternal,
+      score: c.score,
+    })),
     stepFingerprint: String(scan?.stepInfo?.stepFingerprint || '').slice(0, 150),
   };
 
@@ -248,17 +314,215 @@ export function inspectAgentPageState({
     unsupportedNote: isUnsupported ? adapter.atsHints?.note || 'Unsupported platform.' : '',
     isUnsupported,
     captchaDetected,
+    otpRequired: otp.otpRequired,
+    otpReason: otp.reason,
     loginRequired: login.loginRequired,
     loginReason: login.reason,
+    jobUnavailable: unavailable.unavailable,
+    jobUnavailableReason: unavailable.reason,
+    loading: loadingState.loading,
+    loadingReason: loadingState.reason,
+    hasOpenModal: modalInfo.hasOpenModal,
+    isListingPage,
     hasApplicationForm,
     fieldCount: editableFields.length,
     applyEntryLabel: applyEntry?.label || null,
+    ctaCandidates: observation.ctaCandidates,
+    ctaAmbiguous: Boolean(ctaDiscovery.ambiguous),
     controls,
     isFinalReviewStep,
     validation,
     observation,
     scan,
   };
+}
+
+/**
+ * Discovers job cards on a listing/search page strictly read-only.
+ */
+export function discoverListingState({
+  doc = globalThis.document,
+  win = globalThis.window,
+  url = globalThis.location?.href || '',
+} = {}) {
+  const isListing = isListingPageForAgent({ doc, win, url });
+  const cards = discoverJobCardsOnPage({ doc, win, url }).map((c) => ({
+    title: c.title,
+    company: c.company,
+    location: c.location,
+    experienceRequirement: c.experienceRequirement,
+    url: c.url,
+    listingId: c.listingId,
+    descriptionExcerpt: c.descriptionExcerpt,
+  }));
+  return {
+    ok: true,
+    isListingPage: isListing,
+    cards,
+    url,
+  };
+}
+
+/**
+ * Opens the verified job card matching `targetJob` on a listing page.
+ */
+export function openJobCardOnPage({
+  doc = globalThis.document,
+  win = globalThis.window,
+  url = globalThis.location?.href || '',
+  targetJob = {},
+  preferredTitle = '',
+  preferredListingId = '',
+} = {}) {
+  const unavailable = detectJobUnavailableOnPage(doc, win);
+  if (unavailable.unavailable) {
+    return { ok: false, reason: 'job_unavailable', message: unavailable.reason };
+  }
+  const captchaDetected = detectCaptchaOnPage(doc, win);
+  if (captchaDetected) {
+    return { ok: false, reason: 'captcha', message: 'Complete CAPTCHA verification manually.' };
+  }
+  return openMatchingJobCard({ doc, win, url, targetJob, preferredTitle, preferredListingId });
+}
+
+/**
+ * Runs a targeted CTA discovery strategy (0..8) without clicking anything.
+ */
+export function discoverCtaForStrategy({
+  doc = globalThis.document,
+  win = globalThis.window,
+  url = globalThis.location?.href || '',
+  strategyIndex = 0,
+  targetJob = null,
+  inActiveWorkflow = false,
+  visitedSignatures = [],
+} = {}) {
+  const state = inspectAgentPageState({ doc, win, url, targetJob });
+  if (state.jobUnavailable) {
+    return { ok: false, reason: 'job_unavailable', message: state.jobUnavailableReason, state };
+  }
+  if (state.captchaDetected) {
+    return { ok: false, reason: 'captcha', message: 'CAPTCHA detected on page.', state };
+  }
+  if (state.otpRequired) {
+    return { ok: false, reason: 'otp', message: state.otpReason, state };
+  }
+  if (state.loginRequired) {
+    return { ok: false, reason: 'login', message: state.loginReason, state };
+  }
+  if (state.hasApplicationForm) {
+    return { ok: true, found: false, formAlreadyVisible: true, strategyName: 'form_open', state };
+  }
+
+  const res = discoverApplicationCtas({
+    doc,
+    win,
+    url,
+    strategyIndex,
+    targetJob,
+    hasApplicationForm: false,
+    inActiveWorkflow,
+    visitedSignatures,
+  });
+
+  return {
+    ok: true,
+    found: Boolean(res.best),
+    strategyIndex: res.strategyIndex,
+    strategyName: res.strategyName || DISCOVERY_STRATEGIES[0],
+    ambiguous: res.ambiguous,
+    best: res.best
+      ? {
+          label: res.best.label,
+          ctaClass: res.best.ctaClass,
+          href: res.best.href,
+          isExternal: res.best.isExternal,
+          opensNewTab: res.best.opensNewTab,
+          signature: res.best.signature,
+          score: res.best.score,
+          jobMatched: res.best.jobMatched,
+        }
+      : null,
+    candidates: res.candidates.map((c) => ({
+      label: c.label,
+      ctaClass: c.ctaClass,
+      href: c.href,
+      isExternal: c.isExternal,
+      opensNewTab: c.opensNewTab,
+      signature: c.signature,
+      score: c.score,
+      jobMatched: c.jobMatched,
+    })),
+    loading: state.loading,
+    isListingPage: state.isListingPage,
+    hasOpenModal: state.hasOpenModal,
+    state,
+  };
+}
+
+/**
+ * Clicks a classified CTA safely after verifying context, destination, and duplicate guard.
+ */
+export function clickClassifiedCtaOnPage({
+  doc = globalThis.document,
+  win = globalThis.window,
+  url = globalThis.location?.href || '',
+  strategyIndex = 8,
+  preferredLabel = '',
+  preferredSignature = '',
+  targetJob = null,
+  inActiveWorkflow = false,
+  visitedSignatures = [],
+} = {}) {
+  const state = inspectAgentPageState({ doc, win, url, targetJob });
+  if (state.isUnsupported) {
+    return { ok: false, reason: 'unsupported', message: state.unsupportedNote };
+  }
+  if (state.jobUnavailable) {
+    return { ok: false, reason: 'job_unavailable', message: state.jobUnavailableReason };
+  }
+  if (state.captchaDetected) {
+    return { ok: false, reason: 'captcha', message: 'Complete CAPTCHA verification manually.' };
+  }
+  if (state.otpRequired) {
+    return { ok: false, reason: 'otp', message: state.otpReason };
+  }
+  if (state.loginRequired) {
+    return { ok: false, reason: 'login', message: state.loginReason };
+  }
+
+  const res = discoverApplicationCtas({
+    doc,
+    win,
+    url,
+    strategyIndex,
+    targetJob,
+    hasApplicationForm: state.hasApplicationForm,
+    inActiveWorkflow,
+    visitedSignatures,
+  });
+
+  let chosen = null;
+  if (preferredSignature) {
+    chosen = res.candidates.find((c) => c.signature === preferredSignature) || null;
+  }
+  if (!chosen && preferredLabel) {
+    const targetLower = String(preferredLabel).trim().toLowerCase();
+    chosen = res.candidates.find((c) => c.label.toLowerCase() === targetLower) || null;
+  }
+  if (!chosen) {
+    chosen = res.best;
+  }
+  if (!chosen) {
+    return {
+      ok: false,
+      reason: 'not_found',
+      strategyName: res.strategyName,
+      message: 'No matching safe application CTA found on this page.',
+    };
+  }
+
+  return clickDiscoveredCta(chosen, { currentUrl: url, inActiveWorkflow });
 }
 
 /**

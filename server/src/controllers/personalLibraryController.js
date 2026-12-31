@@ -29,10 +29,22 @@ export async function handleCreateQuestion(req, res, next) {
   }
 }
 
+function getAuthEmail(req) {
+  return String(
+    req?.auth?.email ||
+      req?.auth?.user?.email ||
+      req?.auth?.publicUser?.email ||
+      ''
+  )
+    .trim()
+    .toLowerCase();
+}
+
 export async function handleListQuestions(req, res, next) {
   try {
     const result = await listPersonalQuestions({
       userId: req.auth.userId,
+      userEmail: getAuthEmail(req),
       q: String(req.query?.q || '').trim().slice(0, 120),
       category: String(req.query?.category || '').trim().slice(0, 80),
       page: Number(req.query?.page) || 1,
@@ -98,6 +110,7 @@ export async function handleListAnswers(req, res, next) {
   try {
     const result = await listPersonalAnswers({
       userId: req.auth.userId,
+      userEmail: getAuthEmail(req),
       q: String(req.query?.q || '').trim().slice(0, 120),
       category: String(req.query?.category || '').trim().slice(0, 80),
       answerType: String(req.query?.answerType || '').trim().slice(0, 40),
@@ -203,6 +216,7 @@ export async function handleGetSnapshot(req, res, next) {
   try {
     const snapshot = await getPersonalLibrarySnapshot({
       userId: req.auth.userId,
+      userEmail: getAuthEmail(req),
     });
     res.status(200).json({ ok: true, ...snapshot });
   } catch (error) {
@@ -214,7 +228,7 @@ export async function handleSeedInitialLibrary(req, res, next) {
   try {
     const result = await seedInitialPersonalLibrary({
       userId: req.auth.userId,
-      userEmail: req.auth.email || '',
+      userEmail: getAuthEmail(req),
     });
     res.status(200).json(result);
   } catch (error) {

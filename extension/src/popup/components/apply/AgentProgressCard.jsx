@@ -2,23 +2,35 @@ import { useState } from 'react';
 import { AGENT_STAGES } from '../../../../../shared/constants.js';
 
 const STAGE_LABEL = {
-  [AGENT_STAGES.SEARCHING_JOBS]: 'Searching jobs',
-  [AGENT_STAGES.OPENING_JOB]: 'Opening job page',
-  [AGENT_STAGES.ANALYSING_JOB]: 'Analysing job description',
+  [AGENT_STAGES.SEARCHING_JOBS]: 'Finding job listings',
+  [AGENT_STAGES.LISTING_DETECTED]: 'Finding job listings',
+  [AGENT_STAGES.SELECTING_JOB]: 'Selecting relevant job',
+  [AGENT_STAGES.OPENING_JOB]: 'Opening job details',
+  [AGENT_STAGES.OPENING_JOB_DETAILS]: 'Opening job details',
+  [AGENT_STAGES.ANALYSING_JOB]: 'Inspecting job requirements',
+  [AGENT_STAGES.INSPECTING_REQUIREMENTS]: 'Inspecting job requirements',
   [AGENT_STAGES.CHECKING_LOGIN]: 'Checking page',
   [AGENT_STAGES.REASONING]: 'Analysing next step',
-  [AGENT_STAGES.WAITING_FOR_LOGIN]: 'Sign-in required',
-  [AGENT_STAGES.WAITING_FOR_CAPTCHA]: 'Verification required',
+  [AGENT_STAGES.SEARCHING_CTA]: 'Searching for application CTA',
+  [AGENT_STAGES.MONITORING_PAGE]: 'Monitoring page changes',
+  [AGENT_STAGES.OPENING_PORTAL]: 'Opening application portal',
+  [AGENT_STAGES.FORM_DETECTED]: 'Application form detected',
+  [AGENT_STAGES.WAITING_FOR_LOGIN]: 'Waiting for login',
+  [AGENT_STAGES.WAITING_FOR_OTP]: 'Waiting for OTP',
+  [AGENT_STAGES.WAITING_FOR_CAPTCHA]: 'Waiting for CAPTCHA',
+  [AGENT_STAGES.WAITING_FOR_PAGE_LOAD]: 'Waiting for page loading',
   [AGENT_STAGES.WAITING_FOR_USER_INFO]: 'Waiting for user info',
-  [AGENT_STAGES.FINDING_FORM]: 'Finding application form',
-  [AGENT_STAGES.FILLING_DETAILS]: 'Filling details',
+  [AGENT_STAGES.FINDING_FORM]: 'Searching for application CTA',
+  [AGENT_STAGES.FILLING_DETAILS]: 'Filling application',
   [AGENT_STAGES.UPLOADING_RESUME]: 'Uploading resume',
   [AGENT_STAGES.ANSWERING_QUESTIONS]: 'Completing application questions',
   [AGENT_STAGES.NEXT_STEP]: 'Processing next step',
   [AGENT_STAGES.VERIFYING]: 'Verifying application',
-  [AGENT_STAGES.READY_FOR_REVIEW]: 'Awaiting user submission',
-  [AGENT_STAGES.AWAITING_USER_SUBMISSION]: 'Awaiting user submission',
+  [AGENT_STAGES.READY_FOR_REVIEW]: 'Ready for final review',
+  [AGENT_STAGES.AWAITING_USER_SUBMISSION]: 'Ready for final review',
   [AGENT_STAGES.SUBMITTED]: 'Submission confirmed',
+  [AGENT_STAGES.JOB_UNAVAILABLE]: 'Job unavailable',
+  [AGENT_STAGES.APPLICATION_BLOCKED]: 'Application blocked',
   [AGENT_STAGES.PAUSED]: 'Paused',
   [AGENT_STAGES.STOPPED]: 'Stopped',
   [AGENT_STAGES.UNSUPPORTED]: 'Manual handoff',
@@ -27,10 +39,19 @@ const STAGE_LABEL = {
 
 const ACTIVE_STAGES = new Set([
   AGENT_STAGES.SEARCHING_JOBS,
+  AGENT_STAGES.LISTING_DETECTED,
+  AGENT_STAGES.SELECTING_JOB,
   AGENT_STAGES.OPENING_JOB,
+  AGENT_STAGES.OPENING_JOB_DETAILS,
   AGENT_STAGES.ANALYSING_JOB,
+  AGENT_STAGES.INSPECTING_REQUIREMENTS,
   AGENT_STAGES.CHECKING_LOGIN,
   AGENT_STAGES.REASONING,
+  AGENT_STAGES.SEARCHING_CTA,
+  AGENT_STAGES.MONITORING_PAGE,
+  AGENT_STAGES.OPENING_PORTAL,
+  AGENT_STAGES.FORM_DETECTED,
+  AGENT_STAGES.WAITING_FOR_PAGE_LOAD,
   AGENT_STAGES.FINDING_FORM,
   AGENT_STAGES.FILLING_DETAILS,
   AGENT_STAGES.UPLOADING_RESUME,
@@ -41,6 +62,7 @@ const ACTIVE_STAGES = new Set([
 
 const RESUMABLE_STAGES = new Set([
   AGENT_STAGES.WAITING_FOR_LOGIN,
+  AGENT_STAGES.WAITING_FOR_OTP,
   AGENT_STAGES.WAITING_FOR_CAPTCHA,
   AGENT_STAGES.WAITING_FOR_USER_INFO,
   AGENT_STAGES.PAUSED,
@@ -69,10 +91,21 @@ export default function AgentProgressCard({
     stage === AGENT_STAGES.AWAITING_USER_SUBMISSION;
   const isBlocked =
     stage === AGENT_STAGES.WAITING_FOR_LOGIN ||
+    stage === AGENT_STAGES.WAITING_FOR_OTP ||
     stage === AGENT_STAGES.WAITING_FOR_CAPTCHA ||
     stage === AGENT_STAGES.WAITING_FOR_USER_INFO ||
+    stage === AGENT_STAGES.JOB_UNAVAILABLE ||
+    stage === AGENT_STAGES.APPLICATION_BLOCKED ||
     stage === AGENT_STAGES.UNSUPPORTED ||
     stage === AGENT_STAGES.ERROR;
+
+  const ctaRetry = session.ctaRetry || session.recovery?.ctaRetry || null;
+  const retryBadgeText =
+    stage === AGENT_STAGES.SEARCHING_CTA && ctaRetry?.attempt > 0
+      ? `Attempt ${ctaRetry.attempt} of ${ctaRetry.maxAttempts || 9}`
+      : stage === AGENT_STAGES.MONITORING_PAGE
+        ? 'Monitoring page changes'
+        : null;
 
   const badgeTone = isSubmitted
     ? 'bg-emerald-100 text-emerald-900'
@@ -105,7 +138,7 @@ export default function AgentProgressCard({
               />
             )}
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeTone}`}>
-              {STAGE_LABEL[stage] || 'Working'}
+              {retryBadgeText || STAGE_LABEL[stage] || 'Working'}
             </span>
           </div>
           {jobLine && (
