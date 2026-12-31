@@ -31,7 +31,11 @@ import {
   checkSubmissionConfirmationOnTab,
   runAutonomousApplication,
 } from '../services/agentOrchestrator.js';
-import { runMultiPortalAutonomousApply, runPortalAutonomousWorker } from '../services/autonomousApplyRunner.js';
+import {
+  runListingPageMultiJobApply,
+  runMultiPortalAutonomousApply,
+  runPortalAutonomousWorker,
+} from '../services/autonomousApplyRunner.js';
 import { invalidatePersonalLibraryCache } from '../services/personalLibraryClient.js';
 import { getPreferences } from '../services/preferences.js';
 import { canAutoFillAiAnswers } from '../popup/utils/fillWorkflow.js';
@@ -46,12 +50,14 @@ import { findPortalById, getAllPortals } from '../services/portalRegistry.js';
 import { deriveSearchFromProfile } from '../services/browserDiscoveryAgent.js';
 import {
   attachChildTabToTask,
+  deleteTask,
   findActiveTaskForTab,
   getTask,
   isTaskLocked,
   listTasks,
   pauseTask,
   recoverInterruptedTasks,
+  removeInactiveTasks,
   stopAllTasks,
   stopTask,
   upsertTask,
@@ -623,10 +629,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.', tasks: [] });
           return;
         }
+        const activeOnly = message?.activeOnly !== false;
+        if (activeOnly) {
+          // Prune stale completed/stopped/submitted entries from active Tasks list
+          // (confirmed Applied Jobs history is stored separately and untouched).
+          await removeInactiveTasks({ userId, workflow: TASK_WORKFLOWS.AUTO_APPLY });
+        }
         const tasks = await listTasks({
           userId,
           workflow: TASK_WORKFLOWS.AUTO_APPLY,
           status: message.status || '',
+          activeOnly,
         });
         sendResponse({ ok: true, tasks });
       })
@@ -684,7 +697,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           return;
         }
         const portalIds = Array.isArray(message.selectedPortalIds) ? message.selectedPortalIds : [];
-        if (portalIds.length === 0 && !message.job?.url) {
+        if (portalIds.length === 0 && !message.job?.url && !Number.isInteger(message.listingTabId)) {
           sendResponse({ ok: false, error: 'Select at least one portal.' });
           return;
         }
@@ -701,6 +714,24 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         const resume = resumeRes?.ok ? resumeRes.data?.resume || null : null;
         const effectiveAllowAi = Boolean(message.allowAiAnswers) && canAutoFillAiAnswers(prefs);
 
+        // Multi-job start from an existing listing tab: extract ALL eligible cards and
+        // launch independent per-job background tabs with controlled concurrency (max 3).
+        if (Number.isInteger(message.listingTabId) && message.listingTabId > 0) {
+          sendResponse({ ok: true, started: true, multiJob: true });
+          runListingPageMultiJobApply({
+            userId,
+            listingTabId: message.listingTabId,
+            listingUrl: message.listingUrl || '',
+            applicationLimit: message.unlimited ? null : message.applicationLimit,
+            unlimited: Boolean(message.unlimited),
+            profile,
+            resume,
+            allowAiAnswers: effectiveAllowAi,
+            syncBackend: true,
+          }).catch(() => {});
+          return;
+        }
+
         if (message.job?.url && portalIds.length === 0) {
           const taskId = message.taskId || `auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
           sendResponse({ ok: true, taskId, started: true });
@@ -713,6 +744,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             resume,
             allowAiAnswers: effectiveAllowAi,
             syncBackend: true,
+            removeCompletedOnSubmit: true,
           }).catch(() => {});
           return;
         }
@@ -774,8 +806,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           userId,
           reason: message?.reason || 'Stopped by user.',
           syncBackend: true,
+          removeOnStop: true,
         });
         sendResponse({ ok: Boolean(task), task });
+      })
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.TASK_DELETE) {
+    getStoredSession()
+      .then(async (session) => {
+        const userId = session?.user?.id || session?.user?._id || '';
+        if (!userId) {
+          sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.' });
+          return;
+        }
+        const existing = await getTask(message?.taskId, { userId });
+        if (!existing || existing.workflow !== TASK_WORKFLOWS.AUTO_APPLY) {
+          sendResponse({ ok: false, error: 'Auto Apply task not found.' });
+          return;
+        }
+        const removed = await deleteTask(message.taskId, { userId });
+        sendResponse({ ok: removed });
       })
       .catch(() => sendResponse({ ok: false }));
     return true;
@@ -789,11 +842,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: false, status: 401, error: 'Please sign in to continue.' });
           return;
         }
-        // Strictly stop ONLY this user's Auto Apply tasks — NEVER Fill Application or Auto Email!
+        // Strictly stop & remove ONLY this user's Auto Apply tasks — NEVER Fill Application, Auto Email, or Applied Jobs!
         const res = await stopAllTasks({
           userId,
           workflow: TASK_WORKFLOWS.AUTO_APPLY,
           syncBackend: true,
+          removeOnStop: true,
         });
         sendResponse({ ok: true, stoppedCount: res.stoppedCount });
       })

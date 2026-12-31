@@ -40,6 +40,7 @@ import { loadPersonalLibrarySafe } from './personalLibraryClient.js';
 import {
   attachChildTabToTask,
   acquireTaskLock,
+  deleteTask,
   getTask,
   getTaskStopSignal,
   releaseTaskLock,
@@ -262,6 +263,7 @@ export async function runAutonomousApplication(
     job = {},
     existingSession = null,
     existingTabId = null,
+    originListingTabId = null,
     taskId = null,
     parentTaskId = null,
     mode = AUTO_APPLY_MODES.AUTONOMOUS,
@@ -271,6 +273,7 @@ export async function runAutonomousApplication(
     resume = null,
     allowAiAnswers = false,
     syncBackend = false,
+    removeCompletedOnSubmit = false,
     onProgress = () => {},
     shouldStop = () => false,
     getStopReason = () => AGENT_STAGES.STOPPED,
@@ -398,6 +401,29 @@ export async function runAutonomousApplication(
       },
       submissionEvidence: session.submissionEvidence,
     });
+    // Push monitoring progress strictly to THIS application's own browser tab
+    // (never to the original job listing tab or unrelated normal tabs).
+    const overlayTabId = Number.isInteger(session.tabId) && session.tabId > 0 ? session.tabId : null;
+    if (overlayTabId && overlayTabId !== originListingTabId && chromeApi?.tabs?.sendMessage) {
+      Promise.resolve()
+        .then(() =>
+          chromeApi.tabs.sendMessage(overlayTabId, {
+            type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE,
+            payload: {
+              taskId: resolvedTaskId,
+              stage: session.stage,
+              message: session.message || '',
+              jobTitle: session.job?.title || '',
+              company: session.job?.company || '',
+              jobUrl: session.currentUrl || session.job?.url || '',
+              filledCount: session.filledTotal || 0,
+              completedSteps: session.completedSteps || [],
+              submissionEvidence: session.submissionEvidence || null,
+            },
+          })
+        )
+        .catch(() => {});
+    }
     onProgress(session);
     return session;
   };
@@ -1415,13 +1441,17 @@ export async function runAutonomousApplication(
                 fillResults: allResults,
               })
             );
-            return emit({
+            const finalSession = await emit({
               stage: AGENT_STAGES.SUBMITTED,
               pauseReason: '',
               submissionEvidence: evidence,
               verificationStatus: 'verified',
               message: `Application confirmed: ${evidence.confirmationText}`,
             });
+            if (removeCompletedOnSubmit) {
+              await deleteTask(resolvedTaskId, { userId, chromeApi }).catch(() => {});
+            }
+            return finalSession;
           }
 
           // Uncertain outcome after clicking Submit: NEVER count as applied, NEVER retry clicking Submit!

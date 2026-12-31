@@ -30,6 +30,7 @@ import {
 import { findNavigationControl } from './multipage/stepDetector.js';
 import { waitForStepTransition } from './multipage/transitionWatcher.js';
 import { createProgressOverlay } from './ui/progressOverlay.js';
+import { createAgentTabProgressOverlay } from './ui/agentProgressOverlay.js';
 
 /**
  * Autofy Content Script — Phase 6 Detection, Phase 7 User-Approved Autofill,
@@ -54,6 +55,7 @@ import { createProgressOverlay } from './ui/progressOverlay.js';
   let observer = null;
   let ctaMutationObserver = null;
   let ctaWatchTimer = null;
+  let agentTabOverlay = null;
   let ctaWatchLastSignalAt = 0;
   let ctaWatchTaskId = '';
   let navListenersBound = false;
@@ -682,6 +684,33 @@ import { createProgressOverlay } from './ui/progressOverlay.js';
         url: globalThis.location?.href || '',
       });
       sendResponse({ ok: true, ...outcome });
+      return false;
+    }
+
+    if (type === EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE) {
+      if (!agentTabOverlay) {
+        agentTabOverlay = createAgentTabProgressOverlay({
+          doc: globalThis.document,
+          onStopTask: (stopTaskId) => {
+            try {
+              const p = chrome.runtime?.sendMessage?.({
+                type: EXTENSION_MESSAGES.TASK_STOP,
+                taskId: stopTaskId,
+                reason: 'Stopped from application tab.',
+              });
+              if (p && typeof p.catch === 'function') p.catch(() => {});
+            } catch {
+              // Ignore if service worker is waking up.
+            }
+          },
+        });
+      }
+      if (message?.hide) {
+        agentTabOverlay.hide();
+      } else {
+        agentTabOverlay.render(message?.payload || {});
+      }
+      sendResponse({ ok: true });
       return false;
     }
 

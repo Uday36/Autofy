@@ -20,6 +20,7 @@ import {
 import {
   acquireTaskLock,
   countConfirmedTaskSubmissions,
+  deleteTask,
   generateTaskId,
   getTaskStopSignal,
   listTasks,
@@ -326,6 +327,7 @@ export async function runPortalAutonomousWorker(
           userId,
           job,
           parentTaskId,
+          originListingTabId: searchTabId,
           mode: AUTO_APPLY_MODES.AUTONOMOUS,
           portalId: portal.id,
           portalName: portal.name,
@@ -333,6 +335,7 @@ export async function runPortalAutonomousWorker(
           resume,
           allowAiAnswers: Boolean(allowAiAnswers),
           syncBackend,
+          removeCompletedOnSubmit: true,
           shouldStop: () => Boolean(checkStop()),
           getStopReason: () =>
             checkStop() === 'paused' ? AGENT_STAGES.PAUSED : AGENT_STAGES.STOPPED,
@@ -481,27 +484,33 @@ export async function runMultiPortalAutonomousApply(
   });
 
   try {
-    const workerPromises = portals.map((portal) =>
-      runPortalAutonomousWorker(
-        {
-          parentTaskId,
-          portal,
-          userId,
-          query,
-          location,
-          applicationLimit: numericLimit,
-          unlimited: isUnlimited,
-          profile,
-          resume,
-          allowAiAnswers: Boolean(allowAiAnswers),
-          seenJobUrls,
-          sessionStartMs,
-          syncBackend,
-          existingPortalTask: childByPortalId.get(portal.id) || null,
-          slotAllocator,
-        },
-        deps
-      )
+    const sleepFn = deps.sleepFn || sleep;
+    const workerPromises = portals.map((portal, idx) =>
+      (async () => {
+        if (idx > 0) {
+          await sleepFn(idx * 250);
+        }
+        return runPortalAutonomousWorker(
+          {
+            parentTaskId,
+            portal,
+            userId,
+            query,
+            location,
+            applicationLimit: numericLimit,
+            unlimited: isUnlimited,
+            profile,
+            resume,
+            allowAiAnswers: Boolean(allowAiAnswers),
+            seenJobUrls,
+            sessionStartMs,
+            syncBackend,
+            existingPortalTask: childByPortalId.get(portal.id) || null,
+            slotAllocator,
+          },
+          deps
+        );
+      })()
     );
 
     const results = await Promise.all(workerPromises);
@@ -553,4 +562,129 @@ export async function runMultiPortalAutonomousApply(
   } finally {
     releaseTaskLock(parentTaskId);
   }
+}
+
+/**
+ * Discovers ALL eligible jobs on the user's current listing tab and launches
+ * independent per-job Auto Apply tasks with controlled concurrency (max 3).
+ * - Never closes or shows progress overlays on the original listing tab.
+ * - Closing the listing tab or side panel never stops spawned job tasks.
+ * - Filters non-job utility pages, duplicates, and already-submitted jobs.
+ */
+export async function runListingPageMultiJobApply(
+  {
+    userId,
+    listingTabId,
+    listingUrl = '',
+    applicationLimit = null,
+    unlimited = true,
+    profile = null,
+    resume = null,
+    allowAiAnswers = false,
+    syncBackend = false,
+  },
+  deps = {}
+) {
+  const chromeApi = getChromeApi(deps.chromeApi);
+  const runAppFn = deps.runApplication || runAutonomousApplication;
+  const sleepFn = deps.sleepFn || sleep;
+  const discoverFn =
+    deps.discoverListing ||
+    (async (tid) => {
+      const injected = await ensureContentScript(tid, { chromeApi });
+      if (!injected.ok) return { ok: false, cards: [] };
+      try {
+        return (
+          (await chromeApi.tabs.sendMessage(tid, {
+            type: EXTENSION_MESSAGES.AGENT_DISCOVER_LISTING,
+          })) || { ok: false, cards: [] }
+        );
+      } catch {
+        return { ok: false, cards: [] };
+      }
+    });
+
+  const discovered = await discoverFn(listingTabId);
+  const rawCards = Array.isArray(discovered?.cards) ? discovered.cards : [];
+  const seenKeys = new Set();
+  const eligible = [];
+  for (const card of rawCards) {
+    const url = card?.url || '';
+    if (!/^https?:\/\//i.test(url)) continue;
+    if (isNonJobUtilityUrlOrTitle({ url, title: card.title || '' })) continue;
+    const key = buildCanonicalJobKey({ url, company: card.company || '', title: card.title || '' });
+    if (seenKeys.has(key)) continue;
+    if (await hasAppliedToJob(userId, { url, company: card.company || '', title: card.title || '' }, { chromeApi })) {
+      continue;
+    }
+    seenKeys.add(key);
+    eligible.push({
+      id: card.listingId || url,
+      key,
+      title: card.title || '',
+      company: card.company || '',
+      location: card.location || '',
+      url,
+      descriptionExcerpt: card.descriptionExcerpt || '',
+    });
+  }
+
+  const isUnlimited = Boolean(unlimited) || applicationLimit === null || applicationLimit === '';
+  const maxJobs = isUnlimited
+    ? eligible.length
+    : Math.max(1, Math.min(eligible.length, Math.floor(Number(applicationLimit) || 10)));
+  const selected = eligible.slice(0, maxJobs);
+  if (selected.length === 0) {
+    return { ok: false, totalFound: rawCards.length, started: 0, error: 'No eligible job cards found on this listing page.' };
+  }
+
+  const batchTaskId = generateTaskId('listing_batch');
+  const queue = [...selected];
+  const results = [];
+  let active = 0;
+
+  const worker = async (workerIdx) => {
+    if (workerIdx > 0) await sleepFn(workerIdx * 250);
+    while (queue.length > 0) {
+      if (getTaskStopSignal(batchTaskId)) break;
+      const job = queue.shift();
+      if (!job) break;
+      active += 1;
+      try {
+        const res = await runAppFn({
+          userId,
+          job,
+          parentTaskId: batchTaskId,
+          originListingTabId: listingTabId,
+          mode: AUTO_APPLY_MODES.AUTONOMOUS,
+          profile,
+          resume,
+          allowAiAnswers: Boolean(allowAiAnswers),
+          syncBackend,
+          removeCompletedOnSubmit: true,
+          shouldStop: () => Boolean(getTaskStopSignal(batchTaskId)),
+        });
+        results.push(res);
+      } catch (err) {
+        results.push({ stage: AGENT_STAGES.ERROR, error: err?.message || 'Task error' });
+      } finally {
+        active -= 1;
+      }
+    }
+  };
+
+  const concurrency = Math.max(1, Math.min(MAX_GLOBAL_CONCURRENCY, selected.length));
+  await Promise.all(Array.from({ length: concurrency }, (_, i) => worker(i)));
+
+  // Cleanup any transient batch coordinator entry so active Tasks stays clean.
+  await deleteTask(batchTaskId, { userId, chromeApi }).catch(() => {});
+
+  return {
+    ok: true,
+    batchTaskId,
+    listingUrl,
+    totalFound: rawCards.length,
+    started: selected.length,
+    results,
+  };
 }

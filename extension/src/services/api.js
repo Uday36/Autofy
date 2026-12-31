@@ -17,6 +17,75 @@ const ACCESS_TOKEN_REFRESH_BUFFER_MS = 30 * 1000;
 // false refresh-token reuse detection on the backend.
 let inFlightRefreshPromise = null;
 
+// Deduplicates concurrent identical GET /api/jobs/discover requests.
+const inFlightDiscoverRequests = new Map();
+
+function parseRetryAfterHeaderSeconds(response) {
+  const raw = response?.headers?.get?.('retry-after');
+  if (!raw) return undefined;
+  const trimmed = String(raw).trim();
+  const asNum = Number(trimmed);
+  if (Number.isFinite(asNum) && asNum > 0) {
+    return Math.ceil(asNum);
+  }
+  const asDate = Date.parse(trimmed);
+  if (Number.isFinite(asDate)) {
+    const diffSec = Math.ceil((asDate - Date.now()) / 1000);
+    return diffSec > 0 ? diffSec : undefined;
+  }
+  return undefined;
+}
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Bounded retry with exponential backoff specifically for transient HTTP 429 responses
+ * on Auto Apply / Job Discovery calls, honoring server Retry-After instructions.
+ * Clearly names which service reached its rate limit when retries are exhausted.
+ */
+export async function requestWith429Retry(
+  makeCall,
+  {
+    serviceLabel = 'Autofy API',
+    maxRetries = 2,
+    baseDelayMs = 1000,
+    maxWaitMs = 15000,
+    sleepFn = defaultSleep,
+  } = {}
+) {
+  let lastResult = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    const result = await makeCall();
+    lastResult = result;
+    if (result?.ok || result?.status !== 429) {
+      return result;
+    }
+
+    const retryAfterSec = Number(result.retryAfterSeconds || 0);
+    // If server explicitly asks to wait longer than maxWaitMs, don't stall UI — surface immediately.
+    if (attempt === maxRetries || (retryAfterSec > 0 && retryAfterSec * 1000 > maxWaitMs)) {
+      const waitHint = retryAfterSec > 0 ? ` Retry in ~${retryAfterSec}s.` : ' Please try again shortly.';
+      const baseMsg = result.error || `${serviceLabel} rate limit reached.`;
+      return {
+        ...result,
+        service: result.service || serviceLabel,
+        error: baseMsg.toLowerCase().includes(serviceLabel.toLowerCase())
+          ? `${baseMsg}${waitHint}`
+          : `${serviceLabel}: ${baseMsg}${waitHint}`,
+      };
+    }
+
+    const backoffMs =
+      retryAfterSec > 0
+        ? Math.min(maxWaitMs, retryAfterSec * 1000)
+        : Math.min(maxWaitMs, baseDelayMs * Math.pow(2, attempt));
+    await sleepFn(backoffMs);
+  }
+  return lastResult;
+}
+
 async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -86,13 +155,15 @@ async function requestJson(path, { method = 'GET', body, accessToken, timeoutMs 
     }
 
     if (!response.ok) {
+      const headerRetryAfter = response.status === 429 ? parseRetryAfterHeaderSeconds(response) : undefined;
       return {
         ok: false,
         status: response.status,
         error: data?.error || `Request failed with HTTP ${response.status}.`,
         code: data?.code,
+        service: data?.service,
         retryable: response.status === 429 || isTransientGatewayStatus,
-        retryAfterSeconds: data?.retryAfterSeconds,
+        retryAfterSeconds: data?.retryAfterSeconds ?? headerRetryAfter,
       };
     }
 
@@ -770,10 +841,23 @@ export function discoverJobs({
   if (tab) params.set('tab', tab);
   if (page > 1) params.set('page', String(page));
   params.set('limit', String(limit));
-  return authenticatedRequestJson(`${API_PATHS.JOB_DISCOVER}?${params.toString()}`, {
-    method: 'GET',
-    timeoutMs: 30000,
+  const queryPath = `${API_PATHS.JOB_DISCOVER}?${params.toString()}`;
+  const existing = inFlightDiscoverRequests.get(queryPath);
+  if (existing) {
+    return existing;
+  }
+  const reqPromise = requestWith429Retry(
+    () =>
+      authenticatedRequestJson(queryPath, {
+        method: 'GET',
+        timeoutMs: 30000,
+      }),
+    { serviceLabel: 'Job Discovery', maxRetries: 2, baseDelayMs: 1000 }
+  ).finally(() => {
+    inFlightDiscoverRequests.delete(queryPath);
   });
+  inFlightDiscoverRequests.set(queryPath, reqPromise);
+  return reqPromise;
 }
 
 export function fetchJobDetail(jobId) {
@@ -832,27 +916,39 @@ export function fetchJobSources() {
 }
 
 export function checkJobsAvailability(urls = []) {
-  return authenticatedRequestJson(API_PATHS.JOB_CHECK_AVAILABILITY, {
-    method: 'POST',
-    body: { urls },
-    timeoutMs: 25000,
-  });
+  return requestWith429Retry(
+    () =>
+      authenticatedRequestJson(API_PATHS.JOB_CHECK_AVAILABILITY, {
+        method: 'POST',
+        body: { urls },
+        timeoutMs: 25000,
+      }),
+    { serviceLabel: 'Job Discovery', maxRetries: 1, baseDelayMs: 1000 }
+  );
 }
 
 export function ingestBrowserJobs(jobs = []) {
-  return authenticatedRequestJson(API_PATHS.JOB_BROWSER_INGEST, {
-    method: 'POST',
-    body: { jobs },
-    timeoutMs: 25000,
-  });
+  return requestWith429Retry(
+    () =>
+      authenticatedRequestJson(API_PATHS.JOB_BROWSER_INGEST, {
+        method: 'POST',
+        body: { jobs },
+        timeoutMs: 25000,
+      }),
+    { serviceLabel: 'Job Discovery', maxRetries: 2, baseDelayMs: 1200 }
+  );
 }
 
 export function requestAgentDecision(payload) {
-  return authenticatedRequestJson(API_PATHS.AGENT_REASON, {
-    method: 'POST',
-    body: payload,
-    timeoutMs: AI_REQUEST_TIMEOUT_MS,
-  });
+  return requestWith429Retry(
+    () =>
+      authenticatedRequestJson(API_PATHS.AGENT_REASON, {
+        method: 'POST',
+        body: payload,
+        timeoutMs: AI_REQUEST_TIMEOUT_MS,
+      }),
+    { serviceLabel: 'Auto Apply AI Reasoning (Gemini)', maxRetries: 2, baseDelayMs: 1500 }
+  );
 }
 
 export function exportUserData() {
@@ -1012,26 +1108,38 @@ export function fetchBackendAutomationTasks({ workflow = '', status = '', limit 
   if (workflow) params.set('workflow', workflow);
   if (status) params.set('status', status);
   params.set('limit', String(limit));
-  return authenticatedRequestJson(`${API_PATHS.AGENT_TASKS}?${params.toString()}`, {
-    method: 'GET',
-    timeoutMs: 10000,
-  });
+  return requestWith429Retry(
+    () =>
+      authenticatedRequestJson(`${API_PATHS.AGENT_TASKS}?${params.toString()}`, {
+        method: 'GET',
+        timeoutMs: 10000,
+      }),
+    { serviceLabel: 'Auto Apply Task Sync', maxRetries: 1, baseDelayMs: 1200 }
+  );
 }
 
 export function upsertBackendAutomationTask(payload) {
-  return authenticatedRequestJson(API_PATHS.AGENT_TASKS, {
-    method: 'POST',
-    body: payload,
-    timeoutMs: 10000,
-  });
+  return requestWith429Retry(
+    () =>
+      authenticatedRequestJson(API_PATHS.AGENT_TASKS, {
+        method: 'POST',
+        body: payload,
+        timeoutMs: 10000,
+      }),
+    { serviceLabel: 'Auto Apply Task Sync', maxRetries: 1, baseDelayMs: 1500 }
+  );
 }
 
 export function patchAutomationTaskStatus(taskId, patch) {
-  return authenticatedRequestJson(`${API_PATHS.AGENT_TASKS}/${encodeURIComponent(taskId)}`, {
-    method: 'PATCH',
-    body: patch,
-    timeoutMs: 10000,
-  });
+  return requestWith429Retry(
+    () =>
+      authenticatedRequestJson(`${API_PATHS.AGENT_TASKS}/${encodeURIComponent(taskId)}`, {
+        method: 'PATCH',
+        body: patch,
+        timeoutMs: 10000,
+      }),
+    { serviceLabel: 'Auto Apply Task Sync', maxRetries: 1, baseDelayMs: 1500 }
+  );
 }
 
 export function stopAllBackendAutomationTasks() {
@@ -1043,16 +1151,24 @@ export function stopAllBackendAutomationTasks() {
 }
 
 export function fetchAppliedJobs({ limit = 100 } = {}) {
-  return authenticatedRequestJson(`${API_PATHS.APPLIED_JOBS}?limit=${encodeURIComponent(String(limit))}`, {
-    method: 'GET',
-    timeoutMs: 10000,
-  });
+  return requestWith429Retry(
+    () =>
+      authenticatedRequestJson(`${API_PATHS.APPLIED_JOBS}?limit=${encodeURIComponent(String(limit))}`, {
+        method: 'GET',
+        timeoutMs: 10000,
+      }),
+    { serviceLabel: 'Applied Jobs History', maxRetries: 1, baseDelayMs: 1200 }
+  );
 }
 
 export function recordAppliedJob(payload) {
-  return authenticatedRequestJson(API_PATHS.APPLIED_JOBS, {
-    method: 'POST',
-    body: payload,
-    timeoutMs: 10000,
-  });
+  return requestWith429Retry(
+    () =>
+      authenticatedRequestJson(API_PATHS.APPLIED_JOBS, {
+        method: 'POST',
+        body: payload,
+        timeoutMs: 10000,
+      }),
+    { serviceLabel: 'Applied Jobs History', maxRetries: 2, baseDelayMs: 1200 }
+  );
 }

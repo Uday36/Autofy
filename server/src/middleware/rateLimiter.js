@@ -1,13 +1,39 @@
 import rateLimit from 'express-rate-limit';
 
+function userOrIpKey(req) {
+  if (req.auth?.userId) {
+    return `user:${req.auth.userId}`;
+  }
+  return `ip:${req.ip || 'unknown'}`;
+}
+
+function createRateLimitHandler(errorMessage, code, service) {
+  return (req, res) => {
+    const resetMs = req.rateLimit?.resetTime ? new Date(req.rateLimit.resetTime).getTime() : 0;
+    const retryAfterSeconds = resetMs
+      ? Math.max(1, Math.ceil((resetMs - Date.now()) / 1000))
+      : 60;
+    res.set('Retry-After', String(retryAfterSeconds));
+    return res.status(429).json({
+      error: errorMessage,
+      code,
+      service,
+      retryAfterSeconds,
+    });
+  };
+}
+
 export const apiRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 100,
+  limit: 600,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  message: {
-    error: 'Too many requests. Please try again later.',
-  },
+  keyGenerator: userOrIpKey,
+  handler: createRateLimitHandler(
+    'Too many requests to Autofy API. Please wait a moment and try again.',
+    'API_RATE_LIMITED',
+    'autofy_api'
+  ),
 });
 
 export const authGeneralLimiter = rateLimit({
@@ -129,6 +155,45 @@ export const applicationAnswerLimiter = rateLimit({
   message: {
     error: 'Too many AI answer requests. Please wait a few minutes and try again.',
   },
+});
+
+export const jobDiscoveryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 120,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: userOrIpKey,
+  handler: createRateLimitHandler(
+    'Job Discovery rate limit reached. Please wait a moment and try again.',
+    'JOB_DISCOVERY_RATE_LIMITED',
+    'job_discovery'
+  ),
+});
+
+export const agentTaskLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: userOrIpKey,
+  handler: createRateLimitHandler(
+    'Auto Apply task sync rate limit reached. Pausing sync briefly.',
+    'AUTO_APPLY_TASK_RATE_LIMITED',
+    'auto_apply_tasks'
+  ),
+});
+
+export const agentReasonLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 45,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: userOrIpKey,
+  handler: createRateLimitHandler(
+    'Auto Apply AI reasoning rate limit reached. Please wait a moment and try again.',
+    'AI_REASON_RATE_LIMITED',
+    'auto_apply_ai_reasoning'
+  ),
 });
 
 export const accountActionLimiter = rateLimit({

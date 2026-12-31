@@ -359,11 +359,16 @@ export default function AutoApplyScreen({
     refreshTasks();
   };
 
+  const handleDeleteTask = async (taskId) => {
+    await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_DELETE, taskId, userId }).catch(() => {});
+    refreshTasks();
+  };
+
   const handleStopAllTasks = async () => {
     stopReasonRef.current = AGENT_STAGES.STOPPED;
     stopFlagRef.current = true;
     await chrome.runtime?.sendMessage?.({ type: EXTENSION_MESSAGES.TASK_STOP_ALL, userId }).catch(() => {});
-    setInfoMessage('Stopped all active Auto Apply tasks. Task history is preserved.');
+    setInfoMessage('Stopped and cleared active Auto Apply tasks. Applied Jobs history is preserved.');
     refreshTasks();
   };
 
@@ -1032,6 +1037,7 @@ export default function AutoApplyScreen({
           onPauseTask={handlePauseTask}
           onResumeTask={handleResumeTask}
           onStopTask={handleStopTask}
+          onDeleteTask={handleDeleteTask}
           onStopAll={handleStopAllTasks}
           onCheckSubmission={handleCheckSubmission}
           onFocusTab={handleFocusTaskTab}

@@ -22,6 +22,21 @@ const pauseRequests = new Set();
 const stopRequests = new Set();
 const activeTaskLocks = new Set();
 
+// Coalesce & deduplicate background task sync POSTs to prevent HTTP 429 burst storms.
+const TASK_SYNC_DEBOUNCE_MS = 1200;
+const pendingTaskSyncs = new Map(); // taskId -> { payload, signature, timer }
+const lastSyncedSignatures = new Map(); // taskId -> signature
+let nextAllowedTaskSyncAtMs = 0;
+
+export function __resetTaskSyncStateForTests() {
+  for (const entry of pendingTaskSyncs.values()) {
+    if (entry.timer) clearTimeout(entry.timer);
+  }
+  pendingTaskSyncs.clear();
+  lastSyncedSignatures.clear();
+  nextAllowedTaskSyncAtMs = 0;
+}
+
 function withWriteLock(fn) {
   const next = writeLockChain.then(fn, fn);
   writeLockChain = next.catch(() => {});
@@ -160,9 +175,64 @@ function safeSyncTaskToBackend(task, { syncBackend = false } = {}) {
         }
       : {}),
   };
-  Promise.resolve()
-    .then(() => upsertBackendAutomationTask(payload))
-    .catch(() => {});
+  const signature = JSON.stringify({
+    status: payload.status,
+    stage: payload.stage,
+    stageMessage: payload.stageMessage,
+    current: payload.progress.current,
+    filledCount: payload.progress.filledCount,
+    submittedCount: payload.progress.submittedCount,
+    confirmed: Boolean(payload.submissionEvidence?.confirmed),
+    url: payload.jobContext.url,
+  });
+
+  const isCritical =
+    Boolean(payload.submissionEvidence?.confirmed) ||
+    payload.status === TASK_STATUSES.SUBMITTED ||
+    payload.status === TASK_STATUSES.FAILED ||
+    payload.status === TASK_STATUSES.STOPPED ||
+    payload.status === TASK_STATUSES.PAUSED ||
+    payload.status === TASK_STATUSES.COMPLETED;
+
+  // Skip identical unchanged payloads unless a previous sync never landed.
+  if (!isCritical && lastSyncedSignatures.get(payload.taskId) === signature) {
+    return;
+  }
+
+  const flushTaskSync = (taskId) => {
+    const entry = pendingTaskSyncs.get(taskId);
+    if (!entry) return;
+    pendingTaskSyncs.delete(taskId);
+    if (entry.timer) clearTimeout(entry.timer);
+    if (Date.now() < nextAllowedTaskSyncAtMs) {
+      return;
+    }
+    lastSyncedSignatures.set(taskId, entry.signature);
+    Promise.resolve()
+      .then(() => upsertBackendAutomationTask(entry.payload))
+      .then((res) => {
+        if (res && !res.ok && res.status === 429) {
+          const waitSec = Math.min(60, Math.max(5, Number(res.retryAfterSeconds) || 15));
+          nextAllowedTaskSyncAtMs = Date.now() + waitSec * 1000;
+          lastSyncedSignatures.delete(taskId);
+        }
+      })
+      .catch(() => {
+        lastSyncedSignatures.delete(taskId);
+      });
+  };
+
+  const prev = pendingTaskSyncs.get(payload.taskId);
+  if (prev?.timer) clearTimeout(prev.timer);
+
+  const timer = isCritical
+    ? null
+    : setTimeout(() => flushTaskSync(payload.taskId), TASK_SYNC_DEBOUNCE_MS);
+  pendingTaskSyncs.set(payload.taskId, { payload, signature, timer });
+
+  if (isCritical) {
+    flushTaskSync(payload.taskId);
+  }
 }
 
 export function createTaskRecord({
@@ -305,8 +375,16 @@ export async function getTask(taskId, { userId = '', chromeApi = getChromeApi() 
   return task;
 }
 
+export function isActiveTaskStatus(status = '') {
+  return (
+    status === TASK_STATUSES.RUNNING ||
+    status === TASK_STATUSES.WAITING ||
+    status === TASK_STATUSES.PAUSED
+  );
+}
+
 export async function listTasks(
-  { userId = '', workflow = '', status = '', tabId = null } = {},
+  { userId = '', workflow = '', status = '', tabId = null, activeOnly = false } = {},
   { chromeApi = getChromeApi() } = {}
 ) {
   const all = await readAllTasks(chromeApi);
@@ -316,9 +394,72 @@ export async function listTasks(
   }
   if (workflow) items = items.filter((t) => t.workflow === workflow);
   if (status) items = items.filter((t) => t.status === status);
+  if (activeOnly) items = items.filter((t) => isActiveTaskStatus(t.status));
   if (Number.isInteger(tabId)) items = items.filter((t) => t.tabId === tabId);
   items.sort((a, b) => Number(b.updatedAtMs || 0) - Number(a.updatedAtMs || 0));
   return items;
+}
+
+/**
+ * Deletes a single task immediately from active task storage (scoped to userId).
+ * NEVER deletes confirmed Applied Jobs records.
+ */
+export async function deleteTask(
+  taskId,
+  { userId = '', chromeApi = getChromeApi() } = {}
+) {
+  if (!taskId) return false;
+  const removed = await withWriteLock(async () => {
+    const all = await readAllTasks(chromeApi);
+    const existing = all[taskId];
+    if (!existing) return false;
+    if (userId && existing.userId && existing.userId !== String(userId)) {
+      return false;
+    }
+    delete all[taskId];
+    const pending = pendingTaskSyncs.get(taskId);
+    if (pending?.timer) clearTimeout(pending.timer);
+    pendingTaskSyncs.delete(taskId);
+    lastSyncedSignatures.delete(taskId);
+    await writeAllTasks(all, chromeApi);
+    return true;
+  });
+  if (removed) {
+    clearTaskRetryAlarm(taskId, { chromeApi }).catch(() => {});
+    broadcastTaskUpdated(null, chromeApi);
+  }
+  return removed;
+}
+
+/**
+ * Removes completed, stopped, submitted, and stale failed tasks from active storage
+ * without affecting Applied Jobs history or other users' tasks.
+ */
+export async function removeInactiveTasks({
+  userId = '',
+  workflow = '',
+  chromeApi = getChromeApi(),
+} = {}) {
+  const removedCount = await withWriteLock(async () => {
+    const all = await readAllTasks(chromeApi);
+    let count = 0;
+    for (const [id, task] of Object.entries(all)) {
+      if (userId && task.userId && task.userId !== String(userId)) continue;
+      if (workflow && task.workflow !== workflow) continue;
+      if (!isActiveTaskStatus(task.status)) {
+        delete all[id];
+        count += 1;
+      }
+    }
+    if (count > 0) {
+      await writeAllTasks(all, chromeApi);
+    }
+    return count;
+  });
+  if (removedCount > 0) {
+    broadcastTaskUpdated(null, chromeApi);
+  }
+  return { removedCount };
 }
 
 export async function findActiveTaskForTab(tabId, { chromeApi = getChromeApi() } = {}) {
@@ -472,13 +613,22 @@ export async function pauseTask(
 
 export async function stopTask(
   taskId,
-  { userId = '', reason = 'Stopped by user.', chromeApi = getChromeApi(), syncBackend = false } = {}
+  {
+    userId = '',
+    reason = 'Stopped by user.',
+    chromeApi = getChromeApi(),
+    syncBackend = false,
+    removeOnStop = false,
+  } = {}
 ) {
   const existing = await getTask(taskId, { userId, chromeApi });
   if (!existing) return null;
   requestTaskStopSignal(taskId);
   await clearTaskRetryAlarm(taskId, { chromeApi });
   if (existing.status === TASK_STATUSES.SUBMITTED) {
+    if (removeOnStop) {
+      await deleteTask(taskId, { userId, chromeApi });
+    }
     return existing;
   }
   const updated = await upsertTask(
@@ -502,18 +652,23 @@ export async function stopTask(
       )
       .catch(() => {});
   }
+  if (removeOnStop) {
+    await deleteTask(taskId, { userId, chromeApi });
+  }
   return updated;
 }
 
 /**
- * Stops ALL active/waiting/paused tasks across every workflow without deleting
- * historical records (submitted, completed, failed, stopped).
+ * Stops ALL active/waiting/paused tasks for the scoped user/workflow.
+ * When `removeOnStop` is true (UI Stop All), immediately removes stopped entries
+ * from the active Tasks registry while preserving Applied Jobs history.
  */
 export async function stopAllTasks({
   userId = '',
   workflow = '',
   chromeApi = getChromeApi(),
   syncBackend = false,
+  removeOnStop = false,
 } = {}) {
   const stoppedCount = await withWriteLock(async () => {
     const all = await readAllTasks(chromeApi);
@@ -521,26 +676,28 @@ export async function stopAllTasks({
     const nowIso = new Date(nowMs).toISOString();
     let count = 0;
 
-    for (const task of Object.values(all)) {
+    for (const [id, task] of Object.entries(all)) {
       if (userId && task.userId !== String(userId)) continue;
       if (workflow && task.workflow !== workflow) continue;
-      if (
-        task.status === TASK_STATUSES.RUNNING ||
-        task.status === TASK_STATUSES.WAITING ||
-        task.status === TASK_STATUSES.PAUSED
-      ) {
+      if (isActiveTaskStatus(task.status)) {
         requestTaskStopSignal(task.taskId);
-        task.status = TASK_STATUSES.STOPPED;
-        task.stage = 'stopped';
-        task.message = 'Stopped by user (Stop All).';
-        task.pauseReason = '';
-        if (task.recovery?.ctaRetry) {
-          task.recovery.ctaRetry = { ...task.recovery.ctaRetry, phase: 'stopped', nextCheckAtMs: null };
-        }
-        task.updatedAtMs = nowMs;
-        task.updatedAt = nowIso;
         clearTaskRetryAlarm(task.taskId, { chromeApi }).catch(() => {});
+        if (removeOnStop) {
+          delete all[id];
+        } else {
+          task.status = TASK_STATUSES.STOPPED;
+          task.stage = 'stopped';
+          task.message = 'Stopped by user (Stop All).';
+          task.pauseReason = '';
+          if (task.recovery?.ctaRetry) {
+            task.recovery.ctaRetry = { ...task.recovery.ctaRetry, phase: 'stopped', nextCheckAtMs: null };
+          }
+          task.updatedAtMs = nowMs;
+          task.updatedAt = nowIso;
+        }
         count += 1;
+      } else if (removeOnStop) {
+        delete all[id];
       }
     }
 

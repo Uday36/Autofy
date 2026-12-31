@@ -43,6 +43,7 @@ export default function CentralActivityPanel({
   onPauseTask,
   onResumeTask,
   onStopTask,
+  onDeleteTask,
   onStopAll,
   onCheckSubmission,
   onFocusTab,
@@ -51,12 +52,14 @@ export default function CentralActivityPanel({
   const [confirmStopAll, setConfirmStopAll] = useState(false);
   const [confirmStopId, setConfirmStopId] = useState('');
 
-  const activeCount = tasks.filter(
+  // Show only active/waiting/paused Auto Apply tasks so stale completed/stopped tasks never pile up.
+  const visibleTasks = tasks.filter(
     (t) =>
       t.status === TASK_STATUSES.RUNNING ||
       t.status === TASK_STATUSES.WAITING ||
       t.status === TASK_STATUSES.PAUSED
-  ).length;
+  );
+  const activeCount = visibleTasks.length;
 
   return (
     <section
@@ -66,10 +69,10 @@ export default function CentralActivityPanel({
       <div className="flex items-center justify-between gap-2">
         <div>
           <h3 className="text-[12.5px] font-bold text-[#18221f]">
-            Auto Apply Tasks {tasks.length > 0 ? `(${tasks.length})` : ''}
+            Auto Apply Tasks {activeCount > 0 ? `(${activeCount})` : ''}
           </h3>
           <p className="text-[10.5px] text-[#5c6562]">
-            Independent Assisted & Autonomous Apply runs across tabs.
+            Active Auto Apply jobs running independently across tabs.
           </p>
         </div>
 
@@ -121,13 +124,13 @@ export default function CentralActivityPanel({
         </div>
       )}
 
-      {tasks.length === 0 ? (
+      {visibleTasks.length === 0 ? (
         <p className="rounded-[4px] bg-[#faf8f4] px-3 py-5 text-center text-[11px] text-[#5c6562]">
-          No active or recent tasks yet.
+          No active Auto Apply tasks. Confirmed submissions appear under Applied Jobs.
         </p>
       ) : (
         <ul className="max-h-[280px] space-y-2 overflow-y-auto pr-0.5">
-          {tasks.map((task) => {
+          {visibleTasks.map((task) => {
             const baseBadge = STATUS_BADGE[task.status] || STATUS_BADGE[TASK_STATUSES.PAUSED];
             const retryInfo = task.recovery?.ctaRetry;
             const customLabel =
@@ -237,6 +240,16 @@ export default function CentralActivityPanel({
                         className="rounded-[4px] border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 hover:bg-rose-100"
                       >
                         Stop
+                      </button>
+                    )}
+
+                    {onDeleteTask && !confirmingThis && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteTask(task.taskId)}
+                        className="rounded-[4px] border border-[#d8d1c4] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#5c6562] hover:bg-[#f6f2e9]"
+                      >
+                        Remove
                       </button>
                     )}
 
