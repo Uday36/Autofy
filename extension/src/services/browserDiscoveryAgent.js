@@ -24,11 +24,89 @@ function keyFor(userId) {
   return safe ? `${STORAGE_KEY_PREFIX}${safe}` : null;
 }
 
-export function deriveSearchFromProfile(profile = null, resume = null) {
-  const role =
-    profile?.experience?.[0]?.jobTitle ||
-    profile?.internships?.[0]?.jobTitle ||
-    '';
+const ROLE_VARIATION_MAP = Object.freeze([
+  {
+    re: /\b(?:react(?:\.?js)?|front[\s-]?end|ui)\b/i,
+    titles: [
+      'React Developer',
+      'Junior React Developer',
+      'Jr. React Developer',
+      'React.js Developer',
+      'Frontend Developer',
+      'Junior Frontend Developer',
+      'UI Developer',
+      'React Developer Intern',
+      'React Trainee',
+      'Associate Frontend Engineer',
+      'Senior React Developer',
+    ],
+  },
+  {
+    re: /\b(?:node(?:\.?js)?|express(?:\.?js)?|back[\s-]?end)\b/i,
+    titles: [
+      'Node.js Developer',
+      'Junior Node.js Developer',
+      'Backend Developer',
+      'Backend Engineer',
+      'Node.js Trainee',
+      'Associate Backend Developer',
+      'Express.js Developer',
+    ],
+  },
+  {
+    re: /\bjava\b(?!script)/i,
+    titles: [
+      'Java Developer',
+      'Junior Java Developer',
+      'Java Backend Developer',
+      'Java Software Engineer',
+      'Java Trainee',
+      'Associate Java Developer',
+    ],
+  },
+  {
+    re: /\b(?:full[\s-]?stack|mern|mean|software\s+(?:developer|engineer))\b/i,
+    titles: [
+      'Full Stack Developer',
+      'MERN Stack Developer',
+      'Software Developer',
+      'Software Engineer',
+      'Associate Software Engineer',
+      'Junior Software Developer',
+      'Software Engineer Intern',
+    ],
+  },
+]);
+
+/**
+ * Expands core technology and role signals into broad title variations
+ * (including Junior, Associate, Trainee, Intern, and Senior modifiers).
+ */
+export function expandRoleKeywords({ skills = [], roles = [], customKeywords = [] } = {}) {
+  const probe = [...roles, ...skills, ...customKeywords].join(' ');
+  const out = new Set();
+  for (const kw of customKeywords || []) {
+    const clean = String(kw || '').trim();
+    if (clean) out.add(clean);
+  }
+  for (const entry of ROLE_VARIATION_MAP) {
+    if (entry.re.test(probe)) {
+      for (const t of entry.titles) out.add(t);
+    }
+  }
+  if (out.size === 0) {
+    for (const t of ['Software Developer', 'Software Engineer', 'Full Stack Developer', 'Junior Software Developer']) {
+      out.add(t);
+    }
+  }
+  return Array.from(out).slice(0, 40);
+}
+
+export function deriveSearchFromProfile(profile = null, resume = null, { globalSearch = true, customKeywords = [] } = {}) {
+  const roles = [
+    profile?.experience?.[0]?.jobTitle || '',
+    profile?.internships?.[0]?.jobTitle || '',
+  ].filter(Boolean);
   const skills = [];
   for (const cat of SKILL_CATEGORIES) {
     for (const s of profile?.skills?.[cat] || []) {
@@ -40,13 +118,15 @@ export function deriveSearchFromProfile(profile = null, resume = null) {
     const clean = String(s || '').trim();
     if (clean && !skills.includes(clean)) skills.push(clean);
   }
-  const query = String(role || skills.slice(0, 2).join(' ') || 'software developer').trim();
-  const location = String(
-    profile?.personal?.city || profile?.personal?.location || 'India'
-  )
-    .split(',')[0]
-    .trim() || 'India';
-  return { query, location };
+  const roleVariations = expandRoleKeywords({ skills, roles, customKeywords });
+  const query = String(roles[0] || skills.slice(0, 2).join(' ') || roleVariations[0] || 'software developer').trim();
+  // Default to global/worldwide search when enabled (never restrict to India only).
+  const location = globalSearch
+    ? 'Worldwide'
+    : String(profile?.personal?.city || profile?.personal?.location || 'Worldwide')
+        .split(',')[0]
+        .trim() || 'Worldwide';
+  return { query, location, roleVariations };
 }
 
 export async function loadBrowserDiscoveryState(userId, { chromeApi = getChromeApi() } = {}) {

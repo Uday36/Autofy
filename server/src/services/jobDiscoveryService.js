@@ -471,7 +471,7 @@ function extractMandatorySkillsFromDescription(description = '') {
  * Dynamic HARD ELIGIBILITY GATE tailored to each user's actual career level
  * (0-yr fresher through 10+ yr Principal / Manager), domain, and country.
  */
-export function evaluateJobEligibility(job, candidate) {
+export function evaluateJobEligibility(job, candidate, { flexibleExperience = false } = {}) {
   const titleText = String(job.title || '');
   const tags = Array.isArray(job.tags) ? job.tags : Array.isArray(job.skills) ? job.skills : [];
   const descText = String(job.descriptionExcerpt || '');
@@ -490,7 +490,7 @@ export function evaluateJobEligibility(job, candidate) {
 
   // Hard mandatory years check scaled to candidate's actual years
   if (yearsReq.min > 0 && !yearsReq.isFlexible) {
-    const allowedStretch = candidateRank <= 1 ? 1.5 : 2;
+    const allowedStretch = flexibleExperience ? 5 : candidateRank <= 1 ? 1.5 : 2;
     if (candidateYears + allowedStretch < yearsReq.min) {
       reasons.push(`Requires ${yearsReq.min}+ years of experience`);
       return { status: 'not_eligible', experienceFit: 'ineligible', jobLevel, reasons };
@@ -501,8 +501,21 @@ export function evaluateJobEligibility(job, candidate) {
     const gap = jobRank - candidateRank; // positive = job is higher; negative = job is lower
 
     // Early-career candidates (fresher / entry_level) cannot apply to Senior / SDE II / Lead / Principal / Manager roles
-    if (candidateRank <= CAREER_LEVEL_RANK[CAREER_LEVELS.ENTRY_LEVEL] && jobRank >= CAREER_LEVEL_RANK[CAREER_LEVELS.SENIOR]) {
+    // unless flexibleExperience is explicitly enabled (Lead/Principal/Manager stay blocked).
+    if (
+      !flexibleExperience &&
+      candidateRank <= CAREER_LEVEL_RANK[CAREER_LEVELS.ENTRY_LEVEL] &&
+      jobRank >= CAREER_LEVEL_RANK[CAREER_LEVELS.SENIOR]
+    ) {
       reasons.push('Senior-level role');
+      return { status: 'not_eligible', experienceFit: 'ineligible', jobLevel, reasons };
+    }
+    if (
+      flexibleExperience &&
+      candidateRank <= CAREER_LEVEL_RANK[CAREER_LEVELS.ENTRY_LEVEL] &&
+      jobRank >= CAREER_LEVEL_RANK[CAREER_LEVELS.LEAD]
+    ) {
+      reasons.push('Executive/Lead-level role');
       return { status: 'not_eligible', experienceFit: 'ineligible', jobLevel, reasons };
     }
 
@@ -510,9 +523,12 @@ export function evaluateJobEligibility(job, candidate) {
     // (allow fresher candidates to see Junior / SDE-I / Associate roles as stretch/acceptable).
     const allowFresherJunior =
       careerLevel === CAREER_LEVELS.FRESHER && jobLevel === CAREER_LEVELS.JUNIOR;
+    const allowFlexGap =
+      flexibleExperience && gap <= 4 && jobRank < CAREER_LEVEL_RANK[CAREER_LEVELS.LEAD];
     if (
       gap >= 2 &&
       !allowFresherJunior &&
+      !allowFlexGap &&
       !(candidateLevelAllowsManager(careerLevel) && jobLevel === CAREER_LEVELS.MANAGER)
     ) {
       reasons.push('Requires higher seniority');

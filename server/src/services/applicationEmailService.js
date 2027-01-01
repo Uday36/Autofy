@@ -744,7 +744,59 @@ export function extractContactEmailsFromText(text = '') {
   return ranked
     .sort((a, b) => a.priority - b.priority)
     .map((item) => item.email)
-    .slice(0, 10);
+    .slice(0, 100);
+}
+
+/**
+ * Ensures job/internship application emails open with the requested phrase
+ * "I am excited to apply" without rewriting the rest of the generated body.
+ */
+export function applyRequestedOpeningSentence(body = '') {
+  const text = String(body || '').trim();
+  if (!text) return '';
+  if (/\bi\s+am\s+excited\s+to\s+apply\b/i.test(text.slice(0, 220))) {
+    return text;
+  }
+  const legacyOpenRe =
+    /\b(?:i\s+am\s+(?:interested\s+in\s+applying|writing\s+to\s+apply|reaching\s+out\s+to\s+apply|applying))\b/i;
+  if (legacyOpenRe.test(text.slice(0, 240))) {
+    return text.replace(legacyOpenRe, 'I am excited to apply');
+  }
+  return text;
+}
+
+/**
+ * Appends any missing verified contact signature lines (Phone, Portfolio, GitHub, LinkedIn)
+ * cleanly without duplicating values already present in the body or inventing emails.
+ */
+export function ensureVerifiedContactSignature(
+  body = '',
+  { phone = '', portfolio = '', github = '', linkedin = '' } = {}
+) {
+  const text = String(body || '').trim();
+  if (!text) return '';
+  const lower = text.toLowerCase();
+  const missingLines = [];
+
+  const cleanPhone = String(phone || '').trim();
+  const phoneDigits = cleanPhone.replace(/\D+/g, '').slice(-10);
+  if (cleanPhone && (!phoneDigits || !text.replace(/\D+/g, '').includes(phoneDigits))) {
+    missingLines.push(`Phone: ${cleanPhone}`);
+  }
+  const addLinkLine = (label, rawUrl) => {
+    const clean = String(rawUrl || '').trim();
+    if (!clean || !/^https?:\/\//i.test(clean)) return;
+    const comparable = clean.replace(/^https?:\/\/(?:www\.)?/i, '').replace(/\/+$/, '').toLowerCase();
+    if (comparable && !lower.includes(comparable)) {
+      missingLines.push(`${label}: ${clean}`);
+    }
+  };
+  addLinkLine('Portfolio', portfolio);
+  addLinkLine('GitHub', github);
+  addLinkLine('LinkedIn', linkedin);
+
+  if (missingLines.length === 0) return text;
+  return `${text}\n${missingLines.join('\n')}`;
 }
 
 /**
@@ -904,7 +956,19 @@ export async function generateApplicationEmail(
     .map((e) => String(e || '').trim().toLowerCase())
     .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && sourceLower.includes(e));
 
-  const extractedRecipientEmails = Array.from(new Set([...regexEmails, ...verifiedAiEmails])).slice(0, 10);
+  const extractedRecipientEmails = Array.from(new Set([...regexEmails, ...verifiedAiEmails])).slice(0, 100);
+
+  // Enforce requested opening sentence for job/internship applications without rewriting the rest.
+  let finalBody = String(cleaned.body || '');
+  if (emailIntent === 'job_application' || emailIntent === 'internship_application') {
+    finalBody = applyRequestedOpeningSentence(finalBody);
+  }
+  finalBody = ensureVerifiedContactSignature(finalBody, {
+    phone: snapshot.phone || '',
+    portfolio: snapshot.links?.portfolio || '',
+    github: snapshot.links?.github || '',
+    linkedin: snapshot.links?.linkedin || '',
+  });
 
   // Surface honest warnings (never fake quality scores or guarantees).
   const warnings = [
@@ -928,7 +992,7 @@ export async function generateApplicationEmail(
 
   return {
     subject: sanitizeHeaderValue(cleaned.subject),
-    body: cleaned.body,
+    body: finalBody,
     evidenceSources: aiResult.evidenceSources || [],
     warnings: Array.from(new Set(warnings)).slice(0, 8),
     extracted: {
@@ -1060,36 +1124,41 @@ export async function sendGmailEmail(
 
     if (attachResume) {
       const resumeDoc = await ResumeModel.findOne({ userId }).select('+storedFileKey').lean();
-      if (resumeDoc?.storedFileKey) {
-        const keyStr = String(resumeDoc.storedFileKey);
-        const unwrappedKey = keyStr.replace(/^(?:gridfs|r2):/i, '');
-        const keyOwnerPrefix = unwrappedKey.split('/')[0] || '';
-        if (/^[a-f0-9]{24}$/i.test(keyOwnerPrefix) && keyOwnerPrefix !== String(userId)) {
-          throw new AppError(403, 'Resume file ownership check failed.', {
-            code: 'RESUME_ACCESS_DENIED',
-          });
-        }
-        const stream = await openStream(keyStr, {
-          baseDir: config.resumeStorageDir,
-          config,
-          r2Config: config.r2,
-        });
-        const buffer = await readStreamToBuffer(stream);
-        if (!buffer || buffer.length === 0) {
-          throw new AppError(404, 'Resume file was not found in private storage.', {
-            code: 'RESUME_FILE_MISSING',
-          });
-        }
-        attachment = {
-          fileName: resumeDoc.originalFileName || 'resume.pdf',
-          mimeType: resumeDoc.mimeType || RESUME_MIME_TYPES.PDF,
-          buffer,
-        };
-        resumeMeta = {
-          attached: true,
-          fileName: sanitizeAttachmentFileName(attachment.fileName),
-        };
+      if (!resumeDoc?.storedFileKey) {
+        throw new AppError(
+          404,
+          'No uploaded resume found to attach. Upload your resume before sending with attachment enabled.',
+          { code: 'RESUME_NOT_FOUND' }
+        );
       }
+      const keyStr = String(resumeDoc.storedFileKey);
+      const unwrappedKey = keyStr.replace(/^(?:gridfs|r2):/i, '');
+      const keyOwnerPrefix = unwrappedKey.split('/')[0] || '';
+      if (/^[a-f0-9]{24}$/i.test(keyOwnerPrefix) && keyOwnerPrefix !== String(userId)) {
+        throw new AppError(403, 'Resume file ownership check failed.', {
+          code: 'RESUME_ACCESS_DENIED',
+        });
+      }
+      const stream = await openStream(keyStr, {
+        baseDir: config.resumeStorageDir,
+        config,
+        r2Config: config.r2,
+      });
+      const buffer = await readStreamToBuffer(stream);
+      if (!buffer || buffer.length === 0) {
+        throw new AppError(404, 'Resume file was not found in private storage.', {
+          code: 'RESUME_FILE_MISSING',
+        });
+      }
+      attachment = {
+        fileName: resumeDoc.originalFileName || 'resume.pdf',
+        mimeType: resumeDoc.mimeType || RESUME_MIME_TYPES.PDF,
+        buffer,
+      };
+      resumeMeta = {
+        attached: true,
+        fileName: sanitizeAttachmentFileName(attachment.fileName),
+      };
     }
 
     const mimeMessage = buildMimeMessageWithAttachment({

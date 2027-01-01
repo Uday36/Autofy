@@ -77,8 +77,8 @@ test.describe('Tab-scoped Auto Apply progress overlay & multi-job listing discov
     expect(discovered.cards.length).toBe(2);
     expect(discovered.cards.map((c) => c.title).sort()).toEqual(['Backend Engineer', 'Frontend Engineer']);
 
-    // Send progress update STRICTLY to appTabId
-    const ovRes = await ext.sendToTab(appTabId, {
+    // Ordinary execution MUST NOT render a floating corner progress card!
+    const normalOvRes = await ext.sendToTab(appTabId, {
       type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE,
       payload: {
         taskId: 't_ov_chromium_1',
@@ -91,24 +91,38 @@ test.describe('Tab-scoped Auto Apply progress overlay & multi-job listing discov
         completedSteps: [{ stepNumber: 1 }],
       },
     });
-    expect(ovRes.ok).toBe(true);
+    expect(normalOvRes.ok).toBe(true);
+    expect(await appPage.locator('#autofy-agent-tab-progress-host').count()).toBe(0);
 
-    // Application tab MUST render overlay with its own job details + Stop button
+    // Centered user-action modal MUST render ONLY when user input is genuinely required (e.g. login)
+    const loginOvRes = await ext.sendToTab(appTabId, {
+      type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE,
+      payload: {
+        taskId: 't_ov_chromium_1',
+        stage: 'waiting_for_login',
+        message: 'Sign in on this page to continue.',
+        jobTitle: 'Backend Engineer',
+        company: 'Acme Corp',
+        jobUrl: `${baseUrl}/jobs/backend-1`,
+      },
+    });
+    expect(loginOvRes.ok).toBe(true);
+
+    // Application tab renders centered dialog with job details + Stop button
     const appOverlayText = await appPage.evaluate(() => {
       const host = document.getElementById('autofy-agent-tab-progress-host');
       return host?.shadowRoot?.textContent || '';
     });
+    expect(appOverlayText).toContain('Sign In Required');
     expect(appOverlayText).toContain('Backend Engineer');
     expect(appOverlayText).toContain('Acme Corp');
-    expect(appOverlayText).toContain('Filling application');
-    expect(appOverlayText).toContain('6');
     expect(appOverlayText).toContain('Stop');
 
-    // Listing tab and normal blog tab MUST have NO overlay!
+    // Listing tab and normal blog tab MUST have NO modal!
     expect(await listingPage.locator('#autofy-agent-tab-progress-host').count()).toBe(0);
     expect(await blogPage.locator('#autofy-agent-tab-progress-host').count()).toBe(0);
 
-    // Closing (hiding) overlay removes it cleanly and prevents reopening on duplicate updates
+    // Dismissing modal removes it cleanly and prevents reopening on duplicate updates for same stage
     await appPage.evaluate(() => {
       const host = document.getElementById('autofy-agent-tab-progress-host');
       host?.shadowRoot?.getElementById('autofy-ov-close')?.click();
@@ -117,7 +131,7 @@ test.describe('Tab-scoped Auto Apply progress overlay & multi-job listing discov
 
     await ext.sendToTab(appTabId, {
       type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE,
-      payload: { taskId: 't_ov_chromium_1', stage: 'verifying', message: 'Verifying...' },
+      payload: { taskId: 't_ov_chromium_1', stage: 'waiting_for_login', message: 'Sign in...' },
     });
     expect(await appPage.locator('#autofy-agent-tab-progress-host').count()).toBe(0);
 

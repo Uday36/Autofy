@@ -210,7 +210,7 @@ test.describe('Autonomous Apply Full Workflow — Real Chromium MV3 Runtime (Loc
 
   test('Applied Jobs text option opens dedicated Applied Jobs page showing confirmed count & 3-day retention note', async () => {
     const extId = new URL(ext.serviceWorker.url()).host;
-    await ext.context.route('https://autofy-api-c94a.onrender.com/**', async (route) => {
+    await ext.context.route(/^https?:\/\/(?:autofy-api-c94a\.onrender\.com|localhost:5000)\//, async (route) => {
       const url = route.request().url();
       if (url.includes('/api/auth/me')) {
         return route.fulfill({ json: { user: { id: 'u_applied_ui', email: 'u@example.com', status: 'active' } } });

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const EXTENSION_DIST_PATH = path.resolve('extension/dist');
+export const EXTENSION_DIST_PATH = path.resolve(process.env.E2E_DIST_DIR || 'extension/dist');
 
 /**
  * Launches Playwright's Chromium (Chrome for Testing) with Autofy's MV3

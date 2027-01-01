@@ -113,9 +113,10 @@ export function isNonJobUtilityUrlOrTitle({ url = '', title = '', allowSearchLis
  * Produces a stable canonical job identity across URLs, tracking parameters,
  * trailing slashes, and portal redirects.
  */
-export function buildCanonicalJobKey({ url = '', company = '', title = '' } = {}) {
+export function buildCanonicalJobKey({ url = '', company = '', title = '', location = '' } = {}) {
   const normCompany = String(company || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const normTitle = String(title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const normLocation = String(location || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
   if (url) {
     try {
@@ -131,6 +132,10 @@ export function buildCanonicalJobKey({ url = '', company = '', title = '' } = {}
         return `url:${host}${path}?${idParts.sort().join('&')}`;
       }
       if (path !== '/' && path.length > 2) {
+        // Distinguish different roles/titles even if a board redirects to a shared company careers path.
+        if (normTitle && /\/(?:careers?|jobs|openings|apply)\/?$/i.test(path)) {
+          return `url:${host}${path}::${normCompany}::${normTitle}${normLocation ? `::${normLocation}` : ''}`;
+        }
         return `url:${host}${path}`;
       }
     } catch {
@@ -139,7 +144,7 @@ export function buildCanonicalJobKey({ url = '', company = '', title = '' } = {}
   }
 
   if (normCompany && normTitle) {
-    return `job:${normCompany}::${normTitle}`;
+    return `job:${normCompany}::${normTitle}${normLocation ? `::${normLocation}` : ''}`;
   }
   return String(url || `${normCompany}::${normTitle}`).split('#')[0].split('?')[0].trim().toLowerCase();
 }

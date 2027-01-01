@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+export const MAX_BULK_RECIPIENTS = 100;
+
 export const generateApplicationEmailSchema = z
   .object({
     recipientEmail: z
@@ -12,7 +14,7 @@ export const generateApplicationEmailSchema = z
       .default(''),
     recipientEmails: z
       .array(z.string().trim().email('Enter a valid recipient email address.').max(254))
-      .max(10)
+      .max(MAX_BULK_RECIPIENTS, `Maximum ${MAX_BULK_RECIPIENTS} unique recipients per bulk operation.`)
       .optional()
       .default([]),
     jobTitle: z.string().trim().max(180).optional().default(''),

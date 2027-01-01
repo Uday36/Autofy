@@ -5,12 +5,22 @@ const PREFERENCES_KEY_PREFIX = 'autofy_ui_preferences:';
 
 const VALID_AUTOFILL_MODES = new Set(Object.values(AUTOFILL_MODES));
 
+export const DEFAULT_AUTO_APPLY_PREFS = Object.freeze({
+  globalSearch: true,
+  availability: 'Immediate',
+  noticePeriodDays: 0,
+  willingToRelocate: true,
+  flexibleExperience: true,
+  roleKeywords: [],
+});
+
 export const DEFAULT_PREFERENCES = Object.freeze({
   confirmBeforeOverwrite: true,
   showCompletionHints: true,
   autofillMode: AUTOFILL_MODES.AUTO_WITH_AI_ANSWERS,
   autofillConsentGranted: false,
   aiAnswersOptIn: false,
+  autoApplyPrefs: DEFAULT_AUTO_APPLY_PREFS,
 });
 
 const memoryPreferencesByKey = new Map();
@@ -43,12 +53,27 @@ export function normalizeAutofillPreferences(raw = {}) {
       ? AUTOFILL_MODES.AUTO_HIGH_CONFIDENCE
       : requestedMode;
 
+  const rawAa = raw.autoApplyPrefs && typeof raw.autoApplyPrefs === 'object' ? raw.autoApplyPrefs : {};
+  const autoApplyPrefs = {
+    globalSearch: rawAa.globalSearch !== undefined ? Boolean(rawAa.globalSearch) : DEFAULT_AUTO_APPLY_PREFS.globalSearch,
+    availability: String(rawAa.availability || DEFAULT_AUTO_APPLY_PREFS.availability).trim().slice(0, 60) || 'Immediate',
+    noticePeriodDays: Number.isFinite(Number(rawAa.noticePeriodDays))
+      ? Math.max(0, Math.min(180, Math.floor(Number(rawAa.noticePeriodDays))))
+      : 0,
+    willingToRelocate: rawAa.willingToRelocate !== undefined ? Boolean(rawAa.willingToRelocate) : true,
+    flexibleExperience: rawAa.flexibleExperience !== undefined ? Boolean(rawAa.flexibleExperience) : true,
+    roleKeywords: Array.isArray(rawAa.roleKeywords)
+      ? Array.from(new Set(rawAa.roleKeywords.map((k) => String(k || '').trim()).filter(Boolean))).slice(0, 40)
+      : [],
+  };
+
   return {
     confirmBeforeOverwrite: Boolean(raw.confirmBeforeOverwrite ?? DEFAULT_PREFERENCES.confirmBeforeOverwrite),
     showCompletionHints: Boolean(raw.showCompletionHints ?? DEFAULT_PREFERENCES.showCompletionHints),
     autofillMode,
     autofillConsentGranted: Boolean(raw.autofillConsentGranted),
     aiAnswersOptIn,
+    autoApplyPrefs,
   };
 }
 

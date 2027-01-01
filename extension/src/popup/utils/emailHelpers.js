@@ -5,11 +5,11 @@ const HIRING_EMAIL_PRIORITY_RE = /^(hr|hiring|careers?|jobs?|talent|recruit(er|i
 const IGNORED_EMAIL_RE = /^(noreply|no-reply|donotreply|do-not-reply|privacy|legal|abuse|security|billing)/i;
 const VALID_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-export const MAX_AUTO_EMAIL_RECIPIENTS = 10;
-export const MAX_AUTO_EMAIL_QUEUE_SIZE = 25;
+export const MAX_AUTO_EMAIL_RECIPIENTS = 100;
+export const MAX_AUTO_EMAIL_QUEUE_SIZE = 100;
 export const AUTO_EMAIL_SEND_DELAY_MS = 250;
 const AUTO_EMAIL_STORAGE_PREFIX = 'autofy_auto_email_state_v2';
-const MAX_SENT_KEY_HISTORY = 100;
+const MAX_SENT_KEY_HISTORY = 250;
 
 export const EMAIL_QUEUE_STATUS = Object.freeze({
   PENDING: 'pending',
@@ -21,6 +21,100 @@ export const EMAIL_QUEUE_STATUS = Object.freeze({
 
 export function isValidEmailAddress(value = '') {
   return VALID_EMAIL_RE.test(String(value || '').trim());
+}
+
+/**
+ * Parses a pasted block of recipient emails (comma, semicolon, newline, whitespace,
+ * or "Full Name <email@domain>" lists). Deduplicates exact matches, separates valid
+ * vs invalid entries, and explicitly flags overflow beyond `maxRecipients` (never
+ * silently discards addresses).
+ */
+export function parseBulkRecipients(rawText = '', maxRecipients = MAX_AUTO_EMAIL_RECIPIENTS) {
+  const input = String(rawText || '').trim();
+  if (!input) {
+    return {
+      valid: [],
+      invalid: [],
+      duplicateCount: 0,
+      totalValidBeforeCap: 0,
+      overflowCount: 0,
+      overflowError: '',
+    };
+  }
+
+  // First extract angle-bracketed addresses (e.g. "Jane Doe <jane@acme.com>"),
+  // removing matched display names so names aren't flagged as invalid tokens.
+  const validSeen = new Set();
+  const valid = [];
+  const invalidSeen = new Set();
+  const invalid = [];
+  let duplicateCount = 0;
+
+  const addCandidateEmail = (rawEmail) => {
+    const cleaned = String(rawEmail || '').trim().replace(/^[<"'(]+|[>"'),;:!?]+$/g, '').toLowerCase();
+    if (!cleaned) return;
+    if (!isValidEmailAddress(cleaned)) {
+      if (!invalidSeen.has(cleaned)) {
+        invalidSeen.add(cleaned);
+        invalid.push(String(rawEmail || '').trim());
+      }
+      return;
+    }
+    if (validSeen.has(cleaned)) {
+      duplicateCount += 1;
+      return;
+    }
+    validSeen.add(cleaned);
+    valid.push(cleaned);
+  };
+
+  // Handle "Name <email>" entries cleanly first.
+  const withoutAngleEntries = input.replace(/[^,;\r\n<>]*<\s*([^<>\s]+)\s*>/g, (_m, addr) => {
+    addCandidateEmail(addr);
+    return ' ';
+  });
+
+  // Split remaining entries on commas, semicolons, and newlines/whitespace.
+  const segments = withoutAngleEntries.split(/[,;\r\n]+/).map((s) => s.trim()).filter(Boolean);
+  for (const seg of segments) {
+    const embedded = seg.match(EMAIL_EXTRACT_REGEX);
+    if (embedded && embedded.length > 0) {
+      // Check each whitespace token so garbage tokens mixed with emails are flagged too.
+      const tokens = seg.split(/\s+/).filter(Boolean);
+      for (const tok of tokens) {
+        const cleaned = tok.replace(/^[<"'(]+|[>"'),;:!?]+$/g, '');
+        if (!cleaned) continue;
+        if (cleaned.includes('@')) {
+          addCandidateEmail(cleaned);
+        }
+      }
+    } else {
+      // Tokenize standalone whitespace-separated invalid entries
+      for (const tok of seg.split(/\s+/).filter(Boolean)) {
+        const cleaned = tok.replace(/^[<"'(]+|[>"'),;:!?]+$/g, '');
+        if (cleaned && !invalidSeen.has(cleaned.toLowerCase())) {
+          invalidSeen.add(cleaned.toLowerCase());
+          invalid.push(cleaned);
+        }
+      }
+    }
+  }
+
+  const totalValidBeforeCap = valid.length;
+  const overflowCount = Math.max(0, totalValidBeforeCap - maxRecipients);
+  const overflowError =
+    overflowCount > 0
+      ? `Maximum ${maxRecipients} unique recipients per bulk operation. Found ${totalValidBeforeCap} valid addresses (${overflowCount} over the limit). Remove ${overflowCount} address${overflowCount === 1 ? '' : 'es'} to continue.`
+      : '';
+
+  return {
+    valid: valid.slice(0, maxRecipients),
+    invalid,
+    duplicateCount,
+    totalValidBeforeCap,
+    overflowCount,
+    overflowError,
+  };
 }
 
 /**

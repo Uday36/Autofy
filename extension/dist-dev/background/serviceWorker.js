@@ -1,4 +1,4 @@
-const Ki = "Autofy", xr = "google", he = {
+const Xi = "Autofy", jn = "google", he = {
   AUTH_GOOGLE: "/api/auth/google",
   AUTH_REFRESH: "/api/auth/refresh",
   AUTH_LOGOUT: "/api/auth/logout",
@@ -18,13 +18,13 @@ const Ki = "Autofy", xr = "google", he = {
   AGENT_TASKS: "/api/agent/tasks",
   AGENT_TASKS_STOP_ALL: "/api/agent/tasks/stop-all",
   APPLIED_JOBS: "/api/agent/applied-jobs"
-}, lo = [
+}, mo = [
   "technical",
   "programming",
   "frameworks",
   "tools",
   "databases"
-], U = {
+], P = {
   PING: "FILLO_PING",
   GOOGLE_SIGN_IN: "FILLO_GOOGLE_SIGN_IN",
   GMAIL_CONNECT: "AUTOFY_GMAIL_CONNECT",
@@ -98,7 +98,7 @@ const Ki = "Autofy", xr = "google", he = {
   FILL_SESSION_UPDATE: "AUTOFY_FILL_SESSION_UPDATE",
   FILL_SESSION_CLEAR: "AUTOFY_FILL_SESSION_CLEAR",
   FILL_SESSION_UPDATED: "AUTOFY_FILL_SESSION_UPDATED"
-}, re = Object.freeze({
+}, ne = Object.freeze({
   DETECTING: "detecting",
   READY_TO_FILL: "ready_to_fill",
   FILLING: "filling",
@@ -121,7 +121,7 @@ const Ki = "Autofy", xr = "google", he = {
   FAILED: "failed",
   COMPLETED: "completed",
   STOPPED: "stopped"
-}), se = Object.freeze({
+}), ce = Object.freeze({
   ASSISTED: "assisted",
   AUTONOMOUS: "autonomous"
 }), T = {
@@ -153,19 +153,24 @@ const Ki = "Autofy", xr = "google", he = {
   READY_FOR_REVIEW: "ready_for_review",
   AWAITING_USER_SUBMISSION: "awaiting_user_submission",
   SUBMITTING: "submitting",
+  SUBMISSION_PENDING_CONFIRMATION: "submission_pending_confirmation",
   SUBMISSION_UNCONFIRMED: "submission_unconfirmed",
+  CONFIRMED: "confirmed",
   SUBMITTED: "submitted",
+  BLOCKED: "blocked",
+  NEEDS_USER_ACTION: "needs_user_action",
+  FAILED: "failed",
   JOB_UNAVAILABLE: "job_unavailable",
   APPLICATION_BLOCKED: "application_blocked",
   PAUSED: "paused",
   STOPPED: "stopped",
   UNSUPPORTED: "unsupported",
   ERROR: "error"
-}, qi = 3, uo = qi * 24 * 60 * 60 * 1e3, $e = {
+}, Qi = 3, go = Qi * 24 * 60 * 60 * 1e3, Ye = {
   ASK_FIRST: "ask_first",
   AUTO_HIGH_CONFIDENCE: "auto_high_confidence",
   AUTO_WITH_AI_ANSWERS: "auto_with_ai_answers"
-}, gr = {
+}, _n = {
   READY: "ready",
   SENSITIVE: "sensitive"
 }, be = Object.freeze({
@@ -181,180 +186,180 @@ const Ki = "Autofy", xr = "google", he = {
   RELOCATION: "relocation",
   COMMON: "common",
   EMPLOYER_SPECIFIC: "employer_specific"
-}), _t = {
+}), ht = {
   RESUME_UPLOAD: "resume_upload",
   COVER_LETTER: "cover_letter",
   EMPLOYMENT_QUESTIONS: "employment_questions",
   OPEN_ENDED_QUESTION: "open_ended_question"
-}, Wi = !1, pa = "http://localhost:5000";
-function Hi(e) {
+}, Zi = !1, ha = "http://localhost:5000";
+function es(e) {
   const t = e.trim();
   if (!t)
     return "";
   try {
-    const n = new URL(t);
-    return Wi && n.protocol, n.protocol !== "http:" && n.protocol !== "https:" ? pa : t.replace(/\/+$/, "");
+    const r = new URL(t);
+    return Zi && r.protocol, r.protocol !== "http:" && r.protocol !== "https:" ? ha : t.replace(/\/+$/, "");
   } catch {
-    return pa;
+    return ha;
   }
 }
-const pn = Object.freeze({
-  apiBaseUrl: Hi("http://localhost:5000"),
+const fr = Object.freeze({
+  apiBaseUrl: es("http://localhost:5000"),
   googleClientId: "854352469212-bvo01mdu5bhg8j902qcd32ourl8k8rld.apps.googleusercontent.com".trim()
-}), Qe = "fillo_auth_session";
-let Gr = null;
-function Xn() {
+}), Ze = "fillo_auth_session";
+let Bn = null;
+function Jr() {
   return typeof chrome < "u" && !!(chrome.storage && chrome.storage.local);
 }
-async function zi() {
-  if (!(!Xn() || typeof chrome.storage.local.setAccessLevel != "function"))
+async function ts() {
+  if (!(!Jr() || typeof chrome.storage.local.setAccessLevel != "function"))
     try {
       await chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
     } catch {
     }
 }
 async function ae() {
-  if (!Xn())
-    return Gr;
-  const e = await chrome.storage.local.get(Qe);
-  return (e == null ? void 0 : e[Qe]) || null;
+  if (!Jr())
+    return Bn;
+  const e = await chrome.storage.local.get(Ze);
+  return (e == null ? void 0 : e[Ze]) || null;
 }
-async function fo(e) {
-  const t = typeof e.accessTokenExpiresIn == "number" ? Date.now() + e.accessTokenExpiresIn * 1e3 : null, n = {
+async function _o(e) {
+  const t = typeof e.accessTokenExpiresIn == "number" ? Date.now() + e.accessTokenExpiresIn * 1e3 : null, r = {
     accessToken: e.accessToken,
     refreshToken: e.refreshToken,
     accessTokenExpiresAt: t,
     refreshTokenExpiresAt: e.refreshTokenExpiresAt || null,
     user: e.user || null
   };
-  return Xn() ? (await chrome.storage.local.set({ [Qe]: n }), n) : (Gr = n, n);
+  return Jr() ? (await chrome.storage.local.set({ [Ze]: r }), r) : (Bn = r, r);
 }
-async function po() {
-  Gr = null, Xn() && await chrome.storage.local.remove(Qe);
+async function ho() {
+  Bn = null, Jr() && await chrome.storage.local.remove(Ze);
 }
-const Ji = 45e3, Xi = 45e3, bo = 45e3, Qi = 30 * 1e3, pr = 1500;
-let In = null;
-function Zi(e) {
-  var i, u;
-  const t = (u = (i = e == null ? void 0 : e.headers) == null ? void 0 : i.get) == null ? void 0 : u.call(i, "retry-after");
+const rs = 45e3, ns = 45e3, So = 45e3, as = 30 * 1e3, bn = 1500;
+let Er = null;
+function os(e) {
+  var i, l;
+  const t = (l = (i = e == null ? void 0 : e.headers) == null ? void 0 : i.get) == null ? void 0 : l.call(i, "retry-after");
   if (!t) return;
-  const n = String(t).trim(), r = Number(n);
-  if (Number.isFinite(r) && r > 0)
-    return Math.ceil(r);
-  const o = Date.parse(n);
+  const r = String(t).trim(), n = Number(r);
+  if (Number.isFinite(n) && n > 0)
+    return Math.ceil(n);
+  const o = Date.parse(r);
   if (Number.isFinite(o)) {
     const f = Math.ceil((o - Date.now()) / 1e3);
     return f > 0 ? f : void 0;
   }
 }
-function vn(e) {
+function Dr(e) {
   return new Promise((t) => setTimeout(t, e));
 }
-async function bn(e, {
+async function pr(e, {
   serviceLabel: t = "Autofy API",
-  maxRetries: n = 2,
-  baseDelayMs: r = 1e3,
+  maxRetries: r = 2,
+  baseDelayMs: n = 1e3,
   maxWaitMs: o = 15e3,
-  sleepFn: i = vn
+  sleepFn: i = Dr
 } = {}) {
-  let u = null;
-  for (let f = 0; f <= n; f += 1) {
+  let l = null;
+  for (let f = 0; f <= r; f += 1) {
     const s = await e();
-    if (u = s, s != null && s.ok || (s == null ? void 0 : s.status) !== 429)
+    if (l = s, s != null && s.ok || (s == null ? void 0 : s.status) !== 429)
       return s;
     const p = Number(s.retryAfterSeconds || 0);
-    if (f === n || p > 0 && p * 1e3 > o) {
-      const c = p > 0 ? ` Retry in ~${p}s.` : " Please try again shortly.", l = s.error || `${t} rate limit reached.`;
+    if (f === r || p > 0 && p * 1e3 > o) {
+      const c = p > 0 ? ` Retry in ~${p}s.` : " Please try again shortly.", u = s.error || `${t} rate limit reached.`;
       return {
         ...s,
         service: s.service || t,
-        error: l.toLowerCase().includes(t.toLowerCase()) ? `${l}${c}` : `${t}: ${l}${c}`
+        error: u.toLowerCase().includes(t.toLowerCase()) ? `${u}${c}` : `${t}: ${u}${c}`
       };
     }
-    const a = p > 0 ? Math.min(o, p * 1e3) : Math.min(o, r * Math.pow(2, f));
+    const a = p > 0 ? Math.min(o, p * 1e3) : Math.min(o, n * Math.pow(2, f));
     await i(a);
   }
-  return u;
+  return l;
 }
-async function ut(e, { method: t = "GET", body: n, accessToken: r, timeoutMs: o = Ji, _retriedWakeup: i = !1 } = {}) {
-  const u = String(t || "GET").toUpperCase(), f = !i && (u === "GET" || u === "HEAD"), s = new AbortController(), p = setTimeout(() => s.abort(), o), a = `${pn.apiBaseUrl}${e}`, c = {
+async function ut(e, { method: t = "GET", body: r, accessToken: n, timeoutMs: o = rs, _retriedWakeup: i = !1 } = {}) {
+  const l = String(t || "GET").toUpperCase(), f = !i && (l === "GET" || l === "HEAD"), s = new AbortController(), p = setTimeout(() => s.abort(), o), a = `${fr.apiBaseUrl}${e}`, c = {
     Accept: "application/json"
   };
-  n !== void 0 && (c["Content-Type"] = "application/json"), r && (c.Authorization = `Bearer ${r}`);
+  r !== void 0 && (c["Content-Type"] = "application/json"), n && (c.Authorization = `Bearer ${n}`);
   try {
-    const l = await fetch(a, {
-      method: u,
+    const u = await fetch(a, {
+      method: l,
       headers: c,
-      body: n !== void 0 ? JSON.stringify(n) : void 0,
+      body: r !== void 0 ? JSON.stringify(r) : void 0,
       signal: s.signal
-    }), d = l.headers.get("content-type") || "", b = l.status === 502 || l.status === 503 || l.status === 504;
+    }), d = u.headers.get("content-type") || "", b = u.status === 502 || u.status === 503 || u.status === 504;
     if (!d.includes("application/json"))
-      return b && f ? (clearTimeout(p), await vn(pr), ut(e, {
-        method: u,
-        body: n,
-        accessToken: r,
+      return b && f ? (clearTimeout(p), await Dr(bn), ut(e, {
+        method: l,
+        body: r,
+        accessToken: n,
         timeoutMs: o,
         _retriedWakeup: !0
       })) : b ? {
         ok: !1,
-        status: l.status,
+        status: u.status,
         code: "SERVER_UNAVAILABLE",
         retryable: !0,
-        error: `Waking up Autofy backend (HTTP ${l.status}). Free hosting may be waking up—please retry in a few seconds.`
+        error: `Waking up Autofy backend (HTTP ${u.status}). Free hosting may be waking up—please retry in a few seconds.`
       } : {
         ok: !1,
-        status: l.status,
+        status: u.status,
         code: "UNEXPECTED_RESPONSE_FORMAT",
-        error: `Unexpected response format (HTTP ${l.status}).`
+        error: `Unexpected response format (HTTP ${u.status}).`
       };
     let m;
     try {
-      m = await l.json();
+      m = await u.json();
     } catch {
       return b ? {
         ok: !1,
-        status: l.status,
+        status: u.status,
         code: "SERVER_UNAVAILABLE",
         retryable: !0,
-        error: `Waking up Autofy backend (HTTP ${l.status}). Please retry in a few seconds.`
+        error: `Waking up Autofy backend (HTTP ${u.status}). Please retry in a few seconds.`
       } : {
         ok: !1,
-        status: l.status,
+        status: u.status,
         code: "MALFORMED_JSON_RESPONSE",
-        error: `Server returned malformed JSON (HTTP ${l.status}). Please retry.`
+        error: `Server returned malformed JSON (HTTP ${u.status}). Please retry.`
       };
     }
-    if (!l.ok) {
+    if (!u.ok) {
       if (b && f)
-        return clearTimeout(p), await vn(pr), ut(e, {
-          method: u,
-          body: n,
-          accessToken: r,
+        return clearTimeout(p), await Dr(bn), ut(e, {
+          method: l,
+          body: r,
+          accessToken: n,
           timeoutMs: o,
           _retriedWakeup: !0
         });
-      const h = l.status === 429 ? Zi(l) : void 0;
+      const h = u.status === 429 ? os(u) : void 0;
       return {
         ok: !1,
-        status: l.status,
-        error: (m == null ? void 0 : m.error) || `Request failed with HTTP ${l.status}.`,
+        status: u.status,
+        error: (m == null ? void 0 : m.error) || `Request failed with HTTP ${u.status}.`,
         code: m == null ? void 0 : m.code,
         service: m == null ? void 0 : m.service,
-        retryable: l.status === 429 || b,
+        retryable: u.status === 429 || b,
         retryAfterSeconds: (m == null ? void 0 : m.retryAfterSeconds) ?? h
       };
     }
     return {
       ok: !0,
-      status: l.status,
+      status: u.status,
       data: m
     };
-  } catch (l) {
-    const d = (l == null ? void 0 : l.name) === "AbortError";
-    return !d && f ? (clearTimeout(p), await vn(pr), ut(e, {
-      method: u,
-      body: n,
-      accessToken: r,
+  } catch (u) {
+    const d = (u == null ? void 0 : u.name) === "AbortError";
+    return !d && f ? (clearTimeout(p), await Dr(bn), ut(e, {
+      method: l,
+      body: r,
+      accessToken: n,
       timeoutMs: o,
       _retriedWakeup: !0
     })) : {
@@ -368,32 +373,32 @@ async function ut(e, { method: t = "GET", body: n, accessToken: r, timeoutMs: o 
     clearTimeout(p);
   }
 }
-async function es({ code: e, codeVerifier: t, redirectUri: n }) {
-  const r = await ut(he.AUTH_GOOGLE, {
+async function is({ code: e, codeVerifier: t, redirectUri: r }) {
+  const n = await ut(he.AUTH_GOOGLE, {
     method: "POST",
-    body: { code: e, codeVerifier: t, redirectUri: n }
+    body: { code: e, codeVerifier: t, redirectUri: r }
   });
-  return r.ok && await fo(r.data), r;
+  return n.ok && await _o(n.data), n;
 }
-function ts(e) {
+function ss(e) {
   return ut(he.AUTH_REFRESH, {
     method: "POST",
     body: { refreshToken: e }
   });
 }
-async function ns() {
+async function cs() {
   const e = await ae();
   let t = !0;
   return (e != null && e.accessToken || e != null && e.refreshToken) && (t = (await ut(he.AUTH_LOGOUT, {
     method: "POST",
     accessToken: e == null ? void 0 : e.accessToken,
     body: e != null && e.refreshToken ? { refreshToken: e.refreshToken } : {}
-  })).ok), await po(), { ok: !0, serverRevoked: t };
+  })).ok), await ho(), { ok: !0, serverRevoked: t };
 }
-async function rs(e) {
-  return In || (In = (async () => {
-    const t = await ts(e);
-    return t.ok ? (await fo(t.data), { ok: !0, accessToken: t.data.accessToken }) : t.status === 401 || t.status === 403 ? (await po(), {
+async function ls(e) {
+  return Er || (Er = (async () => {
+    const t = await ss(e);
+    return t.ok ? (await _o(t.data), { ok: !0, accessToken: t.data.accessToken }) : t.status === 401 || t.status === 403 ? (await ho(), {
       ok: !1,
       status: t.status,
       error: "Your session expired. Please sign in again."
@@ -403,48 +408,48 @@ async function rs(e) {
       error: t.error || "Unable to refresh session."
     };
   })().finally(() => {
-    In = null;
-  })), In;
+    Er = null;
+  })), Er;
 }
-async function Bn({ forceRefresh: e = !1 } = {}) {
+async function jr({ forceRefresh: e = !1 } = {}) {
   const t = await ae();
   if (!(t != null && t.refreshToken))
     return { ok: !1, error: "Please sign in to continue." };
-  const n = Date.now();
-  return !e && !!t.accessToken && (!t.accessTokenExpiresAt || t.accessTokenExpiresAt - n > Qi) ? { ok: !0, accessToken: t.accessToken } : rs(t.refreshToken);
+  const r = Date.now();
+  return !e && !!t.accessToken && (!t.accessTokenExpiresAt || t.accessTokenExpiresAt - r > as) ? { ok: !0, accessToken: t.accessToken } : ls(t.refreshToken);
 }
-async function Le(e, t = {}) {
-  const n = await Bn();
-  if (!n.ok)
-    return { ok: !1, status: n.status || 401, error: n.error };
-  let r = await ut(e, {
+async function Ue(e, t = {}) {
+  const r = await jr();
+  if (!r.ok)
+    return { ok: !1, status: r.status || 401, error: r.error };
+  let n = await ut(e, {
     ...t,
-    accessToken: n.accessToken
+    accessToken: r.accessToken
   });
-  if (!r.ok && r.status === 401) {
-    const o = await Bn({ forceRefresh: !0 });
+  if (!n.ok && n.status === 401) {
+    const o = await jr({ forceRefresh: !0 });
     if (!o.ok)
       return { ok: !1, status: 401, error: o.error };
-    r = await ut(e, {
+    n = await ut(e, {
       ...t,
       accessToken: o.accessToken
     });
   }
-  return r;
+  return n;
 }
-function cn() {
-  return Le(he.RESUME_CURRENT, { method: "GET" });
+function sr() {
+  return Ue(he.RESUME_CURRENT, { method: "GET" });
 }
-async function yo(e, t = "resume.pdf") {
-  const n = async (i) => {
-    const u = new AbortController(), f = setTimeout(() => u.abort(), Xi), s = `${pn.apiBaseUrl}${e}`;
+async function To(e, t = "resume.pdf") {
+  const r = async (i) => {
+    const l = new AbortController(), f = setTimeout(() => l.abort(), ns), s = `${fr.apiBaseUrl}${e}`;
     try {
       const p = await fetch(s, {
         method: "GET",
         headers: {
           Authorization: `Bearer ${i}`
         },
-        signal: u.signal
+        signal: l.signal
       });
       if (!p.ok) {
         let m = `Download failed (HTTP ${p.status}).`;
@@ -454,13 +459,13 @@ async function yo(e, t = "resume.pdf") {
         }
         return { ok: !1, status: p.status, error: m };
       }
-      const a = await p.blob(), c = p.headers.get("content-disposition") || "", l = /filename\*=UTF-8''([^;]+)/i.exec(c), d = /filename="([^"]+)"/i.exec(c);
+      const a = await p.blob(), c = p.headers.get("content-disposition") || "", u = /filename\*=UTF-8''([^;]+)/i.exec(c), d = /filename="([^"]+)"/i.exec(c);
       let b = t;
-      if (l != null && l[1])
+      if (u != null && u[1])
         try {
-          b = decodeURIComponent(l[1]);
+          b = decodeURIComponent(u[1]);
         } catch {
-          b = l[1];
+          b = u[1];
         }
       else d != null && d[1] && (b = d[1]);
       return { ok: !0, status: p.status, blob: a, fileName: b };
@@ -473,69 +478,69 @@ async function yo(e, t = "resume.pdf") {
     } finally {
       clearTimeout(f);
     }
-  }, r = await Bn();
-  if (!r.ok)
-    return { ok: !1, status: r.status || 401, error: r.error };
-  let o = await n(r.accessToken);
+  }, n = await jr();
+  if (!n.ok)
+    return { ok: !1, status: n.status || 401, error: n.error };
+  let o = await r(n.accessToken);
   if (!o.ok && o.status === 401) {
-    const i = await Bn({ forceRefresh: !0 });
+    const i = await jr({ forceRefresh: !0 });
     if (!i.ok)
       return { ok: !1, status: 401, error: i.error };
-    o = await n(i.accessToken);
+    o = await r(i.accessToken);
   }
   return o;
 }
-function mo() {
-  return yo(he.RESUME_DOWNLOAD, "resume");
+function Ao() {
+  return To(he.RESUME_DOWNLOAD, "resume");
 }
-function ln() {
-  return Le(he.PROFILE, { method: "GET" });
+function cr() {
+  return Ue(he.PROFILE, { method: "GET" });
 }
-function go(e) {
-  return yo(
+function wo(e) {
+  return To(
     `${he.OPTIMIZED_RESUMES}/${encodeURIComponent(e)}/download`,
     "Resume.pdf"
   );
 }
-function _o(e) {
-  return Le(he.APPLICATION_ANSWERS_GENERATE, {
+function Eo(e) {
+  return Ue(he.APPLICATION_ANSWERS_GENERATE, {
     method: "POST",
     body: e,
-    timeoutMs: bo
+    timeoutMs: So
   });
 }
-function ho(e = 50) {
+function Io(e = 50) {
   const t = new URLSearchParams();
-  return t.set("limit", String(e)), Le(`${he.ANSWER_MEMORY}?${t.toString()}`, {
+  return t.set("limit", String(e)), Ue(`${he.ANSWER_MEMORY}?${t.toString()}`, {
     method: "GET"
   });
 }
-function Nn() {
-  return Le(he.APPLICATION_EMAIL_GMAIL_STATUS, {
+function Ir() {
+  return Ue(he.APPLICATION_EMAIL_GMAIL_STATUS, {
     method: "GET"
   });
 }
-function as({ code: e, codeVerifier: t, redirectUri: n }) {
-  return Le(he.APPLICATION_EMAIL_GMAIL_CONNECT, {
+function us({ code: e, codeVerifier: t, redirectUri: r }) {
+  return Ue(he.APPLICATION_EMAIL_GMAIL_CONNECT, {
     method: "POST",
-    body: { code: e, codeVerifier: t, redirectUri: n }
+    body: { code: e, codeVerifier: t, redirectUri: r }
   });
 }
-function os() {
-  return Le(he.APPLICATION_EMAIL_GMAIL_DISCONNECT, {
+function ds() {
+  return Ue(he.APPLICATION_EMAIL_GMAIL_DISCONNECT, {
     method: "DELETE"
   });
 }
-function en(e) {
-  return Le(he.APPLICATION_EMAIL_GMAIL_SEND, {
+function er(e) {
+  return Ue(he.APPLICATION_EMAIL_GMAIL_SEND, {
     method: "POST",
     body: e,
     timeoutMs: 35e3
   });
 }
-function is(e = []) {
-  return bn(
-    () => Le(he.JOB_BROWSER_INGEST, {
+function fs(e = []) {
+  return pr(
+    () => Ue(he.JOB_BROWSER_INGEST, {
       method: "POST",
       body: { jobs: e },
       timeoutMs: 25e3
@@ -543,25 +548,25 @@ function is(e = []) {
     { serviceLabel: "Job Discovery", maxRetries: 2, baseDelayMs: 1200 }
   );
 }
-function ss(e) {
-  return bn(
-    () => Le(he.AGENT_REASON, {
+function ps(e) {
+  return pr(
+    () => Ue(he.AGENT_REASON, {
       method: "POST",
       body: e,
-      timeoutMs: bo
+      timeoutMs: So
     }),
     { serviceLabel: "Auto Apply AI Reasoning (Gemini)", maxRetries: 2, baseDelayMs: 1500 }
   );
 }
-function cs() {
-  return Le(he.PERSONAL_LIBRARY_SNAPSHOT, {
+function bs() {
+  return Ue(he.PERSONAL_LIBRARY_SNAPSHOT, {
     method: "GET",
     timeoutMs: 6e3
   });
 }
-function ls(e) {
-  return bn(
-    () => Le(he.AGENT_TASKS, {
+function ys(e) {
+  return pr(
+    () => Ue(he.AGENT_TASKS, {
       method: "POST",
       body: e,
       timeoutMs: 1e4
@@ -569,9 +574,9 @@ function ls(e) {
     { serviceLabel: "Auto Apply Task Sync", maxRetries: 1, baseDelayMs: 1500 }
   );
 }
-function _r(e, t) {
-  return bn(
-    () => Le(`${he.AGENT_TASKS}/${encodeURIComponent(e)}`, {
+function hn(e, t) {
+  return pr(
+    () => Ue(`${he.AGENT_TASKS}/${encodeURIComponent(e)}`, {
       method: "PATCH",
       body: t,
       timeoutMs: 1e4
@@ -579,16 +584,16 @@ function _r(e, t) {
     { serviceLabel: "Auto Apply Task Sync", maxRetries: 1, baseDelayMs: 1500 }
   );
 }
-function us() {
-  return Le(he.AGENT_TASKS_STOP_ALL, {
+function ms() {
+  return Ue(he.AGENT_TASKS_STOP_ALL, {
     method: "POST",
     body: {},
     timeoutMs: 1e4
   });
 }
-function ds(e) {
-  return bn(
-    () => Le(he.APPLIED_JOBS, {
+function gs(e) {
+  return pr(
+    () => Ue(he.APPLIED_JOBS, {
       method: "POST",
       body: e,
       timeoutMs: 1e4
@@ -596,108 +601,108 @@ function ds(e) {
     { serviceLabel: "Applied Jobs History", maxRetries: 2, baseDelayMs: 1200 }
   );
 }
-const Tt = "autofy_oauth_flow_lock_v1", fs = 15 * 1e3, ps = 120 * 1e3, bs = 10 * 1e3, ys = 350;
-let vt = null, tn = "", nn = "";
-function jr(e) {
-  var t, n;
-  return e || (typeof chrome < "u" && ((n = (t = chrome.storage) == null ? void 0 : t.session) != null && n.get) ? chrome.storage.session : null);
+const At = "autofy_oauth_flow_lock_v1", _s = 15 * 1e3, hs = 120 * 1e3, Ss = 10 * 1e3, Ts = 350;
+let vt = null, tr = "", rr = "";
+function $n(e) {
+  var t, r;
+  return e || (typeof chrome < "u" && ((r = (t = chrome.storage) == null ? void 0 : t.session) != null && r.get) ? chrome.storage.session : null);
 }
-function ba(e = "") {
+function Sa(e = "") {
   return String(e || "").toLowerCase().includes("only one web auth flow is allowed at a time");
 }
-function ms() {
+function As() {
   return `owner_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
-async function gs(e, t = Date.now()) {
-  const n = jr(e);
-  if (!n) return null;
+async function ws(e, t = Date.now()) {
+  const r = $n(e);
+  if (!r) return null;
   try {
-    const r = await n.get(Tt), o = r == null ? void 0 : r[Tt];
-    return !o || typeof o != "object" ? null : typeof o.expiresAt != "number" || o.expiresAt <= t ? (await n.remove(Tt), null) : o;
+    const n = await r.get(At), o = n == null ? void 0 : n[At];
+    return !o || typeof o != "object" ? null : typeof o.expiresAt != "number" || o.expiresAt <= t ? (await r.remove(At), null) : o;
   } catch {
     return null;
   }
 }
-async function _s(e, t) {
-  const n = jr(t);
-  if (n)
+async function Es(e, t) {
+  const r = $n(t);
+  if (r)
     try {
-      await n.set({ [Tt]: e });
+      await r.set({ [At]: e });
     } catch {
     }
 }
-async function hs(e, t) {
-  const n = jr(t);
-  if (n)
+async function Is(e, t) {
+  const r = $n(t);
+  if (r)
     try {
-      const r = await n.get(Tt), o = r == null ? void 0 : r[Tt];
-      (!o || o.ownerId === e || o.expiresAt <= Date.now()) && await n.remove(Tt);
+      const n = await r.get(At), o = n == null ? void 0 : n[At];
+      (!o || o.ownerId === e || o.expiresAt <= Date.now()) && await r.remove(At);
     } catch {
     }
 }
-function Ss(e, t) {
-  let n = null;
-  const r = new Promise((o, i) => {
-    n = setTimeout(() => {
-      const u = new Error("Authorization window timed out. Please try again.");
-      u.code = "OAUTH_TIMEOUT", i(u);
+function Ns(e, t) {
+  let r = null;
+  const n = new Promise((o, i) => {
+    r = setTimeout(() => {
+      const l = new Error("Authorization window timed out. Please try again.");
+      l.code = "OAUTH_TIMEOUT", i(l);
     }, t);
   });
-  return Promise.race([e, r]).finally(() => {
-    n !== null && clearTimeout(n);
+  return Promise.race([e, n]).finally(() => {
+    r !== null && clearTimeout(r);
   });
 }
-async function Br({
+async function Yn({
   url: e,
   interactive: t = !0,
-  flowKey: n = "default",
-  timeoutMs: r = t ? ps : fs,
+  flowKey: r = "default",
+  timeoutMs: n = t ? hs : _s,
   identityApi: o = typeof chrome < "u" ? chrome.identity : null,
   storageArea: i = null,
-  sleep: u = (s) => new Promise((p) => setTimeout(p, s)),
+  sleep: l = (s) => new Promise((p) => setTimeout(p, s)),
   now: f = () => Date.now()
 } = {}) {
   if (!o || typeof o.launchWebAuthFlow != "function") {
     const c = new Error("Chrome Identity API is unavailable.");
     throw c.code = "IDENTITY_UNAVAILABLE", c;
   }
-  if (vt && tn === n)
+  if (vt && tr === r)
     return vt;
-  if (vt && tn !== n) {
+  if (vt && tr !== r) {
     const c = new Error("A Google sign-in window is already open. Complete or close it, then try again.");
     throw c.code = "OAUTH_FLOW_IN_PROGRESS", c;
   }
-  const s = ms(), p = f();
-  nn = s, tn = n;
+  const s = As(), p = f();
+  rr = s, tr = r;
   const a = (async () => {
-    const c = await gs(i, p);
+    const c = await ws(i, p);
     if (c && c.ownerId !== s) {
-      nn === s && (vt = null, tn = "", nn = "");
+      rr === s && (vt = null, tr = "", rr = "");
       const d = new Error("A Google sign-in window is already open. Complete or close it, then try again.");
       throw d.code = "OAUTH_FLOW_IN_PROGRESS", d;
     }
-    await _s(
+    await Es(
       {
-        flowKey: n,
+        flowKey: r,
         ownerId: s,
         startedAt: p,
-        expiresAt: p + r + bs
+        expiresAt: p + n + Ss
       },
       i
     );
-    const l = () => Ss(
+    const u = () => Ns(
       o.launchWebAuthFlow({ url: e, interactive: t }),
-      r
+      n
     );
     try {
-      return await l();
+      return await u();
     } catch (d) {
-      if (ba(d == null ? void 0 : d.message)) {
-        await u(ys);
+      if (Sa(d == null ? void 0 : d.message)) {
+        await l(Ts);
         try {
-          return await l();
+          return await u();
         } catch (b) {
-          if (ba(b == null ? void 0 : b.message)) {
+          if (Sa(b == null ? void 0 : b.message)) {
             const m = new Error(
               "A Google sign-in window is already open. Complete or close it, then try again."
             );
@@ -708,40 +713,40 @@ async function Br({
       }
       throw d;
     } finally {
-      await hs(s, i), nn === s && (vt = null, tn = "", nn = "");
+      await Is(s, i), rr === s && (vt = null, tr = "", rr = "");
     }
   })();
   return vt = a, a;
 }
-const Ts = "https://accounts.google.com/o/oauth2/v2/auth", As = "openid email profile";
-function So(e) {
+const Os = "https://accounts.google.com/o/oauth2/v2/auth", Cs = "openid email profile";
+function No(e) {
   let t = "";
-  for (let n = 0; n < e.length; n += 1)
-    t += String.fromCharCode(e[n]);
+  for (let r = 0; r < e.length; r += 1)
+    t += String.fromCharCode(e[r]);
   return btoa(t).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function ya(e = 32) {
+function Ta(e = 32) {
   const t = new Uint8Array(e);
-  return crypto.getRandomValues(t), So(t);
+  return crypto.getRandomValues(t), No(t);
 }
-async function ws(e) {
-  const t = new TextEncoder().encode(e), n = await crypto.subtle.digest("SHA-256", t);
-  return So(new Uint8Array(n));
+async function ks(e) {
+  const t = new TextEncoder().encode(e), r = await crypto.subtle.digest("SHA-256", t);
+  return No(new Uint8Array(r));
 }
-function Es(e, t) {
+function Ls(e, t) {
   if (typeof e != "string" || typeof t != "string" || e.length !== t.length)
     return !1;
-  let n = 0;
-  for (let r = 0; r < e.length; r += 1)
-    n |= e.charCodeAt(r) ^ t.charCodeAt(r);
-  return n === 0;
+  let r = 0;
+  for (let n = 0; n < e.length; n += 1)
+    r |= e.charCodeAt(n) ^ t.charCodeAt(n);
+  return r === 0;
 }
-function Is(e) {
+function Ps(e) {
   return String(e || "").replace(/https?:\/\/\S+/gi, "[URL]").replace(/code=[^&\s]+/gi, "code=[REDACTED]").replace(/state=[^&\s]+/gi, "state=[REDACTED]").trim();
 }
-async function Ns({
-  clientId: e = pn.googleClientId,
-  exchangeCode: t = es
+async function Us({
+  clientId: e = fr.googleClientId,
+  exchangeCode: t = is
 } = {}) {
   if (typeof chrome > "u" || !chrome.identity || typeof chrome.identity.launchWebAuthFlow != "function")
     return {
@@ -753,21 +758,21 @@ async function Ns({
       ok: !1,
       error: "Google Sign-In is not configured. Set VITE_GOOGLE_CLIENT_ID in extension/.env and rebuild."
     };
-  const n = chrome.identity.getRedirectURL(xr), r = ya(32), o = ya(32), i = await ws(o), u = new URL(Ts);
-  u.searchParams.set("client_id", e), u.searchParams.set("redirect_uri", n), u.searchParams.set("response_type", "code"), u.searchParams.set("scope", As), u.searchParams.set("state", r), u.searchParams.set("code_challenge", i), u.searchParams.set("code_challenge_method", "S256"), u.searchParams.set("prompt", "select_account");
+  const r = chrome.identity.getRedirectURL(jn), n = Ta(32), o = Ta(32), i = await ks(o), l = new URL(Os);
+  l.searchParams.set("client_id", e), l.searchParams.set("redirect_uri", r), l.searchParams.set("response_type", "code"), l.searchParams.set("scope", Cs), l.searchParams.set("state", n), l.searchParams.set("code_challenge", i), l.searchParams.set("code_challenge_method", "S256"), l.searchParams.set("prompt", "select_account");
   let f;
   try {
-    f = await Br({
-      url: u.toString(),
+    f = await Yn({
+      url: l.toString(),
       interactive: !0,
       flowKey: "google_sign_in"
     });
   } catch (d) {
-    const b = Is(d == null ? void 0 : d.message), m = b.toLowerCase().includes("did not approve"), h = b.toLowerCase().includes("redirect_uri_mismatch"), A = (d == null ? void 0 : d.code) === "OAUTH_FLOW_IN_PROGRESS";
+    const b = Ps(d == null ? void 0 : d.message), m = b.toLowerCase().includes("did not approve"), h = b.toLowerCase().includes("redirect_uri_mismatch"), A = (d == null ? void 0 : d.code) === "OAUTH_FLOW_IN_PROGRESS";
     return {
       ok: !1,
       code: d == null ? void 0 : d.code,
-      error: A ? b : m ? "Google sign-in was cancelled." : h ? `Google OAuth redirect URI mismatch. Register ${n} in Google Cloud Console.` : b ? `Google sign-in could not be completed: ${b}` : "Google sign-in could not be completed."
+      error: A ? b : m ? "Google sign-in was cancelled." : h ? `Google OAuth redirect URI mismatch. Register ${r} in Google Cloud Console.` : b ? `Google sign-in could not be completed: ${b}` : "Google sign-in could not be completed."
     };
   }
   if (!f)
@@ -788,10 +793,10 @@ async function Ns({
   if (p)
     return {
       ok: !1,
-      error: p === "access_denied" ? "Google sign-in was cancelled." : p === "redirect_uri_mismatch" ? `Google OAuth redirect URI mismatch. Register ${n} in Google Cloud Console.` : `Google sign-in failed (${p}). Please try again.`
+      error: p === "access_denied" ? "Google sign-in was cancelled." : p === "redirect_uri_mismatch" ? `Google OAuth redirect URI mismatch. Register ${r} in Google Cloud Console.` : `Google sign-in failed (${p}). Please try again.`
     };
   const a = s.searchParams.get("state"), c = s.searchParams.get("code");
-  if (!a || !Es(r, a))
+  if (!a || !Ls(n, a))
     return {
       ok: !1,
       error: "Invalid OAuth state received. Sign-in aborted for security."
@@ -801,92 +806,92 @@ async function Ns({
       ok: !1,
       error: "Google sign-in did not return an authorization code."
     };
-  const l = await t({
+  const u = await t({
     code: c,
     codeVerifier: o,
-    redirectUri: n
+    redirectUri: r
   });
-  return l.ok ? {
+  return u.ok ? {
     ok: !0,
-    user: l.data.user
+    user: u.data.user
   } : {
     ok: !1,
-    error: l.code === "INVALID_REDIRECT_URI" ? `Google OAuth redirect URI (${n}) is not in the server allowlist.` : l.error || "Failed to verify Google sign-in with the server.",
-    code: l.code
+    error: u.code === "INVALID_REDIRECT_URI" ? `Google OAuth redirect URI (${r}) is not in the server allowlist.` : u.error || "Failed to verify Google sign-in with the server.",
+    code: u.code
   };
 }
-const To = "https://accounts.google.com/o/oauth2/v2/auth", Os = "https://oauth2.googleapis.com/revoke", xt = "https://www.googleapis.com/auth/gmail.send", Cs = 60 * 1e3, ks = "__default__", ma = 200, wt = /* @__PURE__ */ new Map(), On = /* @__PURE__ */ new Map();
-function Qn(e) {
-  return String(e || "").trim() || ks;
+const Oo = "https://accounts.google.com/o/oauth2/v2/auth", Rs = "https://oauth2.googleapis.com/revoke", xt = "https://www.googleapis.com/auth/gmail.send", Ds = 60 * 1e3, vs = "__default__", Aa = 200, Et = /* @__PURE__ */ new Map(), Nr = /* @__PURE__ */ new Map();
+function Xr(e) {
+  return String(e || "").trim() || vs;
 }
-function $r(e) {
+function Vn(e) {
   let t = "";
-  for (let n = 0; n < e.length; n += 1)
-    t += String.fromCharCode(e[n]);
+  for (let r = 0; r < e.length; r += 1)
+    t += String.fromCharCode(e[r]);
   return btoa(t).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function Ao() {
+function Co() {
   const e = new Uint8Array(24);
-  return crypto.getRandomValues(e), $r(e);
+  return crypto.getRandomValues(e), Vn(e);
 }
-function Ls(e = 32) {
+function Ms(e = 32) {
   const t = new Uint8Array(e);
-  return crypto.getRandomValues(t), $r(t);
+  return crypto.getRandomValues(t), Vn(t);
 }
-async function Ps(e) {
-  const t = new TextEncoder().encode(e), n = await crypto.subtle.digest("SHA-256", t);
-  return $r(new Uint8Array(n));
+async function Fs(e) {
+  const t = new TextEncoder().encode(e), r = await crypto.subtle.digest("SHA-256", t);
+  return Vn(new Uint8Array(r));
 }
-function wo(e) {
+function ko(e) {
   return String(e || "").replace(/access_token=[^&\s]+/gi, "access_token=[REDACTED]").replace(/code=[^&\s]+/gi, "code=[REDACTED]").replace(/https?:\/\/\S+/gi, "[URL]").trim();
 }
-function $n(e, t) {
-  const n = String(e || "").toLowerCase();
-  return n.includes("only one web auth flow is allowed at a time") || n.includes("already open") ? "A Google sign-in window is already open. Complete or close it, then try again." : n.includes("timed out") ? "Gmail authorization timed out. Please try connecting again." : n === "access_denied" || n.includes("did not approve") ? 'Gmail authorization was cancelled or blocked. If Google showed Error 403 ("has not completed the Google verification process"), add your Gmail address under OAuth consent screen → Test users in Google Cloud Console (or complete Google app verification).' : n.includes("redirect_uri_mismatch") ? `Gmail OAuth redirect URI mismatch. Register ${t} in Google Cloud Console.` : n === "invalid_scope" ? "Gmail API send scope (gmail.send) is not enabled on the OAuth consent screen in Google Cloud Console." : e ? `Gmail authorization failed (${e}).` : "Gmail authorization could not be completed.";
+function Br(e, t) {
+  const r = String(e || "").toLowerCase();
+  return r.includes("only one web auth flow is allowed at a time") || r.includes("already open") ? "A Google sign-in window is already open. Complete or close it, then try again." : r.includes("timed out") ? "Gmail authorization timed out. Please try connecting again." : r === "access_denied" || r.includes("did not approve") ? 'Gmail authorization was cancelled or blocked. If Google showed Error 403 ("has not completed the Google verification process"), add your Gmail address under OAuth consent screen → Test users in Google Cloud Console (or complete Google app verification).' : r.includes("redirect_uri_mismatch") ? `Gmail OAuth redirect URI mismatch. Register ${t} in Google Cloud Console.` : r === "invalid_scope" ? "Gmail API send scope (gmail.send) is not enabled on the OAuth consent screen in Google Cloud Console." : e ? `Gmail authorization failed (${e}).` : "Gmail authorization could not be completed.";
 }
-function Eo(e, t = Date.now()) {
-  return !!(e && typeof e.accessToken == "string" && e.accessToken.length > 0 && typeof e.expiresAt == "number" && e.expiresAt - Cs > t && String(e.scope || "").split(/\s+/).includes(xt));
+function Lo(e, t = Date.now()) {
+  return !!(e && typeof e.accessToken == "string" && e.accessToken.length > 0 && typeof e.expiresAt == "number" && e.expiresAt - Ds > t && String(e.scope || "").split(/\s+/).includes(xt));
 }
-function ga(e = "", t = Date.now()) {
-  const n = wt.get(Qn(e));
-  return Eo(n, t) ? {
+function wa(e = "", t = Date.now()) {
+  const r = Et.get(Xr(e));
+  return Lo(r, t) ? {
     connected: !0,
-    expiresAt: n.expiresAt,
-    scope: n.scope
+    expiresAt: r.expiresAt,
+    scope: r.scope
   } : { connected: !1, expiresAt: null, scope: null };
 }
-function Cn(e = "") {
+function Or(e = "") {
   if (e) {
-    wt.delete(Qn(e));
+    Et.delete(Xr(e));
     return;
   }
-  wt.clear();
+  Et.clear();
 }
-async function Us(e = "", { fetchImpl: t = globalThis.fetch } = {}) {
-  const n = Qn(e), r = wt.get(n);
-  if (wt.delete(n), r != null && r.accessToken && typeof t == "function")
+async function xs(e = "", { fetchImpl: t = globalThis.fetch } = {}) {
+  const r = Xr(e), n = Et.get(r);
+  if (Et.delete(r), n != null && n.accessToken && typeof t == "function")
     try {
-      await t(Os, {
+      await t(Rs, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: `token=${encodeURIComponent(r.accessToken)}`
+        body: `token=${encodeURIComponent(n.accessToken)}`
       });
     } catch {
     }
   return { ok: !0, connected: !1 };
 }
-function Rs(e = "") {
+function Gs(e = "") {
   const t = String(e || "").toLowerCase();
   return t.includes("interaction_required") || t.includes("consent_required") || t.includes("login_required") || t.includes("account_selection_required") || t.includes("user interaction required") || t.includes("authorization page could not be loaded") || t.includes("did not approve") || t.includes("window was closed") || t.includes("no response");
 }
-async function Ds({
-  clientId: e = pn.googleClientId,
-  exchangeCode: t = as,
-  identityApi: n = typeof chrome < "u" ? chrome.identity : null,
-  storageArea: r = null
+async function js({
+  clientId: e = fr.googleClientId,
+  exchangeCode: t = us,
+  identityApi: r = typeof chrome < "u" ? chrome.identity : null,
+  storageArea: n = null
 } = {}) {
   var b, m, h;
-  if (!n || typeof n.launchWebAuthFlow != "function")
+  if (!r || typeof r.launchWebAuthFlow != "function")
     return {
       ok: !1,
       error: "Gmail connection requires running Autofy as an unpacked Chrome extension."
@@ -896,23 +901,23 @@ async function Ds({
       ok: !1,
       error: "Google OAuth Client ID is not configured in extension/.env."
     };
-  const o = n.getRedirectURL(xr), i = Ao(), u = Ls(32), f = await Ps(u), s = new URL(To);
+  const o = r.getRedirectURL(jn), i = Co(), l = Ms(32), f = await Fs(l), s = new URL(Oo);
   s.searchParams.set("client_id", e), s.searchParams.set("redirect_uri", o), s.searchParams.set("response_type", "code"), s.searchParams.set("scope", xt), s.searchParams.set("access_type", "offline"), s.searchParams.set("prompt", "consent"), s.searchParams.set("include_granted_scopes", "false"), s.searchParams.set("state", i), s.searchParams.set("code_challenge", f), s.searchParams.set("code_challenge_method", "S256");
   let p;
   try {
-    p = await Br({
+    p = await Yn({
       url: s.toString(),
       interactive: !0,
       flowKey: "gmail_connect_pkce",
-      identityApi: n,
-      storageArea: r
+      identityApi: r,
+      storageArea: n
     });
   } catch (A) {
-    const k = wo(A == null ? void 0 : A.message);
+    const O = ko(A == null ? void 0 : A.message);
     return {
       ok: !1,
       code: (A == null ? void 0 : A.code) || "GMAIL_AUTH_FAILED",
-      error: $n(k, o)
+      error: Br(O, o)
     };
   }
   if (!p)
@@ -928,16 +933,16 @@ async function Ds({
     return {
       ok: !1,
       code: c === "access_denied" ? "GMAIL_AUTH_CANCELLED" : "GMAIL_AUTH_FAILED",
-      error: $n(c, o)
+      error: Br(c, o)
     };
   if (a.searchParams.get("state") !== i)
     return { ok: !1, error: "Invalid OAuth state received. Authorization aborted." };
-  const l = a.searchParams.get("code");
-  if (!l)
+  const u = a.searchParams.get("code");
+  if (!u)
     return { ok: !1, error: "Google did not return an authorization code." };
   const d = await t({
-    code: l,
-    codeVerifier: u,
+    code: u,
+    codeVerifier: l,
     redirectUri: o
   });
   return d != null && d.ok ? {
@@ -953,32 +958,32 @@ async function Ds({
     error: (d == null ? void 0 : d.error) || "Could not save Gmail connection."
   };
 }
-async function _a({
+async function Ea({
   clientId: e,
   interactive: t,
-  promptMode: n,
-  flowKey: r,
+  promptMode: r,
+  flowKey: n,
   identityApi: o = typeof chrome < "u" ? chrome.identity : null,
   storageArea: i = null
 }) {
-  const u = o.getRedirectURL(xr), f = Ao(), s = new URL(To);
-  s.searchParams.set("client_id", e), s.searchParams.set("redirect_uri", u), s.searchParams.set("response_type", "token"), s.searchParams.set("scope", xt), s.searchParams.set("state", f), n && s.searchParams.set("prompt", n);
+  const l = o.getRedirectURL(jn), f = Co(), s = new URL(Oo);
+  s.searchParams.set("client_id", e), s.searchParams.set("redirect_uri", l), s.searchParams.set("response_type", "token"), s.searchParams.set("scope", xt), s.searchParams.set("state", f), r && s.searchParams.set("prompt", r);
   let p;
   try {
-    p = await Br({
+    p = await Yn({
       url: s.toString(),
       interactive: t,
-      flowKey: r,
+      flowKey: n,
       identityApi: o,
       storageArea: i
     });
   } catch (m) {
-    const h = wo(m == null ? void 0 : m.message);
+    const h = ko(m == null ? void 0 : m.message);
     return {
       ok: !1,
       code: (m == null ? void 0 : m.code) || "",
       rawError: h,
-      error: $n(h, u)
+      error: Br(h, l)
     };
   }
   if (!p)
@@ -999,12 +1004,12 @@ async function _a({
     return {
       ok: !1,
       rawError: c,
-      error: $n(c, u)
+      error: Br(c, l)
     };
   if (a.get("state") !== f)
     return { ok: !1, error: "Invalid OAuth state received. Authorization aborted." };
-  const l = a.get("access_token");
-  if (!l)
+  const u = a.get("access_token");
+  if (!u)
     return { ok: !1, error: "Google did not return a Gmail access token." };
   const d = String(a.get("scope") || "").trim();
   if (d && !d.split(/\s+/).includes(xt))
@@ -1016,19 +1021,19 @@ async function _a({
   const b = Math.max(60, Number(a.get("expires_in") || 3600));
   return {
     ok: !0,
-    accessToken: l,
+    accessToken: u,
     scope: d || xt,
     expiresIn: b
   };
 }
-async function kn({
+async function Cr({
   userId: e = "",
-  clientId: t = pn.googleClientId,
-  forceConsent: n = !1,
-  allowInteractive: r = !0,
+  clientId: t = fr.googleClientId,
+  forceConsent: r = !1,
+  allowInteractive: n = !0,
   skipCache: o = !1,
   now: i = () => Date.now(),
-  sleep: u = (s) => new Promise((p) => setTimeout(p, s)),
+  sleep: l = (s) => new Promise((p) => setTimeout(p, s)),
   storageArea: f = null
 } = {}) {
   if (typeof chrome > "u" || !chrome.identity || typeof chrome.identity.launchWebAuthFlow != "function")
@@ -1041,10 +1046,10 @@ async function kn({
       ok: !1,
       error: "Google OAuth Client ID is not configured in extension/.env."
     };
-  const s = Qn(e), p = i();
-  if (!o && !n) {
-    const c = wt.get(s);
-    if (Eo(c, p))
+  const s = Xr(e), p = i();
+  if (!o && !r) {
+    const c = Et.get(s);
+    if (Lo(c, p))
       return {
         ok: !0,
         accessToken: c.accessToken,
@@ -1055,13 +1060,13 @@ async function kn({
         source: "cache"
       };
   }
-  if (On.has(s))
-    return On.get(s);
+  if (Nr.has(s))
+    return Nr.get(s);
   const a = (async () => {
-    let c = null, l = n, d = !1;
-    if (!n) {
+    let c = null, u = r, d = !1;
+    if (!r) {
       d = !0;
-      const h = await _a({
+      const h = await Ea({
         clientId: t,
         interactive: !1,
         promptMode: "none",
@@ -1078,16 +1083,16 @@ async function kn({
             error: h.error
           };
         if (h.code === "MISSING_GMAIL_SEND_SCOPE") {
-          if (!r)
+          if (!n)
             return {
               ok: !1,
               code: "MISSING_GMAIL_SEND_SCOPE",
               needsReauth: !0,
               error: h.error
             };
-          l = !0, c = null;
-        } else if (r) {
-          if (!Rs(h.rawError))
+          u = !0, c = null;
+        } else if (n) {
+          if (!Gs(h.rawError))
             return {
               ok: !1,
               code: h.code || "GMAIL_AUTH_FAILED",
@@ -1102,18 +1107,18 @@ async function kn({
       }
     }
     if (!c) {
-      if (!r)
+      if (!n)
         return {
           ok: !1,
           code: "GMAIL_INTERACTION_REQUIRED",
           needsReauth: !0,
           error: "Gmail authorization is required to send emails."
         };
-      d && ma > 0 && await u(ma);
-      const h = await _a({
+      d && Aa > 0 && await l(Aa);
+      const h = await Ea({
         clientId: t,
         interactive: !0,
-        promptMode: l ? "consent" : null,
+        promptMode: u ? "consent" : null,
         flowKey: `gmail_interactive_${s}`,
         storageArea: f
       });
@@ -1126,7 +1131,7 @@ async function kn({
       c = { ...h, reused: !1, source: "interactive" };
     }
     const b = i(), m = b + c.expiresIn * 1e3;
-    return wt.set(s, {
+    return Et.set(s, {
       accessToken: c.accessToken,
       expiresAt: m,
       scope: c.scope,
@@ -1141,14 +1146,14 @@ async function kn({
       source: c.source
     };
   })();
-  On.set(s, a);
+  Nr.set(s, a);
   try {
     return await a;
   } finally {
-    On.delete(s);
+    Nr.delete(s);
   }
 }
-function Io(e = "") {
+function Po(e = "") {
   const t = String(e || "").toLowerCase();
   return t.includes("cannot access a chrome://") || t.includes("extensions gallery cannot be scripted") || t.includes('cannot access contents of url "chrome') || t.includes("restricted") || t.includes("chrome web store") ? {
     code: "RESTRICTED_PAGE",
@@ -1167,10 +1172,10 @@ function Io(e = "") {
     message: "Unable to inspect this webpage right now."
   };
 }
-function No(e) {
+function Uo(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-async function vs(e = No()) {
+async function Bs(e = Uo()) {
   if (!(e != null && e.sidePanel) || typeof e.sidePanel.setPanelBehavior != "function")
     return { ok: !1, supported: !1 };
   try {
@@ -1179,13 +1184,13 @@ async function vs(e = No()) {
     return { ok: !1, supported: !0 };
   }
 }
-async function Ms({ windowId: e = null, chromeApi: t = No() } = {}) {
-  var n;
+async function $s({ windowId: e = null, chromeApi: t = Uo() } = {}) {
+  var r;
   if (!(t != null && t.sidePanel) || typeof t.sidePanel.open != "function") {
     if (t != null && t.runtime && typeof t.runtime.sendMessage == "function")
       try {
         return await t.runtime.sendMessage({
-          type: U.SIDE_PANEL_OPEN,
+          type: P.SIDE_PANEL_OPEN,
           windowId: e
         }) || { ok: !1, supported: !1 };
       } catch {
@@ -1194,17 +1199,17 @@ async function Ms({ windowId: e = null, chromeApi: t = No() } = {}) {
     return { ok: !1, supported: !1 };
   }
   try {
-    let r = e;
-    if (!Number.isInteger(r) && ((n = t == null ? void 0 : t.windows) != null && n.getLastFocused)) {
+    let n = e;
+    if (!Number.isInteger(n) && ((r = t == null ? void 0 : t.windows) != null && r.getLastFocused)) {
       const o = await t.windows.getLastFocused();
-      r = (o == null ? void 0 : o.id) ?? null;
+      n = (o == null ? void 0 : o.id) ?? null;
     }
-    return Number.isInteger(r) ? (await t.sidePanel.open({ windowId: r }), { ok: !0, supported: !0 }) : { ok: !1, error: "Unable to determine the current browser window." };
+    return Number.isInteger(n) ? (await t.sidePanel.open({ windowId: n }), { ok: !0, supported: !0 }) : { ok: !1, error: "Unable to determine the current browser window." };
   } catch {
     return { ok: !1, error: "Unable to open the Autofy side panel." };
   }
 }
-const Yn = Object.freeze({
+const $r = Object.freeze({
   HIGH: 0.85,
   MEDIUM: 0.6
 }), V = Object.freeze({
@@ -1214,13 +1219,13 @@ const Yn = Object.freeze({
   CONFLICT_EXISTING: "conflict_existing",
   MANUAL_ACTION_REQUIRED: "manual_action_required",
   SKIPPED: "skipped"
-}), ha = Object.freeze({
+}), Ia = Object.freeze({
   FILLED: "filled",
   ALREADY_POPULATED: "already_populated",
   SKIPPED: "skipped",
   MANUAL_ACTION_REQUIRED: "manual_action_required",
   FAILED_VERIFICATION: "failed_verification"
-}), hr = new RegExp(
+}), Sn = new RegExp(
   [
     "\\bcurrent\\s*company\\b",
     "\\bcurrent\\s*employer\\b",
@@ -1280,7 +1285,7 @@ const Yn = Object.freeze({
     "\\barrest\\s*(?:history|record)\\b"
   ].join("|"),
   "i"
-), Oo = new RegExp(
+), Ro = new RegExp(
   [
     "\\bagree\\b",
     "\\bconsent\\b",
@@ -1305,7 +1310,7 @@ const Yn = Object.freeze({
     "\\bnon[\\s-]*disclosure\\b"
   ].join("|"),
   "i"
-), Yr = new RegExp(
+), Kn = new RegExp(
   [
     "\\bwhy\\s+(?:should\\s+we\\s+hire|are\\s+you\\s+(?:a\\s+good\\s+fit|interested|applying|the\\s+right)|do\\s+you\\s+want\\s+to\\s+(?:join|work)|this\\s+(?:role|company|position|job))\\b",
     "\\btell\\s+(?:me|us)\\s+about\\s+(?:yourself|your\\s+[a-z0-9\\s]{0,30}(?:background|experience|projects?|work|skills?|achievements?)|a\\s+project)\\b",
@@ -1322,7 +1327,7 @@ const Yn = Object.freeze({
     "\\banything\\s+else\\s+(?:you(?:'d|\\s+would)\\s+like|we\\s+should\\s+know)\\b"
   ].join("|"),
   "i"
-), Fs = new RegExp(
+), Ys = new RegExp(
   [
     "\\bcompany\\b",
     "\\bemployer\\b",
@@ -1352,30 +1357,30 @@ const Yn = Object.freeze({
     "\\bcontact\\s*person\\b"
   ].join("|"),
   "i"
-), xs = /\b(?:second|third|fourth|previous|prior|other|additional)\b|(?:[\s_#\-\[(]+(?:[2-9]|1\d)(?:[\s_\])]|$))/i;
-function Gs(e, t = 160) {
+), Vs = /\b(?:second|third|fourth|previous|prior|other|additional)\b|(?:[\s_#\-\[(]+(?:[2-9]|1\d)(?:[\s_\])]|$))/i;
+function Ks(e, t = 160) {
   return String(e || "").replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").replace(/\s*[*✱]+\s*$/g, "").trim().slice(0, t);
 }
-function js(e, t = 200) {
-  return Gs(e, t);
+function qs(e, t = 200) {
+  return Ks(e, t);
 }
-const Bs = /* @__PURE__ */ new Set(["step", "page", "stage", "tab", "wizardstep", "section"]);
-function $s(e) {
+const Ws = /* @__PURE__ */ new Set(["step", "page", "stage", "tab", "wizardstep", "section"]);
+function Hs(e) {
   if (!e || typeof e != "string") return null;
   try {
     const t = new URL(e);
     if (t.protocol !== "http:" && t.protocol !== "https:")
       return null;
-    const n = new URLSearchParams();
+    const r = new URLSearchParams();
     for (const [o, i] of t.searchParams.entries())
-      Bs.has(o.toLowerCase()) && n.set(o.toLowerCase(), js(i, 32));
-    const r = n.toString();
-    return `${t.origin}${t.pathname}${r ? `?${r}` : ""}`;
+      Ws.has(o.toLowerCase()) && r.set(o.toLowerCase(), qs(i, 32));
+    const n = r.toString();
+    return `${t.origin}${t.pathname}${n ? `?${n}` : ""}`;
   } catch {
     return null;
   }
 }
-function Zn(e) {
+function Qr(e) {
   if (!e || typeof e != "string") return null;
   try {
     const t = new URL(e);
@@ -1384,128 +1389,128 @@ function Zn(e) {
     return null;
   }
 }
-const Sr = "autofy_tab_panel_states", Tr = "autofy_tab_ui_states", Ys = 360 * 60 * 1e3, Vs = 1440 * 60 * 1e3, Ks = 15, qs = 40;
-let Co = {}, ko = {}, Sa = Promise.resolve();
-function er(e) {
+const Tn = "autofy_tab_panel_states", An = "autofy_tab_ui_states", zs = 360 * 60 * 1e3, Js = 1440 * 60 * 1e3, Xs = 15, Qs = 40;
+let Do = {}, vo = {}, Na = Promise.resolve();
+function Zr(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function tr(e) {
-  var t, n;
-  return (t = e == null ? void 0 : e.storage) != null && t.session && typeof e.storage.session.get == "function" ? e.storage.session : (n = e == null ? void 0 : e.storage) != null && n.local && typeof e.storage.local.get == "function" ? e.storage.local : null;
+function en(e) {
+  var t, r;
+  return (t = e == null ? void 0 : e.storage) != null && t.session && typeof e.storage.session.get == "function" ? e.storage.session : (r = e == null ? void 0 : e.storage) != null && r.local && typeof e.storage.local.get == "function" ? e.storage.local : null;
 }
-function Ar(e = {}, t = Date.now()) {
-  const n = Object.entries(e || {}).filter(([, o]) => {
+function wn(e = {}, t = Date.now()) {
+  const r = Object.entries(e || {}).filter(([, o]) => {
     if (!o || typeof o != "object") return !1;
     const i = Number(o.updatedAtMs || Date.parse(o.updatedAt || ""));
-    return Number.isNaN(i) ? !1 : t - i <= Ys;
+    return Number.isNaN(i) ? !1 : t - i <= zs;
   });
-  n.sort(
+  r.sort(
     (o, i) => Number(i[1].updatedAtMs || Date.parse(i[1].updatedAt || 0)) - Number(o[1].updatedAtMs || Date.parse(o[1].updatedAt || 0))
   );
-  const r = {};
-  for (const [o, i] of n.slice(0, Ks))
-    r[o] = i;
-  return r;
+  const n = {};
+  for (const [o, i] of r.slice(0, Xs))
+    n[o] = i;
+  return n;
 }
-async function Lo(e = er()) {
-  const t = tr(e);
+async function Mo(e = Zr()) {
+  const t = en(e);
   if (!t)
-    return Ar(Co);
+    return wn(Do);
   try {
-    const n = await t.get(Sr);
-    return Ar((n == null ? void 0 : n[Sr]) || {});
+    const r = await t.get(Tn);
+    return wn((r == null ? void 0 : r[Tn]) || {});
   } catch {
     return {};
   }
 }
-async function Po(e, t = er()) {
-  const n = Ar(e);
-  Co = n;
-  const r = tr(t);
-  if (r)
+async function Fo(e, t = Zr()) {
+  const r = wn(e);
+  Do = r;
+  const n = en(t);
+  if (n)
     try {
-      await r.set({ [Sr]: n });
+      await n.set({ [Tn]: r });
     } catch {
     }
-  return n;
+  return r;
 }
-async function Vn(e, t = {}, { chromeApi: n, nowMs: r = Date.now() } = {}) {
+async function Yr(e, t = {}, { chromeApi: r, nowMs: n = Date.now() } = {}) {
   if (!Number.isInteger(e) || e <= 0)
     return null;
-  const o = await Lo(n), i = String(e), u = o[i] || {}, f = t.url !== void 0 ? t.url : u.url || "", s = t.origin !== void 0 ? t.origin : Zn(f) || u.origin || null, c = {
-    ...!!(u.origin && s && u.origin !== s) ? {} : u,
+  const o = await Mo(r), i = String(e), l = o[i] || {}, f = t.url !== void 0 ? t.url : l.url || "", s = t.origin !== void 0 ? t.origin : Qr(f) || l.origin || null, c = {
+    ...!!(l.origin && s && l.origin !== s) ? {} : l,
     ...t,
     tabId: e,
     url: f,
     origin: s,
-    updatedAtMs: r,
-    updatedAt: new Date(r).toISOString()
+    updatedAtMs: n,
+    updatedAt: new Date(n).toISOString()
   };
-  return o[i] = c, await Po(o, n), c;
+  return o[i] = c, await Fo(o, r), c;
 }
-async function Ws(e, { chromeApi: t } = {}) {
+async function Zs(e, { chromeApi: t } = {}) {
   if (!Number.isInteger(e) || e <= 0)
     return;
-  const n = await Lo(t);
-  Object.prototype.hasOwnProperty.call(n, String(e)) && (delete n[String(e)], await Po(n, t)), await Xs(e, { chromeApi: t });
+  const r = await Mo(t);
+  Object.prototype.hasOwnProperty.call(r, String(e)) && (delete r[String(e)], await Fo(r, t)), await nc(e, { chromeApi: t });
 }
-function wr(e = {}, t = Date.now()) {
-  const n = Object.entries(e || {}).filter(([, o]) => {
+function En(e = {}, t = Date.now()) {
+  const r = Object.entries(e || {}).filter(([, o]) => {
     if (!o || typeof o != "object") return !1;
     const i = Number(o.updatedAtMs || Date.parse(o.updatedAt || ""));
-    return Number.isNaN(i) ? !1 : t - i <= Vs;
+    return Number.isNaN(i) ? !1 : t - i <= Js;
   });
-  n.sort(
+  r.sort(
     (o, i) => Number(i[1].updatedAtMs || Date.parse(i[1].updatedAt || 0)) - Number(o[1].updatedAtMs || Date.parse(o[1].updatedAt || 0))
   );
-  const r = {};
-  for (const [o, i] of n.slice(0, qs))
-    r[o] = i;
-  return r;
+  const n = {};
+  for (const [o, i] of r.slice(0, Qs))
+    n[o] = i;
+  return n;
 }
-async function Hs(e = er()) {
-  const t = tr(e);
+async function ec(e = Zr()) {
+  const t = en(e);
   if (!t)
-    return wr(ko);
+    return En(vo);
   try {
-    const n = await t.get(Tr);
-    return wr((n == null ? void 0 : n[Tr]) || {});
+    const r = await t.get(An);
+    return En((r == null ? void 0 : r[An]) || {});
   } catch {
     return {};
   }
 }
-async function zs(e, t = er()) {
-  const n = wr(e);
-  ko = n;
-  const r = tr(t);
-  if (r)
+async function tc(e, t = Zr()) {
+  const r = En(e);
+  vo = r;
+  const n = en(t);
+  if (n)
     try {
-      await r.set({ [Tr]: n });
+      await n.set({ [An]: r });
     } catch {
     }
-  return n;
+  return r;
 }
-function Js(e) {
-  const t = Sa.then(e, e);
-  return Sa = t.catch(() => {
+function rc(e) {
+  const t = Na.then(e, e);
+  return Na = t.catch(() => {
   }), t;
 }
-async function Xs(e, { chromeApi: t } = {}) {
-  !Number.isInteger(e) || e <= 0 || await Js(async () => {
-    const n = await Hs(t);
-    Object.prototype.hasOwnProperty.call(n, String(e)) && (delete n[String(e)], await zs(n, t));
+async function nc(e, { chromeApi: t } = {}) {
+  !Number.isInteger(e) || e <= 0 || await rc(async () => {
+    const r = await ec(t);
+    Object.prototype.hasOwnProperty.call(r, String(e)) && (delete r[String(e)], await tc(r, t));
   });
 }
-const Er = "autofy_fill_job_contexts_v1", Ta = 1800 * 1e3, Qs = 90 * 1e3, Zs = 12;
-let Ir = { byTab: {}, openerLinks: {} };
-function Uo(e) {
+const In = "autofy_fill_job_contexts_v1", Oa = 1800 * 1e3, ac = 90 * 1e3, oc = 12;
+let Nn = { byTab: {}, openerLinks: {} };
+function xo(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function Ro(e) {
-  var t, n;
-  return (t = e == null ? void 0 : e.storage) != null && t.session && typeof e.storage.session.get == "function" ? e.storage.session : (n = e == null ? void 0 : e.storage) != null && n.local && typeof e.storage.local.get == "function" ? e.storage.local : null;
+function Go(e) {
+  var t, r;
+  return (t = e == null ? void 0 : e.storage) != null && t.session && typeof e.storage.session.get == "function" ? e.storage.session : (r = e == null ? void 0 : e.storage) != null && r.local && typeof e.storage.local.get == "function" ? e.storage.local : null;
 }
-function ec(e) {
+function ic(e) {
   if (!e || typeof e != "string") return "";
   try {
     const t = new URL(e);
@@ -1514,93 +1519,93 @@ function ec(e) {
     return "";
   }
 }
-function tc(e = "") {
+function sc(e = "") {
   try {
-    const n = new URL(e).pathname.match(/(\d{5,15})/);
-    if (n) return n[1];
+    const r = new URL(e).pathname.match(/(\d{5,15})/);
+    if (r) return r[1];
   } catch {
   }
   return "";
 }
-function Mn(e, t = Date.now()) {
-  const n = {}, r = Object.entries((e == null ? void 0 : e.byTab) || {}).filter(([, i]) => {
+function vr(e, t = Date.now()) {
+  const r = {}, n = Object.entries((e == null ? void 0 : e.byTab) || {}).filter(([, i]) => {
     if (!i || typeof i != "object") return !1;
-    const u = Number(i.updatedAtMs || 0);
-    return u > 0 && t - u <= Ta;
+    const l = Number(i.updatedAtMs || 0);
+    return l > 0 && t - l <= Oa;
   });
-  r.sort((i, u) => Number(u[1].updatedAtMs || 0) - Number(i[1].updatedAtMs || 0));
-  for (const [i, u] of r.slice(0, Zs))
-    n[i] = u;
+  n.sort((i, l) => Number(l[1].updatedAtMs || 0) - Number(i[1].updatedAtMs || 0));
+  for (const [i, l] of n.slice(0, oc))
+    r[i] = l;
   const o = {};
-  for (const [i, u] of Object.entries((e == null ? void 0 : e.openerLinks) || {}))
-    u && t - Number(u.createdAtMs || 0) <= Ta && (o[i] = u);
-  return { byTab: n, openerLinks: o };
+  for (const [i, l] of Object.entries((e == null ? void 0 : e.openerLinks) || {}))
+    l && t - Number(l.createdAtMs || 0) <= Oa && (o[i] = l);
+  return { byTab: r, openerLinks: o };
 }
-async function Vr(e = Uo(), t = Date.now()) {
-  const n = Ro(e);
-  if (!n) return Mn(Ir, t);
+async function qn(e = xo(), t = Date.now()) {
+  const r = Go(e);
+  if (!r) return vr(Nn, t);
   try {
-    const r = await n.get(Er);
-    return Mn((r == null ? void 0 : r[Er]) || { byTab: {}, openerLinks: {} }, t);
+    const n = await r.get(In);
+    return vr((n == null ? void 0 : n[In]) || { byTab: {}, openerLinks: {} }, t);
   } catch {
-    return Mn(Ir, t);
+    return vr(Nn, t);
   }
 }
-async function Kr(e, t = Uo(), n = Date.now()) {
-  const r = Mn(e, n);
-  Ir = r;
-  const o = Ro(t);
+async function Wn(e, t = xo(), r = Date.now()) {
+  const n = vr(e, r);
+  Nn = n;
+  const o = Go(t);
   if (o)
     try {
-      await o.set({ [Er]: r });
+      await o.set({ [In]: n });
     } catch {
     }
-  return r;
+  return n;
 }
-function nc({ url: e = "", jobTitle: t = "", companyName: n = "", jobDescription: r = "" } = {}) {
-  const o = String(e || "").split("#")[0].split("?")[0].trim().toLowerCase(), i = String(t || "").trim().toLowerCase(), u = String(n || "").trim().toLowerCase(), f = Math.floor(String(r || "").length / 100);
-  return `${o}::${i}::${u}::${f}`;
+function cc({ url: e = "", jobTitle: t = "", companyName: r = "", jobDescription: n = "" } = {}) {
+  const o = String(e || "").split("#")[0].split("?")[0].trim().toLowerCase(), i = String(t || "").trim().toLowerCase(), l = String(r || "").trim().toLowerCase(), f = Math.floor(String(n || "").length / 100);
+  return `${o}::${i}::${l}::${f}`;
 }
-async function rc(e, t, { chromeApi: n, nowMs: r = Date.now() } = {}) {
+async function lc(e, t, { chromeApi: r, nowMs: n = Date.now() } = {}) {
   if (!Number.isInteger(e) || e <= 0 || !t) return null;
-  const o = await Vr(n, r), i = String(e), u = o.byTab[i] || {}, f = t.sourceUrl || t.url || u.sourceUrl || "", s = {
-    ...u,
+  const o = await qn(r, n), i = String(e), l = o.byTab[i] || {}, f = t.sourceUrl || t.url || l.sourceUrl || "", s = {
+    ...l,
     ...t,
     tabId: e,
     sourceUrl: f,
-    origin: ec(f) || u.origin || "",
-    jobSlugId: tc(f) || u.jobSlugId || "",
-    fingerprint: nc({
+    origin: ic(f) || l.origin || "",
+    jobSlugId: sc(f) || l.jobSlugId || "",
+    fingerprint: cc({
       url: f,
-      jobTitle: t.jobTitle ?? u.jobTitle,
-      companyName: t.companyName ?? u.companyName,
-      jobDescription: t.jobDescription ?? u.jobDescription
+      jobTitle: t.jobTitle ?? l.jobTitle,
+      companyName: t.companyName ?? l.companyName,
+      jobDescription: t.jobDescription ?? l.jobDescription
     }),
-    updatedAtMs: r,
-    updatedAt: new Date(r).toISOString()
+    updatedAtMs: n,
+    updatedAt: new Date(n).toISOString()
   };
-  return o.byTab[i] = s, await Kr(o, n, r), s;
+  return o.byTab[i] = s, await Wn(o, r, n), s;
 }
-async function ac(e, t, { chromeApi: n, nowMs: r = Date.now() } = {}) {
+async function uc(e, t, { chromeApi: r, nowMs: n = Date.now() } = {}) {
   if (!Number.isInteger(e) || !Number.isInteger(t) || e <= 0 || t <= 0)
     return null;
-  const o = await Vr(n, r), i = o.byTab[String(t)] || null;
-  o.openerLinks[String(e)] = { openerTabId: t, createdAtMs: r };
-  const f = i && r - Number(i.updatedAtMs || 0) <= Qs && (!!i.waitingForForm || i.pageKind === "job_detail");
+  const o = await qn(r, n), i = o.byTab[String(t)] || null;
+  o.openerLinks[String(e)] = { openerTabId: t, createdAtMs: n };
+  const f = i && n - Number(i.updatedAtMs || 0) <= ac && (!!i.waitingForForm || i.pageKind === "job_detail");
   return f && (o.byTab[String(e)] = {
     ...i,
     tabId: e,
     inheritedFromTabId: t,
-    inheritedAtMs: r,
-    updatedAtMs: r
-  }), await Kr(o, n, r), f ? i : null;
+    inheritedAtMs: n,
+    updatedAtMs: n
+  }), await Wn(o, r, n), f ? i : null;
 }
-async function oc(e, { chromeApi: t } = {}) {
+async function dc(e, { chromeApi: t } = {}) {
   if (!Number.isInteger(e) || e <= 0) return;
-  const n = await Vr(t);
-  delete n.byTab[String(e)], delete n.openerLinks[String(e)], await Kr(n, t);
+  const r = await qn(t);
+  delete r.byTab[String(e)], delete r.openerLinks[String(e)], await Wn(r, t);
 }
-const ic = [
+const fc = [
   { key: "india", regex: /\b(?:india|indian|in)\b/i },
   { key: "us", regex: /\b(?:united\s*states|u\.?s\.?a?\.?|america)\b/i },
   { key: "uk", regex: /\b(?:united\s*kingdom|u\.?k\.?|britain|england)\b/i },
@@ -1612,7 +1617,7 @@ const ic = [
   { key: "uae", regex: /\b(?:uae|united\s*arab\s*emirates|dubai)\b/i },
   { key: "ireland", regex: /\b(?:ireland|irish)\b/i },
   { key: "netherlands", regex: /\b(?:netherlands|dutch|holland)\b/i }
-], sc = [
+], pc = [
   { key: "javascript", regex: /\bjavascript\b|\bjs\b/i },
   { key: "typescript", regex: /\btypescript\b|\bts\b/i },
   { key: "react_native", regex: /\breact[\s-]*native\b/i },
@@ -1642,7 +1647,7 @@ const ic = [
   { key: "docker", regex: /\bdocker\b/i },
   { key: "kubernetes", regex: /\bkubernetes\b|\bk8s\b/i },
   { key: "graphql", regex: /\bgraphql\b/i }
-], cc = /* @__PURE__ */ new Set([
+], bc = /* @__PURE__ */ new Set([
   "the",
   "and",
   "for",
@@ -1703,7 +1708,7 @@ const ic = [
   "eligible",
   "able",
   "willing"
-]), lc = [
+]), yc = [
   {
     topic: "visa_sponsorship",
     category: be.SPONSORSHIP,
@@ -1831,40 +1836,40 @@ const ic = [
     test: (e) => /\blinkedin\b|\bgithub\b|\bportfolio\b|\bwebsite\b/.test(e)
   }
 ];
-function Nr(e = "") {
+function On(e = "") {
   return String(e || "").toLowerCase().replace(/\s*\*+\s*$/g, "").replace(/[^a-z0-9+#.\s]/g, " ").replace(/\s+/g, " ").trim();
 }
-function uc(e = "") {
+function mc(e = "") {
   const t = String(e || "").replace(/[_-]+/g, " ");
-  for (const n of ic) {
-    if (n.key === "india") {
+  for (const r of fc) {
+    if (r.key === "india") {
       if (/\bindia\b|\bindian\b/i.test(t) || /\bIN\b/.test(t))
         return "india";
       continue;
     }
-    if (n.regex.test(t))
-      return n.key;
+    if (r.regex.test(t))
+      return r.key;
   }
   return "";
 }
-function dc(e = "") {
+function gc(e = "") {
   const t = String(e || "").replace(/[_]+/g, " ");
-  for (const n of sc)
-    if (n.regex.test(t))
-      return n.key;
+  for (const r of pc)
+    if (r.regex.test(t))
+      return r.key;
   return "";
 }
-function Aa(e = "", t = "") {
-  const n = Nr(e).replace(/[_-]+/g, " "), r = String(t || "").trim();
+function Ca(e = "", t = "") {
+  const r = On(e).replace(/[_-]+/g, " "), n = String(t || "").trim();
   let o = null;
-  for (const c of lc)
-    if (c.test(n)) {
+  for (const c of yc)
+    if (c.test(r)) {
       o = c;
       break;
     }
-  const i = (o == null ? void 0 : o.topic) || "general_question", u = (o == null ? void 0 : o.category) || be.COMMON;
+  const i = (o == null ? void 0 : o.topic) || "general_question", l = (o == null ? void 0 : o.category) || be.COMMON;
   let f = (o == null ? void 0 : o.meaning) || "general_application_question";
-  const s = uc(n), p = dc(n);
+  const s = mc(r), p = gc(r);
   let a = "";
   if (i === "work_authorization" || i === "visa_sponsorship")
     a = s ? `country:${s}` : "country:unspecified", f = `${i}:${a}`;
@@ -1882,27 +1887,27 @@ function Aa(e = "", t = "") {
     a = `tech:${p}`;
   else if (s)
     a = `country:${s}`;
-  else if (r) {
-    const c = /@\s*([^,\-|]+)$/i.exec(r);
+  else if (n) {
+    const c = /@\s*([^,\-|]+)$/i.exec(n);
     c != null && c[1] && (a = `company:${c[1].trim().toLowerCase().slice(0, 40)}`);
   }
   return {
     normalizedTopic: i,
-    category: u,
+    category: l,
     normalizedMeaning: f,
     contextKey: a,
     country: s,
     tech: p
   };
 }
-function wa(e = "") {
+function ka(e = "") {
   const t = String(e || "").toLowerCase().replace(/\bc\+\+/g, "cpp").replace(/\bc#/g, "csharp").replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
   return new Set(
-    t.split(" ").filter((n) => n.length >= 2 && !cc.has(n))
+    t.split(" ").filter((r) => r.length >= 2 && !bc.has(r))
   );
 }
-function fc(e, t) {
-  var o, i, u, f;
+function _c(e, t) {
+  var o, i, l, f;
   if (!e || !t || e.normalizedTopic === "work_authorization" && t.normalizedTopic === "visa_sponsorship" || e.normalizedTopic === "visa_sponsorship" && t.normalizedTopic === "work_authorization" || e.normalizedTopic === "expected_salary" && t.normalizedTopic === "current_salary" || e.normalizedTopic === "current_salary" && t.normalizedTopic === "expected_salary" || e.normalizedTopic === "current_company" && t.normalizedTopic === "previous_company" || e.normalizedTopic === "previous_company" && t.normalizedTopic === "current_company")
     return !1;
   if (e.normalizedTopic === "work_authorization" || e.normalizedTopic === "visa_sponsorship" || t.normalizedTopic === "work_authorization" || t.normalizedTopic === "visa_sponsorship") {
@@ -1911,53 +1916,53 @@ function fc(e, t) {
       return !1;
   } else if (e.country && t.country && e.country !== t.country)
     return !1;
-  const n = e.tech || ((u = e.contextKey) != null && u.startsWith("tech:") ? e.contextKey.slice(5) : ""), r = t.tech || ((f = t.contextKey) != null && f.startsWith("tech:") ? t.contextKey.slice(5) : "");
-  return !(n !== r && (e.normalizedTopic === "years_experience" || t.normalizedTopic === "years_experience" || n && r));
+  const r = e.tech || ((l = e.contextKey) != null && l.startsWith("tech:") ? e.contextKey.slice(5) : ""), n = t.tech || ((f = t.contextKey) != null && f.startsWith("tech:") ? t.contextKey.slice(5) : "");
+  return !(r !== n && (e.normalizedTopic === "years_experience" || t.normalizedTopic === "years_experience" || r && n));
 }
-function pc(e = "", t = [], { minScore: n = 0.72, allowTopicMatch: r = !1, limit: o = 5, isBlockedFn: i = null } = {}) {
-  const u = Nr(e);
-  if (!u || u.length < 3) return [];
+function hc(e = "", t = [], { minScore: r = 0.72, allowTopicMatch: n = !1, limit: o = 5, isBlockedFn: i = null } = {}) {
+  const l = On(e);
+  if (!l || l.length < 3) return [];
   if (typeof i == "function" && i(e)) return [];
-  const f = Aa(e), s = wa(e), p = [];
+  const f = Ca(e), s = ka(e), p = [];
   for (const a of Array.isArray(t) ? t : []) {
-    const c = (a == null ? void 0 : a.questionText) || "", l = String((a == null ? void 0 : a.answerText) || "").trim();
-    if (!c || !l || typeof i == "function" && i(c)) continue;
-    const d = Nr(c);
+    const c = (a == null ? void 0 : a.questionText) || "", u = String((a == null ? void 0 : a.answerText) || "").trim();
+    if (!c || !u || typeof i == "function" && i(c)) continue;
+    const d = On(c);
     if (!d) continue;
-    const b = Aa(c, a.jobContextHint || "");
-    if (a.normalizedTopic && a.normalizedTopic !== "general_question" && b.normalizedTopic === "general_question" && (b.normalizedTopic = a.normalizedTopic), a.contextKey && !b.contextKey && (b.contextKey = a.contextKey), !fc(f, b))
+    const b = Ca(c, a.jobContextHint || "");
+    if (a.normalizedTopic && a.normalizedTopic !== "general_question" && b.normalizedTopic === "general_question" && (b.normalizedTopic = a.normalizedTopic), a.contextKey && !b.contextKey && (b.contextKey = a.contextKey), !_c(f, b))
       continue;
-    if (d === u) {
+    if (d === l) {
       p.push({ entry: a, score: 1, exact: !0, semantics: b });
       continue;
     }
     if (f.normalizedTopic !== "general_question" && f.normalizedTopic === b.normalizedTopic && f.normalizedMeaning === b.normalizedMeaning && (f.contextKey || "") === (b.contextKey || "") && !(f.normalizedTopic === "projects_contributions" || f.normalizedTopic === "technical_skills" || f.normalizedTopic === "education" || f.normalizedTopic === "links")) {
       p.push({
         entry: a,
-        score: r ? 0.94 : 0.92,
+        score: n ? 0.94 : 0.92,
         exact: !1,
         semantics: b
       });
       continue;
     }
-    const m = wa(c);
+    const m = ka(c);
     if (s.size === 0 || m.size === 0) continue;
     let h = 0;
-    for (const C of s)
-      m.has(C) && (h += 1);
+    for (const k of s)
+      m.has(k) && (h += 1);
     if (h === 0) {
-      r && f.normalizedTopic !== "general_question" && f.normalizedTopic === b.normalizedTopic && p.push({ entry: a, score: 0.76, exact: !1, semantics: b });
+      n && f.normalizedTopic !== "general_question" && f.normalizedTopic === b.normalizedTopic && p.push({ entry: a, score: 0.76, exact: !1, semantics: b });
       continue;
     }
-    const A = s.size + m.size - h, k = A > 0 ? h / A : 0, N = h / Math.min(s.size, m.size), _ = f.normalizedTopic !== "general_question" && f.normalizedTopic === b.normalizedTopic ? 0.12 : 0, S = Math.max(
-      k + _,
+    const A = s.size + m.size - h, O = A > 0 ? h / A : 0, N = h / Math.min(s.size, m.size), _ = f.normalizedTopic !== "general_question" && f.normalizedTopic === b.normalizedTopic ? 0.12 : 0, S = Math.max(
+      O + _,
       h >= 2 && N >= 0.8 ? 0.88 : 0
     ), I = Math.min(0.97, Number(S.toFixed(3)));
-    I >= n && p.push({ entry: a, score: I, exact: !1, semantics: b });
+    I >= r && p.push({ entry: a, score: I, exact: !1, semantics: b });
   }
   return p.sort((a, c) => c.score - a.score), p.slice(0, o);
 }
-const bc = "autofy_local_saved_answers_v1:", yc = new RegExp(
+const Sc = "autofy_local_saved_answers_v1:", Tc = new RegExp(
   [
     "\\bpassword\\b",
     "\\bpasscode\\b",
@@ -2002,34 +2007,34 @@ const bc = "autofy_local_saved_answers_v1:", yc = new RegExp(
   ].join("|"),
   "i"
 );
-function mc(e) {
+function Ac(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function gc(e) {
-  return `${bc}${String(e || "anon").trim()}`;
+function wc(e) {
+  return `${Sc}${String(e || "anon").trim()}`;
 }
-function Kn(e = "") {
-  return yc.test(String(e || ""));
+function Vr(e = "") {
+  return Tc.test(String(e || ""));
 }
-async function Do(e, { chromeApi: t = mc() } = {}) {
-  var n;
-  if (!e || !((n = t == null ? void 0 : t.storage) != null && n.local)) return [];
+async function jo(e, { chromeApi: t = Ac() } = {}) {
+  var r;
+  if (!e || !((r = t == null ? void 0 : t.storage) != null && r.local)) return [];
   try {
-    const r = gc(e), o = await t.storage.local.get(r);
-    return (Array.isArray(o == null ? void 0 : o[r]) ? o[r] : []).filter((u) => (u == null ? void 0 : u.questionText) && (u == null ? void 0 : u.answerText) && !Kn(u.questionText));
+    const n = wc(e), o = await t.storage.local.get(n);
+    return (Array.isArray(o == null ? void 0 : o[n]) ? o[n] : []).filter((l) => (l == null ? void 0 : l.questionText) && (l == null ? void 0 : l.answerText) && !Vr(l.questionText));
   } catch {
     return [];
   }
 }
-function _c(e = "", t = []) {
-  return pc(e, t, {
+function Ec(e = "", t = []) {
+  return hc(e, t, {
     minScore: 0.72,
     allowTopicMatch: !1,
     limit: 1,
-    isBlockedFn: Kn
+    isBlockedFn: Vr
   })[0] || null;
 }
-const hc = [
+const Ic = [
   "971",
   // UAE
   "966",
@@ -2062,92 +2067,92 @@ const hc = [
   // US / Canada
 ];
 function ct(e = "") {
-  const t = String(e || "").trim(), n = t.replace(/\D/g, ""), r = /^\s*\+/.test(t);
-  if (!n)
+  const t = String(e || "").trim(), r = t.replace(/\D/g, ""), n = /^\s*\+/.test(t);
+  if (!r)
     return { raw: t, digits: "", dialCode: "", nationalDigits: "", hasPlus: !1 };
-  for (const o of hc) {
-    if (r && n.startsWith(o) && n.length >= o.length + 7)
+  for (const o of Ic) {
+    if (n && r.startsWith(o) && r.length >= o.length + 7)
       return {
         raw: t,
-        digits: n,
+        digits: r,
         dialCode: o,
-        nationalDigits: n.slice(o.length),
+        nationalDigits: r.slice(o.length),
         hasPlus: !0
       };
-    if (!r && o.length >= 2 && n.startsWith(o) && n.length === o.length + 10)
+    if (!n && o.length >= 2 && r.startsWith(o) && r.length === o.length + 10)
       return {
         raw: t,
-        digits: n,
+        digits: r,
         dialCode: o,
-        nationalDigits: n.slice(o.length),
+        nationalDigits: r.slice(o.length),
         hasPlus: !1
       };
-    if (!r && o === "1" && n.startsWith("1") && n.length === 11)
+    if (!n && o === "1" && r.startsWith("1") && r.length === 11)
       return {
         raw: t,
-        digits: n,
+        digits: r,
         dialCode: "1",
-        nationalDigits: n.slice(1),
+        nationalDigits: r.slice(1),
         hasPlus: !1
       };
   }
   return {
     raw: t,
-    digits: n,
+    digits: r,
     dialCode: "",
-    nationalDigits: n,
-    hasPlus: r
+    nationalDigits: r,
+    hasPlus: n
   };
 }
-function Sc(e) {
-  var r;
-  const t = (r = e == null ? void 0 : e.getAttribute) == null ? void 0 : r.call(e, "maxlength"), n = t != null ? Number(t) : Number(e == null ? void 0 : e.maxLength);
-  return Number.isInteger(n) && n > 0 ? n : null;
-}
-function Tc(e) {
+function Nc(e) {
   var n;
-  const t = String(((n = e == null ? void 0 : e.getAttribute) == null ? void 0 : n.call(e, "pattern")) || (e == null ? void 0 : e.pattern) || "");
+  const t = (n = e == null ? void 0 : e.getAttribute) == null ? void 0 : n.call(e, "maxlength"), r = t != null ? Number(t) : Number(e == null ? void 0 : e.maxLength);
+  return Number.isInteger(r) && r > 0 ? r : null;
+}
+function Oc(e) {
+  var r;
+  const t = String(((r = e == null ? void 0 : e.getAttribute) == null ? void 0 : r.call(e, "pattern")) || (e == null ? void 0 : e.pattern) || "");
   return t ? /^(?:\^)?(?:\[0-9\]|\\d)(?:\{\d+(?:,\d*)?\}|\+)(?:\$)?$/.test(t.trim()) : !1;
 }
-function vo(e, t, { hasCountryCodeSibling: n = !1 } = {}) {
+function Bo(e, t, { hasCountryCodeSibling: r = !1 } = {}) {
   var f;
-  const r = ct(e);
-  if (!r.raw) return "";
-  const o = Sc(t), i = String(((f = t == null ? void 0 : t.getAttribute) == null ? void 0 : f.call(t, "inputmode")) || "").toLowerCase(), u = Tc(t) || i === "numeric";
-  if (n && r.nationalDigits)
-    return r.nationalDigits;
-  if (o !== null && r.raw.length > o) {
-    if (r.nationalDigits && r.nationalDigits.length <= o)
-      return r.nationalDigits;
-    if (r.digits && r.digits.length <= o)
-      return r.digits;
+  const n = ct(e);
+  if (!n.raw) return "";
+  const o = Nc(t), i = String(((f = t == null ? void 0 : t.getAttribute) == null ? void 0 : f.call(t, "inputmode")) || "").toLowerCase(), l = Oc(t) || i === "numeric";
+  if (r && n.nationalDigits)
+    return n.nationalDigits;
+  if (o !== null && n.raw.length > o) {
+    if (n.nationalDigits && n.nationalDigits.length <= o)
+      return n.nationalDigits;
+    if (n.digits && n.digits.length <= o)
+      return n.digits;
   }
-  return o === 10 && r.nationalDigits.length === 10 ? r.nationalDigits : u ? r.nationalDigits.length === 10 ? r.nationalDigits : r.digits : r.raw;
+  return o === 10 && n.nationalDigits.length === 10 ? n.nationalDigits : l ? n.nationalDigits.length === 10 ? n.nationalDigits : n.digits : n.raw;
 }
-function Ac(e, t = null) {
+function Cc(e, t = null) {
   if (!(t != null && t.hasSibling))
     return { ok: !0, verifiable: !0, matchedDialCode: "" };
-  const n = String(t.dialCode || "").replace(/\D/g, ""), r = ct(e).dialCode;
-  return n ? r ? n !== r ? {
+  const r = String(t.dialCode || "").replace(/\D/g, ""), n = ct(e).dialCode;
+  return r ? n ? r !== n ? {
     ok: !1,
     verifiable: !1,
-    reason: `Country-code selector is set to +${n}, which does not match your saved phone number (+${r}). Select the matching country code manually.`
-  } : { ok: !0, verifiable: !0, matchedDialCode: n } : {
+    reason: `Country-code selector is set to +${r}, which does not match your saved phone number (+${n}). Select the matching country code manually.`
+  } : { ok: !0, verifiable: !0, matchedDialCode: r } : {
     ok: !1,
     verifiable: !1,
-    reason: `Separate country-code selector (+${n}) is present, but your saved phone number has no country code to verify against it. Fill manually.`
+    reason: `Separate country-code selector (+${r}) is present, but your saved phone number has no country code to verify against it. Fill manually.`
   } : {
     ok: !1,
     verifiable: !1,
     reason: "Separate country-code selector is present and its selected value could not be verified. Confirm the country code and phone number manually."
   };
 }
-function Ea(e, t, n = null) {
-  const r = String(e ?? "").trim(), o = String(t ?? "").trim();
-  if (!r || !o)
+function La(e, t, r = null) {
+  const n = String(e ?? "").trim(), o = String(t ?? "").trim();
+  if (!n || !o)
     return { match: !1, normalizedMatch: !1, countryMismatch: !1 };
-  if (n != null && n.hasSibling) {
-    const f = Ac(o, n);
+  if (r != null && r.hasSibling) {
+    const f = Cc(o, r);
     if (!f.ok)
       return {
         match: !1,
@@ -2156,12 +2161,12 @@ function Ea(e, t, n = null) {
         reason: f.reason
       };
   }
-  if (r.toLowerCase() === o.toLowerCase())
+  if (n.toLowerCase() === o.toLowerCase())
     return { match: !0, normalizedMatch: !1, countryMismatch: !1 };
-  const i = ct(r), u = ct(o);
-  return !i.digits || !u.digits ? { match: !1, normalizedMatch: !1, countryMismatch: !1 } : i.digits === u.digits ? { match: !0, normalizedMatch: !0, countryMismatch: !1 } : u.nationalDigits.length >= 7 && i.nationalDigits === u.nationalDigits && (!i.dialCode || !u.dialCode || i.dialCode === u.dialCode) ? { match: !0, normalizedMatch: !0, countryMismatch: !1 } : { match: !1, normalizedMatch: !1, countryMismatch: !1 };
+  const i = ct(n), l = ct(o);
+  return !i.digits || !l.digits ? { match: !1, normalizedMatch: !1, countryMismatch: !1 } : i.digits === l.digits ? { match: !0, normalizedMatch: !0, countryMismatch: !1 } : l.nationalDigits.length >= 7 && i.nationalDigits === l.nationalDigits && (!i.dialCode || !l.dialCode || i.dialCode === l.dialCode) ? { match: !0, normalizedMatch: !0, countryMismatch: !1 } : { match: !1, normalizedMatch: !1, countryMismatch: !1 };
 }
-const wc = /* @__PURE__ */ new Set([
+const kc = /* @__PURE__ */ new Set([
   "the",
   "and",
   "for",
@@ -2209,7 +2214,7 @@ const wc = /* @__PURE__ */ new Set([
   "of",
   "as",
   "an"
-]), Ec = /\b(?:full\s+address|street\s+address|street|complete\s+address|permanent\s+address|current\s+address|mailing\s+address|residential\s+address|postal\s+address|home\s+address|address\s+line)\b/i, Ic = /\b(?:city|state|based|located|location|hometown|reside|live|region)\b/i, Nc = /\[(?:JOB_TITLE|COMPANY|COMPANY_NAME|RELEVANT_SKILLS|SKILLS|PROJECT|NAME|ROLE|DATE|URL)\]/i, it = [
+]), Lc = /\b(?:full\s+address|street\s+address|street|complete\s+address|permanent\s+address|current\s+address|mailing\s+address|residential\s+address|postal\s+address|home\s+address|address\s+line)\b/i, Pc = /\b(?:city|state|based|located|location|hometown|reside|live|region)\b/i, Uc = /\[(?:JOB_TITLE|COMPANY|COMPANY_NAME|RELEVANT_SKILLS|SKILLS|PROJECT|NAME|ROLE|DATE|URL)\]/i, it = [
   "January",
   "February",
   "March",
@@ -2222,7 +2227,7 @@ const wc = /* @__PURE__ */ new Set([
   "October",
   "November",
   "December"
-], Ia = [
+], Pa = [
   "bachelor of technology",
   "b.tech",
   "b.tech.",
@@ -2233,65 +2238,65 @@ const wc = /* @__PURE__ */ new Set([
   "bachelor degree",
   "undergraduate"
 ];
-function Or(e = "") {
+function Cn(e = "") {
   return String(e || "").toLowerCase().replace(/[_/\\]+/g, " ").replace(/[^a-z0-9.+#\s-]/g, " ").replace(/\s+/g, " ").trim();
 }
-function Na(e = "") {
+function Ua(e = "") {
   return new Set(
-    Or(e).split(" ").filter((t) => t.length >= 2 && !wc.has(t))
+    Cn(e).split(" ").filter((t) => t.length >= 2 && !kc.has(t))
   );
 }
-function Oc(e = "", t = "") {
-  const n = Or(e), r = Or(t);
-  if (!n || !r) return 0;
-  if (n === r) return 1;
-  const o = Na(n), i = Na(r);
+function Rc(e = "", t = "") {
+  const r = Cn(e), n = Cn(t);
+  if (!r || !n) return 0;
+  if (r === n) return 1;
+  const o = Ua(r), i = Ua(n);
   if (o.size === 0 || i.size === 0) return 0;
-  let u = 0;
+  let l = 0;
   for (const s of o)
-    i.has(s) && (u += 1);
-  if (u === 0) return 0;
-  const f = u / (o.size + i.size - u);
+    i.has(s) && (l += 1);
+  if (l === 0) return 0;
+  const f = l / (o.size + i.size - l);
   if (f === 1) return 0.96;
-  if ((n.includes(r) || r.includes(n)) && f >= 0.72) {
-    const s = Math.min(n.length, r.length) / Math.max(n.length, r.length);
+  if ((r.includes(n) || n.includes(r)) && f >= 0.72) {
+    const s = Math.min(r.length, n.length) / Math.max(r.length, n.length);
     if (s >= 0.55) return Math.max(0.82, s);
   }
   return f;
 }
-function rn(e = "") {
-  return Nc.test(String(e || ""));
+function nr(e = "") {
+  return Uc.test(String(e || ""));
 }
-function Cc(e = "", t = 0) {
-  const n = String(e || "").trim();
-  if (!t || t <= 0 || n.length <= t) return n;
-  const r = n.slice(0, t), o = Math.max(r.lastIndexOf(". "), r.lastIndexOf("! "), r.lastIndexOf("? "));
+function Dc(e = "", t = 0) {
+  const r = String(e || "").trim();
+  if (!t || t <= 0 || r.length <= t) return r;
+  const n = r.slice(0, t), o = Math.max(n.lastIndexOf(". "), n.lastIndexOf("! "), n.lastIndexOf("? "));
   if (o >= Math.floor(t * 0.55))
-    return r.slice(0, o + 1).trim();
-  const i = r.lastIndexOf(" ");
-  return i >= Math.floor(t * 0.6) ? r.slice(0, i).trim() : r.trim();
+    return n.slice(0, o + 1).trim();
+  const i = n.lastIndexOf(" ");
+  return i >= Math.floor(t * 0.6) ? n.slice(0, i).trim() : n.trim();
 }
-function Mo(e = "") {
+function $o(e = "") {
   const t = String(e || "").trim();
   if (!t) return null;
-  const n = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
-  if (n) {
-    const f = Number(n[2]) - 1;
+  const r = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if (r) {
+    const f = Number(r[2]) - 1;
     return {
-      year: n[1],
-      month: n[2],
-      day: n[3],
+      year: r[1],
+      month: r[2],
+      day: r[3],
       monthName: it[f] || ""
     };
   }
-  const r = /^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/.exec(t);
-  if (r) {
-    const f = it.findIndex((s) => s.toLowerCase().startsWith(r[2].toLowerCase().slice(0, 3)));
+  const n = /^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/.exec(t);
+  if (n) {
+    const f = it.findIndex((s) => s.toLowerCase().startsWith(n[2].toLowerCase().slice(0, 3)));
     if (f >= 0)
       return {
-        year: r[3],
+        year: n[3],
         month: String(f + 1).padStart(2, "0"),
-        day: String(r[1]).padStart(2, "0"),
+        day: String(n[1]).padStart(2, "0"),
         monthName: it[f]
       };
   }
@@ -2308,152 +2313,152 @@ function Mo(e = "") {
   const i = /^(19|20)\d{2}$/.exec(t);
   if (i)
     return { year: i[0], month: "", day: "", monthName: "" };
-  const u = it.findIndex((f) => {
+  const l = it.findIndex((f) => {
     const s = f.toLowerCase(), p = t.toLowerCase().replace(/\.$/, "");
     return p === s || p === s.slice(0, 3) || f === "September" && p === "sept";
   });
-  return u >= 0 ? {
+  return l >= 0 ? {
     year: "",
-    month: String(u + 1).padStart(2, "0"),
+    month: String(l + 1).padStart(2, "0"),
     day: "",
-    monthName: it[u]
+    monthName: it[l]
   } : null;
 }
-function Fo(e = "", t = {}) {
-  const n = Mo(e);
-  if (!n) return String(e || "").trim();
-  const r = `${t.label || ""} ${t.name || ""} ${t.placeholder || ""}`.toLowerCase();
-  return t.type === "date" && n.year && n.month && n.day ? `${n.year}-${n.month}-${n.day}` : /\b(?:year|passing\s*year|grad\s*year)\b/.test(r) && !/\bdate\b/.test(r) ? n.year : /\bmonth\b/.test(r) && !/\b(?:year|date|day)\b/.test(r) ? n.monthName || n.month : /\bmm\s*\/\s*dd\s*\/\s*yyyy\b/.test(r) && n.month && n.day ? `${n.month}/${n.day}/${n.year}` : /\byyyy\s*-\s*mm\s*-\s*dd\b/.test(r) && n.month && n.day ? `${n.year}-${n.month}-${n.day}` : /\bdd\s*-\s*mm\s*-\s*yyyy\b/.test(r) && n.month && n.day ? `${n.day}-${n.month}-${n.year}` : /\bdd\s*\/\s*mm\s*\/\s*yyyy\b/.test(r) && n.month && n.day ? `${n.day}/${n.month}/${n.year}` : n.day && n.month && n.year ? `${n.day}/${n.month}/${n.year}` : n.year || String(e || "").trim();
+function Yo(e = "", t = {}) {
+  const r = $o(e);
+  if (!r) return String(e || "").trim();
+  const n = `${t.label || ""} ${t.name || ""} ${t.placeholder || ""}`.toLowerCase();
+  return t.type === "date" && r.year && r.month && r.day ? `${r.year}-${r.month}-${r.day}` : /\b(?:year|passing\s*year|grad\s*year)\b/.test(n) && !/\bdate\b/.test(n) ? r.year : /\bmonth\b/.test(n) && !/\b(?:year|date|day)\b/.test(n) ? r.monthName || r.month : /\bmm\s*\/\s*dd\s*\/\s*yyyy\b/.test(n) && r.month && r.day ? `${r.month}/${r.day}/${r.year}` : /\byyyy\s*-\s*mm\s*-\s*dd\b/.test(n) && r.month && r.day ? `${r.year}-${r.month}-${r.day}` : /\bdd\s*-\s*mm\s*-\s*yyyy\b/.test(n) && r.month && r.day ? `${r.day}-${r.month}-${r.year}` : /\bdd\s*\/\s*mm\s*\/\s*yyyy\b/.test(n) && r.month && r.day ? `${r.day}/${r.month}/${r.year}` : r.day && r.month && r.year ? `${r.day}/${r.month}/${r.year}` : r.year || String(e || "").trim();
 }
-function kc(e = [], t = {}) {
-  const n = e.map((l) => String((l == null ? void 0 : l.answerText) || l || "").trim()).filter(Boolean);
-  if (n.length === 0) return "";
-  const r = Number(t.maxLength || t.maxlength || 0), o = n.map((l) => ({ raw: l, digits: l.replace(/\D/g, "") })), i = o.find((l) => l.digits.length === 10), u = n.find((l) => /^\+\d+$/.test(l)), f = n.find((l) => /^\+\d+\s+\d+$/.test(l)), s = o.find((l) => /^\d{11,15}$/.test(l.raw)), p = {
-    maxLength: r > 0 ? r : -1,
+function vc(e = [], t = {}) {
+  const r = e.map((u) => String((u == null ? void 0 : u.answerText) || u || "").trim()).filter(Boolean);
+  if (r.length === 0) return "";
+  const n = Number(t.maxLength || t.maxlength || 0), o = r.map((u) => ({ raw: u, digits: u.replace(/\D/g, "") })), i = o.find((u) => u.digits.length === 10), l = r.find((u) => /^\+\d+$/.test(u)), f = r.find((u) => /^\+\d+\s+\d+$/.test(u)), s = o.find((u) => /^\d{11,15}$/.test(u.raw)), p = {
+    maxLength: n > 0 ? n : -1,
     pattern: t.pattern || "",
-    getAttribute(l) {
-      return l === "maxlength" ? r > 0 ? String(r) : null : l === "inputmode" ? t.inputMode || "" : l === "pattern" ? t.pattern || "" : null;
+    getAttribute(u) {
+      return u === "maxlength" ? n > 0 ? String(n) : null : u === "inputmode" ? t.inputMode || "" : u === "pattern" ? t.pattern || "" : null;
     }
   };
   let a = "";
-  t.hasCountryCodeSibling || r === 10 || r > 0 && r < 14 || t.inputMode === "numeric" ? a = (i == null ? void 0 : i.raw) || ct(f || n[0]).nationalDigits || "" : t.type === "tel" && f && (!r || f.length <= r) ? a = f : a = f || u || (i == null ? void 0 : i.raw) || (s == null ? void 0 : s.raw) || n[0];
-  const c = vo(a, p, {
+  t.hasCountryCodeSibling || n === 10 || n > 0 && n < 14 || t.inputMode === "numeric" ? a = (i == null ? void 0 : i.raw) || ct(f || r[0]).nationalDigits || "" : t.type === "tel" && f && (!n || f.length <= n) ? a = f : a = f || l || (i == null ? void 0 : i.raw) || (s == null ? void 0 : s.raw) || r[0];
+  const c = Bo(a, p, {
     hasCountryCodeSibling: !!t.hasCountryCodeSibling
   });
-  return r > 0 && c.length > r ? "" : c;
+  return n > 0 && c.length > n ? "" : c;
 }
-const Lc = [
+const Mc = [
   ["male", "man"],
   ["female", "woman"],
   ["non-binary", "nonbinary", "non binary"],
   ["prefer not to say", "decline to answer", "decline to self-identify"]
 ];
-function qr(e = {}) {
-  return (Array.isArray(e.options) ? e.options : []).filter((n) => !(n && typeof n == "object" && n.disabled === !0)).map((n) => typeof n == "string" ? n : (n == null ? void 0 : n.label) || (n == null ? void 0 : n.text) || (n == null ? void 0 : n.value) || "").map((n) => String(n || "").trim()).filter(Boolean);
+function Hn(e = {}) {
+  return (Array.isArray(e.options) ? e.options : []).filter((r) => !(r && typeof r == "object" && r.disabled === !0)).map((r) => typeof r == "string" ? r : (r == null ? void 0 : r.label) || (r == null ? void 0 : r.text) || (r == null ? void 0 : r.value) || "").map((r) => String(r || "").trim()).filter(Boolean);
 }
-function Oa(e = "") {
+function Ra(e = "") {
   return String(e || "").trim().toLowerCase().replace(/[.,()]+/g, "").replace(/\s+/g, " ");
 }
-function Pc(e = "", t = "") {
+function Fc(e = "", t = "") {
   return e === "yes" ? /^yes(?:[,:;\s-]|$)/i.test(t) : e === "no" ? /^no(?:[,:;\s-]|$)/i.test(t) : !1;
 }
-function dn(e = "", t = {}) {
-  const n = qr(t);
-  if (n.length === 0) return e;
-  const r = String(e || "").trim().toLowerCase();
-  if (!r) return "";
-  const o = n.find((s) => s.toLowerCase() === r);
+function ur(e = "", t = {}) {
+  const r = Hn(t);
+  if (r.length === 0) return e;
+  const n = String(e || "").trim().toLowerCase();
+  if (!n) return "";
+  const o = r.find((s) => s.toLowerCase() === n);
   if (o) return o;
-  const i = Oa(r);
-  for (const s of Lc)
+  const i = Ra(n);
+  for (const s of Mc)
     if (s.includes(i)) {
-      const p = n.filter((a) => s.includes(Oa(a)));
+      const p = r.filter((a) => s.includes(Ra(a)));
       if (p.length === 1) return p[0];
     }
-  if (r === "yes" || r === "no") {
-    const s = n.filter((p) => Pc(r, p.toLowerCase()));
+  if (n === "yes" || n === "no") {
+    const s = r.filter((p) => Fc(n, p.toLowerCase()));
     if (s.length === 1) return s[0];
   }
-  const u = it.findIndex((s) => {
-    const p = s.toLowerCase(), a = r.replace(/\.$/, "");
+  const l = it.findIndex((s) => {
+    const p = s.toLowerCase(), a = n.replace(/\.$/, "");
     return a === p || a === p.slice(0, 3) || s === "September" && a === "sept";
   });
-  if (u >= 0) {
-    const s = it[u].toLowerCase(), p = s.slice(0, 3), a = n.find((c) => {
-      const l = c.toLowerCase().replace(/\.$/, "").trim();
-      return l === s || l === p || s === "september" && l === "sept";
+  if (l >= 0) {
+    const s = it[l].toLowerCase(), p = s.slice(0, 3), a = r.find((c) => {
+      const u = c.toLowerCase().replace(/\.$/, "").trim();
+      return u === s || u === p || s === "september" && u === "sept";
     });
     if (a) return a;
   }
-  if (Ia.some((s) => r.includes(s)))
-    for (const s of Ia) {
-      const p = n.find((a) => a.toLowerCase() === s || a.toLowerCase().includes(s));
+  if (Pa.some((s) => n.includes(s)))
+    for (const s of Pa) {
+      const p = r.find((a) => a.toLowerCase() === s || a.toLowerCase().includes(s));
       if (p) return p;
     }
-  const f = n.filter((s) => {
+  const f = r.filter((s) => {
     const p = s.toLowerCase();
-    return p.startsWith(`${r} `) || p.includes(`(${r})`);
+    return p.startsWith(`${n} `) || p.includes(`(${n})`);
   });
   return f.length === 1 ? f[0] : "";
 }
-function Uc(e = "", t = {}) {
-  const n = qr(t);
-  if (n.length === 0) return "";
-  const r = String(e || "").split(/[,;\n|•]+/).map((u) => u.trim()).filter(Boolean);
+function xc(e = "", t = {}) {
+  const r = Hn(t);
   if (r.length === 0) return "";
+  const n = String(e || "").split(/[,;\n|•]+/).map((l) => l.trim()).filter(Boolean);
+  if (n.length === 0) return "";
   const o = [], i = /* @__PURE__ */ new Set();
-  for (const u of r) {
-    const f = dn(u, { ...t, options: n });
+  for (const l of n) {
+    const f = ur(l, { ...t, options: r });
     f && !i.has(f.toLowerCase()) && (i.add(f.toLowerCase()), o.push(f));
   }
   return o.join(", ");
 }
-function Rc(e = "", t = {}) {
-  const n = [], r = (i) => {
-    const u = String(i || "").trim();
-    u && !n.includes(u) && n.push(u);
+function Gc(e = "", t = {}) {
+  const r = [], n = (i) => {
+    const l = String(i || "").trim();
+    l && !r.includes(l) && r.push(l);
   };
-  r(Fo(e, t));
-  const o = Mo(e);
+  n(Yo(e, t));
+  const o = $o(e);
   if (o) {
-    const i = `${t.label || ""} ${t.name || ""} ${t.placeholder || ""}`.toLowerCase(), u = /\bmonth\b/.test(i) && !/\b(?:year|date|day)\b/.test(i);
+    const i = `${t.label || ""} ${t.name || ""} ${t.placeholder || ""}`.toLowerCase(), l = /\bmonth\b/.test(i) && !/\b(?:year|date|day)\b/.test(i);
     if (/\b(?:year|passing\s*year|grad\s*year)\b/.test(i) && !/\bdate\b/.test(i) && o.year)
-      return r(o.year), n;
-    if (u && o.monthName || o.monthName && !o.day && !o.year)
-      return r(o.monthName), r(o.monthName.slice(0, 3)), o.month && (r(o.month), r(String(Number(o.month)))), n;
-    o.day && o.month && o.year ? (r(`${o.year}-${o.month}-${o.day}`), r(`${o.day}/${o.month}/${o.year}`), r(`${o.day}-${o.month}-${o.year}`), r(`${o.month}/${o.day}/${o.year}`), r(`${Number(o.day)} ${o.monthName} ${o.year}`), r(`${Number(o.day)} ${o.monthName.slice(0, 3)} ${o.year}`)) : o.year && r(o.year);
+      return n(o.year), r;
+    if (l && o.monthName || o.monthName && !o.day && !o.year)
+      return n(o.monthName), n(o.monthName.slice(0, 3)), o.month && (n(o.month), n(String(Number(o.month)))), r;
+    o.day && o.month && o.year ? (n(`${o.year}-${o.month}-${o.day}`), n(`${o.day}/${o.month}/${o.year}`), n(`${o.day}-${o.month}-${o.year}`), n(`${o.month}/${o.day}/${o.year}`), n(`${Number(o.day)} ${o.monthName} ${o.year}`), n(`${Number(o.day)} ${o.monthName.slice(0, 3)} ${o.year}`)) : o.year && n(o.year);
   }
-  return r(e), n;
+  return n(e), r;
 }
-function Dc(e = [], t = {}) {
-  const n = qr(t);
-  if (n.length === 0) return "";
-  const r = /* @__PURE__ */ new Set();
+function jc(e = [], t = {}) {
+  const r = Hn(t);
+  if (r.length === 0) return "";
+  const n = /* @__PURE__ */ new Set();
   for (const i of e) {
-    const u = String((i == null ? void 0 : i.answerText) || i || "").split(/[,;|•]+/);
-    for (const f of u) {
+    const l = String((i == null ? void 0 : i.answerText) || i || "").split(/[,;|•]+/);
+    for (const f of l) {
       const s = f.trim().toLowerCase();
-      s && s.length >= 2 && (r.add(s), s.endsWith(".js") && r.add(s.slice(0, -3)));
+      s && s.length >= 2 && (n.add(s), s.endsWith(".js") && n.add(s.slice(0, -3)));
     }
   }
   const o = [];
-  for (const i of n) {
-    const u = i.trim().toLowerCase(), f = u.endsWith(".js") ? u.slice(0, -3) : u;
-    (r.has(u) || r.has(f)) && o.push(i);
+  for (const i of r) {
+    const l = i.trim().toLowerCase(), f = l.endsWith(".js") ? l.slice(0, -3) : l;
+    (n.has(l) || n.has(f)) && o.push(i);
   }
   return o.join(", ");
 }
-function Ln({
+function kr({
   field: e,
   librarySnapshot: t = null,
-  jobContext: n = {}
+  jobContext: r = {}
 } = {}) {
   if (!e || !t) return null;
-  const { questions: r = [], answers: o = [], links: i = [] } = t;
-  if (!Array.isArray(r) || !Array.isArray(o) || !Array.isArray(i) || r.length === 0 || o.length === 0 || i.length === 0) return null;
-  const u = String(e.label || "").trim();
-  if (!u) return null;
-  const f = `${u} ${e.name || ""}`.toLowerCase(), s = /\b(?:specialization|specialisation|major|branch|field\s+of\s+study|stream)\b/.test(f) && !/\bdegree\b/.test(f), p = /\b(?:degree|qualification|education\s+level)\b/.test(f) && !/\b(?:specialization|major|branch|field\s+of\s+study)\b/.test(f), a = /* @__PURE__ */ new Map();
+  const { questions: n = [], answers: o = [], links: i = [] } = t;
+  if (!Array.isArray(n) || !Array.isArray(o) || !Array.isArray(i) || n.length === 0 || o.length === 0 || i.length === 0) return null;
+  const l = String(e.label || "").trim();
+  if (!l) return null;
+  const f = `${l} ${e.name || ""}`.toLowerCase(), s = /\b(?:specialization|specialisation|major|branch|field\s+of\s+study|stream)\b/.test(f) && !/\bdegree\b/.test(f), p = /\b(?:degree|qualification|education\s+level)\b/.test(f) && !/\b(?:specialization|major|branch|field\s+of\s+study)\b/.test(f), a = /* @__PURE__ */ new Map();
   for (const g of o)
     g != null && g.id && g.active !== !1 && g.approved !== !1 && g.answerText && a.set(String(g.id), g);
   const c = /* @__PURE__ */ new Map();
@@ -2462,9 +2467,9 @@ function Ln({
     const E = String(g.questionId);
     c.has(E) || c.set(E, []), c.get(E).push(g);
   }
-  const l = e.type === "select" || e.type === "custom-select" || e.type === "radio-group" || e.type === "checkbox-group";
+  const u = e.type === "select" || e.type === "custom-select" || e.type === "radio-group" || e.type === "checkbox-group";
   if (e.type === "checkbox-group" && /\bskill|technolog|tool|language|framework|stack\b/.test(f)) {
-    const g = Array.from(a.values()).filter((M) => M.category === "skills" || M.answerType === "skills"), E = Dc(g, e);
+    const g = Array.from(a.values()).filter((M) => M.category === "skills" || M.answerType === "skills"), E = jc(g, e);
     if (E)
       return {
         value: E,
@@ -2478,7 +2483,7 @@ function Ln({
     const g = Array.from(a.values()).find(
       (E) => E.key === "portfolio_url" || E.context === "personal_portfolio"
     );
-    if (g && !rn(g.answerText))
+    if (g && !nr(g.answerText))
       return {
         value: g.answerText,
         confidence: 0.97,
@@ -2489,7 +2494,7 @@ function Ln({
       };
   }
   if (/\b(?:project\s+(?:url|link)|demo\s+(?:url|link)|live\s+(?:url|link))\b/.test(f)) {
-    const g = `${f} ${n.jobTitle || ""} ${n.jobDescription || ""}`.toLowerCase(), E = [
+    const g = `${f} ${r.jobTitle || ""} ${r.jobDescription || ""}`.toLowerCase(), E = [
       { test: /\bsettle\s*up\b|expense|settlement/, key: "project_settleup_url", label: "SettleUp" },
       { test: /\biraya\b|e-?commerce|shopping|fashion/, key: "project_iraya_url", label: "IRAYA" },
       { test: /\breffto\b|robotics|education/, key: "project_reffto_url", label: "Reffto" }
@@ -2497,7 +2502,7 @@ function Ln({
     for (const M of E)
       if (M.test.test(f)) {
         const x = Array.from(a.values()).find((F) => F.key === M.key);
-        if (x && !rn(x.answerText))
+        if (x && !nr(x.answerText))
           return {
             value: x.answerText,
             confidence: 0.96,
@@ -2510,7 +2515,7 @@ function Ln({
     for (const M of E)
       if (M.test.test(g)) {
         const x = Array.from(a.values()).find((F) => F.key === M.key);
-        if (x && !rn(x.answerText))
+        if (x && !nr(x.answerText))
           return {
             value: x.answerText,
             confidence: 0.88,
@@ -2522,11 +2527,11 @@ function Ln({
       }
   }
   const d = [];
-  for (const g of r) {
+  for (const g of n) {
     if (g.active === !1) continue;
     const E = c.get(String(g.id));
     if (!E || E.length === 0) continue;
-    const M = Oc(u, g.questionText);
+    const M = Rc(l, g.questionText);
     M >= 0.72 && d.push({ question: g, similarity: M, links: E });
   }
   if (d.length === 0) return null;
@@ -2535,14 +2540,14 @@ function Ln({
     answer: a.get(String(g.answerId)),
     linkPriority: Number(g.priority || 5),
     contextOverride: g.contextOverride || ""
-  })).filter((g) => g.answer && !rn(g.answer.answerText));
+  })).filter((g) => g.answer && !nr(g.answer.answerText));
   if (m.length === 0) return null;
   const h = m.filter(({ answer: g }) => {
     var E;
     return !(s && ((E = g.context) != null && E.startsWith("degree")) || p && g.context === "specialization_only");
   });
   if (h.length === 0) return null;
-  const A = String(n.jobTitle || "").toLowerCase(), k = Number(e.maxLength || e.maxlength || 0), N = Ec.test(f), _ = !N && Ic.test(f), S = h.some(
+  const A = String(r.jobTitle || "").toLowerCase(), O = Number(e.maxLength || e.maxlength || 0), N = Lc.test(f), _ = !N && Pc.test(f), S = h.some(
     ({ answer: g }) => g.key === "location_city_state" || g.context === "city_state"
   ), I = h.some(
     ({ answer: g }) => g.key === "location_full" || g.context === "full_address"
@@ -2552,35 +2557,35 @@ function Ln({
     if (x !== M) return x - M;
     if (S && I) {
       if (N) {
-        const G = g.answer.key === "location_full" || g.answer.context === "full_address" ? 1 : 0, P = E.answer.key === "location_full" || E.answer.context === "full_address" ? 1 : 0;
-        if (P !== G) return P - G;
+        const G = g.answer.key === "location_full" || g.answer.context === "full_address" ? 1 : 0, U = E.answer.key === "location_full" || E.answer.context === "full_address" ? 1 : 0;
+        if (U !== G) return U - G;
       } else if (_) {
-        const G = g.answer.key === "location_city_state" || g.answer.context === "city_state" ? 1 : 0, P = E.answer.key === "location_city_state" || E.answer.context === "city_state" ? 1 : 0;
-        if (P !== G) return P - G;
+        const G = g.answer.key === "location_city_state" || g.answer.context === "city_state" ? 1 : 0, U = E.answer.key === "location_city_state" || E.answer.context === "city_state" ? 1 : 0;
+        if (U !== G) return U - G;
       }
     }
     if (e.type === "tel") {
-      const G = g.answer.answerType === "phone" ? 1 : 0, P = E.answer.answerType === "phone" ? 1 : 0;
-      if (P !== G) return P - G;
+      const G = g.answer.answerType === "phone" ? 1 : 0, U = E.answer.answerType === "phone" ? 1 : 0;
+      if (U !== G) return U - G;
     } else if (e.type === "date") {
-      const G = g.answer.answerType === "date" ? 1 : 0, P = E.answer.answerType === "date" ? 1 : 0;
-      if (P !== G) return P - G;
-    } else if (l) {
-      const G = g.answer.answerType === "select" ? 1 : 0, P = E.answer.answerType === "select" ? 1 : 0;
-      if (P !== G) return P - G;
+      const G = g.answer.answerType === "date" ? 1 : 0, U = E.answer.answerType === "date" ? 1 : 0;
+      if (U !== G) return U - G;
+    } else if (u) {
+      const G = g.answer.answerType === "select" ? 1 : 0, U = E.answer.answerType === "select" ? 1 : 0;
+      if (U !== G) return U - G;
     }
-    if (e.type === "text" || k > 0 && k <= 220) {
-      const G = g.answer.answerType === "short" ? 1 : 0, P = E.answer.answerType === "short" ? 1 : 0;
-      if (P !== G) return P - G;
+    if (e.type === "text" || O > 0 && O <= 220) {
+      const G = g.answer.answerType === "short" ? 1 : 0, U = E.answer.answerType === "short" ? 1 : 0;
+      if (U !== G) return U - G;
     } else if (e.type === "textarea") {
-      const G = g.answer.answerType === "detailed" ? 2 : g.answer.answerType === "medium" ? 1 : 0, P = E.answer.answerType === "detailed" ? 2 : E.answer.answerType === "medium" ? 1 : 0;
-      if (P !== G) return P - G;
+      const G = g.answer.answerType === "detailed" ? 2 : g.answer.answerType === "medium" ? 1 : 0, U = E.answer.answerType === "detailed" ? 2 : E.answer.answerType === "medium" ? 1 : 0;
+      if (U !== G) return U - G;
     }
     return E.linkPriority !== g.linkPriority ? E.linkPriority - g.linkPriority : Number(E.answer.priority || 5) - Number(g.answer.priority || 5);
   });
-  const C = h[0].answer;
-  if (C.answerType === "phone" || e.type === "tel") {
-    const g = h.filter((x) => x.answer.answerType === "phone"), E = g.length > 0 ? g : h, M = kc(E.map((x) => x.answer), e);
+  const k = h[0].answer;
+  if (k.answerType === "phone" || e.type === "tel") {
+    const g = h.filter((x) => x.answer.answerType === "phone"), E = g.length > 0 ? g : h, M = vc(E.map((x) => x.answer), e);
     if (M)
       return {
         value: M,
@@ -2591,14 +2596,14 @@ function Ln({
         matchType: b.similarity === 1 ? "exact" : "semantic",
         reason: "Formatted phone number from your Personal Answer Library."
       };
-    if (k > 0) return null;
+    if (O > 0) return null;
   }
-  if (C.answerType === "date" || e.type === "date") {
-    if (l) {
+  if (k.answerType === "date" || e.type === "date") {
+    if (u) {
       for (const E of h) {
-        const M = Rc(E.answer.answerText, e);
+        const M = Gc(E.answer.answerText, e);
         for (const x of M) {
-          const F = dn(x, e);
+          const F = ur(x, e);
           if (F)
             return {
               value: F,
@@ -2613,23 +2618,23 @@ function Ln({
       }
       return null;
     }
-    const g = Fo(C.answerText, e);
-    if (g && (!k || g.length <= k))
+    const g = Yo(k.answerText, e);
+    if (g && (!O || g.length <= O))
       return {
         value: g,
         confidence: Number(Math.min(0.95, b.similarity).toFixed(2)),
         source: "personal_library",
-        answerId: C.id,
+        answerId: k.id,
         matchedQuestion: b.question.questionText,
         matchType: b.similarity === 1 ? "exact" : "semantic",
         reason: "Formatted date from your Personal Answer Library."
       };
-    if (k > 0 && g.length > k) return null;
+    if (O > 0 && g.length > O) return null;
   }
-  if (l) {
+  if (u) {
     if (e.type === "checkbox-group") {
       for (const g of h) {
-        const E = Uc(g.answer.answerText, e);
+        const E = xc(g.answer.answerText, e);
         if (E)
           return {
             value: E,
@@ -2644,7 +2649,7 @@ function Ln({
       return null;
     }
     for (const g of h) {
-      const E = dn(g.answer.answerText, e);
+      const E = ur(g.answer.answerText, e);
       if (E)
         return {
           value: E,
@@ -2658,8 +2663,8 @@ function Ln({
     }
     return null;
   }
-  const v = h[0].answer, L = Cc(v.answerText, k);
-  return !L || rn(L) ? null : {
+  const v = h[0].answer, L = Dc(v.answerText, O);
+  return !L || nr(L) ? null : {
     value: L,
     confidence: Number(Math.min(0.95, b.similarity).toFixed(2)),
     source: "personal_library",
@@ -2669,7 +2674,7 @@ function Ln({
     reason: "Reused from your approved Personal Answer Library."
   };
 }
-const xo = [
+const Vo = [
   "password",
   "one-time-code",
   "cc-",
@@ -2678,7 +2683,7 @@ const xo = [
   "webauthn",
   "bday",
   "sex"
-], Go = new RegExp(
+], Ko = new RegExp(
   [
     "\\bpassword\\b",
     "\\bpasscode\\b",
@@ -2748,107 +2753,107 @@ const xo = [
     "\\barrest\\s*(?:history|record)\\b"
   ].join("|"),
   "i"
-), vc = /\bgender\b/i, Mc = /\b(?:date\s*of\s*birth|dob|birth\s*date|birthdate|birthday)\b/i, Fc = new RegExp(
-  Go.source.replace("\\bgender\\b|", ""),
+), Bc = /\bgender\b/i, $c = /\b(?:date\s*of\s*birth|dob|birth\s*date|birthdate|birthday)\b/i, Yc = new RegExp(
+  Ko.source.replace("\\bgender\\b|", ""),
   "i"
-), Ca = new RegExp(
-  Go.source.replace("\\bdate\\s*of\\s*birth\\b|", "").replace("\\bdob\\b|", "").replace("\\bbirth\\s*date\\b|", "").replace("\\bbirthdate\\b|", "").replace("\\bbirthday\\b|", ""),
+), Da = new RegExp(
+  Ko.source.replace("\\bdate\\s*of\\s*birth\\b|", "").replace("\\bdob\\b|", "").replace("\\bbirth\\s*date\\b|", "").replace("\\bbirthdate\\b|", "").replace("\\bbirthday\\b|", ""),
   "i"
 );
-function jo(e, t = "") {
-  var n, r, o, i, u;
+function qo(e, t = "") {
+  var r, n, o, i, l;
   return [
-    ((n = e == null ? void 0 : e.getAttribute) == null ? void 0 : n.call(e, "name")) || "",
-    ((r = e == null ? void 0 : e.getAttribute) == null ? void 0 : r.call(e, "id")) || "",
+    ((r = e == null ? void 0 : e.getAttribute) == null ? void 0 : r.call(e, "name")) || "",
+    ((n = e == null ? void 0 : e.getAttribute) == null ? void 0 : n.call(e, "id")) || "",
     (e == null ? void 0 : e.name) || "",
     (e == null ? void 0 : e.id) || "",
     ((o = e == null ? void 0 : e.getAttribute) == null ? void 0 : o.call(e, "data-testid")) || "",
     ((i = e == null ? void 0 : e.getAttribute) == null ? void 0 : i.call(e, "aria-label")) || "",
-    ((u = e == null ? void 0 : e.getAttribute) == null ? void 0 : u.call(e, "placeholder")) || "",
+    ((l = e == null ? void 0 : e.getAttribute) == null ? void 0 : l.call(e, "placeholder")) || "",
     t || ""
   ].join(" ").replace(/[_-]+/g, " ");
 }
-function ka(e, t = "") {
+function va(e, t = "") {
   var o;
-  const n = jo(e, t), r = String(((o = e == null ? void 0 : e.getAttribute) == null ? void 0 : o.call(e, "autocomplete")) || (e == null ? void 0 : e.autocomplete) || "").toLowerCase();
-  return r && xo.some((i) => r.includes(i)) ? !1 : vc.test(n) && !Fc.test(n);
+  const r = qo(e, t), n = String(((o = e == null ? void 0 : e.getAttribute) == null ? void 0 : o.call(e, "autocomplete")) || (e == null ? void 0 : e.autocomplete) || "").toLowerCase();
+  return n && Vo.some((i) => n.includes(i)) ? !1 : Bc.test(r) && !Yc.test(r);
 }
-function xc(e, t = "") {
+function Vc(e, t = "") {
   var i;
-  const n = jo(e, t), r = String(((i = e == null ? void 0 : e.getAttribute) == null ? void 0 : i.call(e, "autocomplete")) || (e == null ? void 0 : e.autocomplete) || "").toLowerCase();
-  return r && xo.some((u) => u !== "bday" && r.includes(u)) ? !1 : (r.includes("bday") || Mc.test(n)) && !Ca.test(n);
+  const r = qo(e, t), n = String(((i = e == null ? void 0 : e.getAttribute) == null ? void 0 : i.call(e, "autocomplete")) || (e == null ? void 0 : e.autocomplete) || "").toLowerCase();
+  return n && Vo.some((l) => l !== "bday" && n.includes(l)) ? !1 : (n.includes("bday") || $c.test(r)) && !Da.test(r);
 }
-function oe(e, t = 500) {
+function ie(e, t = 500) {
   return String(e || "").trim().slice(0, t);
 }
-function Gc(e) {
-  const t = oe(e, 120).replace(/\s+/g, " ");
+function Kc(e) {
+  const t = ie(e, 120).replace(/\s+/g, " ");
   if (!t)
     return { fullName: "", firstName: "", middleName: "", lastName: "" };
-  const n = t.split(" ").filter(Boolean);
-  return n.length === 1 ? { fullName: t, firstName: "", middleName: "", lastName: "" } : n.length === 2 ? {
+  const r = t.split(" ").filter(Boolean);
+  return r.length === 1 ? { fullName: t, firstName: "", middleName: "", lastName: "" } : r.length === 2 ? {
     fullName: t,
-    firstName: n[0],
+    firstName: r[0],
     middleName: "",
-    lastName: n[1]
-  } : n.length === 3 ? {
+    lastName: r[1]
+  } : r.length === 3 ? {
     fullName: t,
-    firstName: n[0],
-    middleName: n[1],
-    lastName: n[2]
+    firstName: r[0],
+    middleName: r[1],
+    lastName: r[2]
   } : {
     fullName: t,
-    firstName: n[0],
+    firstName: r[0],
     middleName: "",
-    lastName: n[n.length - 1]
+    lastName: r[r.length - 1]
   };
 }
-function jc(e) {
-  var r;
-  const t = /* @__PURE__ */ new Set(), n = [];
-  for (const o of lo)
-    for (const i of ((r = e == null ? void 0 : e.skills) == null ? void 0 : r[o]) || []) {
-      const u = oe(i, 80);
-      if (!u) continue;
-      const f = u.toLowerCase();
-      t.has(f) || (t.add(f), n.push(u));
+function qc(e) {
+  var n;
+  const t = /* @__PURE__ */ new Set(), r = [];
+  for (const o of mo)
+    for (const i of ((n = e == null ? void 0 : e.skills) == null ? void 0 : n[o]) || []) {
+      const l = ie(i, 80);
+      if (!l) continue;
+      const f = l.toLowerCase();
+      t.has(f) || (t.add(f), r.push(l));
     }
-  return n;
+  return r;
 }
-function Bc(e = []) {
+function Wc(e = []) {
   const t = e[0];
   return t ? [t.degree, t.field, t.institution].filter(Boolean).join(", ").trim() : "";
 }
-function $c(e = []) {
+function Hc(e = []) {
   return e.map((t) => {
-    const n = [t.degree, t.field, t.institution].filter(Boolean).join(", "), r = [t.startYear, t.endYear].filter(Boolean).join("–");
-    return [n, r, t.grade].filter(Boolean).join(" | ");
+    const r = [t.degree, t.field, t.institution].filter(Boolean).join(", "), n = [t.startYear, t.endYear].filter(Boolean).join("–");
+    return [r, n, t.grade].filter(Boolean).join(" | ");
   }).filter(Boolean).join(`
 `);
 }
-function Yc(e = [], t = []) {
-  return [...e || [], ...t || []].map((r) => {
-    const o = [r.jobTitle, r.company].filter(Boolean).join(" at "), i = [r.startDate, r.current ? "Present" : r.endDate].filter(Boolean).join(" – "), u = Array.isArray(r.responsibilities) ? r.responsibilities.join("; ") : "";
-    return [o, i, u].filter(Boolean).join(" — ");
+function zc(e = [], t = []) {
+  return [...e || [], ...t || []].map((n) => {
+    const o = [n.jobTitle, n.company].filter(Boolean).join(" at "), i = [n.startDate, n.current ? "Present" : n.endDate].filter(Boolean).join(" – "), l = Array.isArray(n.responsibilities) ? n.responsibilities.join("; ") : "";
+    return [o, i, l].filter(Boolean).join(" — ");
   }).filter(Boolean).join(`
 `);
 }
-function Vc(e = []) {
+function Jc(e = []) {
   return e.map((t) => [t.name, t.description].filter(Boolean).join(" — ")).filter(Boolean).join(`
 `);
 }
-function Kc(e = []) {
+function Xc(e = []) {
   return e.map((t) => [t.name, t.issuer, t.date].filter(Boolean).join(" — ")).filter(Boolean).join(`
 `);
 }
-function qc(e = []) {
+function Qc(e = []) {
   return e.map((t) => [t.title, t.description].filter(Boolean).join(" — ")).filter(Boolean).join(`
 `);
 }
-function Wc(e = []) {
+function Zc(e = []) {
   return e.map((t) => [t.name, t.proficiency].filter(Boolean).join(" (") + (t.proficiency ? ")" : "")).filter((t) => t && t !== ")").join(", ");
 }
-const Hc = /* @__PURE__ */ new Set([
+const el = /* @__PURE__ */ new Set([
   // US states + DC
   "al",
   "ak",
@@ -2934,7 +2939,7 @@ const Hc = /* @__PURE__ */ new Set([
   "uk",
   "up",
   "wb"
-]), zc = /* @__PURE__ */ new Set([
+]), tl = /* @__PURE__ */ new Set([
   // US states
   "alabama",
   "alaska",
@@ -3029,12 +3034,12 @@ const Hc = /* @__PURE__ */ new Set([
   "uttar pradesh",
   "uttarakhand",
   "west bengal"
-]), Jc = /* @__PURE__ */ new Set(["in", "uk", "us", "au", "de", "fr", "nl"]);
-function Xc(e) {
+]), rl = /* @__PURE__ */ new Set(["in", "uk", "us", "au", "de", "fr", "nl"]);
+function nl(e) {
   const t = String(e || "").trim().toLowerCase().replace(/\./g, "");
-  return !t || Jc.has(t) ? !1 : Hc.has(t) || zc.has(t);
+  return !t || rl.has(t) ? !1 : el.has(t) || tl.has(t);
 }
-const Qc = /* @__PURE__ */ new Set([
+const al = /* @__PURE__ */ new Set([
   "us",
   "usa",
   "u.s.",
@@ -3074,72 +3079,72 @@ const Qc = /* @__PURE__ */ new Set([
   "united arab emirates",
   "remote"
 ]);
-function Zc(e) {
-  const t = oe(e, 160);
+function ol(e) {
+  const t = ie(e, 160);
   if (!t)
     return { full: "", city: "", state: "", country: "" };
-  const n = t.split(",").map((r) => r.trim()).filter(Boolean);
-  if (n.length === 1)
+  const r = t.split(",").map((n) => n.trim()).filter(Boolean);
+  if (r.length === 1)
     return { full: t, city: "", state: "", country: "" };
-  if (n.length === 2) {
-    const r = n[1].toLowerCase();
-    return Qc.has(r) ? { full: t, city: n[0], state: "", country: n[1] } : Xc(n[1]) ? { full: t, city: n[0], state: n[1], country: "" } : { full: t, city: n[0], state: "", country: n[1] };
+  if (r.length === 2) {
+    const n = r[1].toLowerCase();
+    return al.has(n) ? { full: t, city: r[0], state: "", country: r[1] } : nl(r[1]) ? { full: t, city: r[0], state: r[1], country: "" } : { full: t, city: r[0], state: "", country: r[1] };
   }
   return {
     full: t,
-    city: n[0],
-    state: n[1],
-    country: n[2]
+    city: r[0],
+    state: r[1],
+    country: r[2]
   };
 }
-function el(e) {
-  var c, l, d, b, m, h, A, k, N, _, S;
-  const t = e || {}, n = Gc((c = t.personal) == null ? void 0 : c.fullName), r = Zc((l = t.personal) == null ? void 0 : l.location), o = jc(t), i = ((d = t.education) == null ? void 0 : d[0]) || {}, u = Array.isArray(t.experience) ? t.experience : [], f = u.find((I) => I && I.current === !0) || null, s = u.find((I) => I && I.current !== !0 && I !== f) || null, p = f || u[0] || {}, a = ((b = t.internships) == null ? void 0 : b[0]) || {};
+function il(e) {
+  var c, u, d, b, m, h, A, O, N, _, S;
+  const t = e || {}, r = Kc((c = t.personal) == null ? void 0 : c.fullName), n = ol((u = t.personal) == null ? void 0 : u.location), o = qc(t), i = ((d = t.education) == null ? void 0 : d[0]) || {}, l = Array.isArray(t.experience) ? t.experience : [], f = l.find((I) => I && I.current === !0) || null, s = l.find((I) => I && I.current !== !0 && I !== f) || null, p = f || l[0] || {}, a = ((b = t.internships) == null ? void 0 : b[0]) || {};
   return {
-    fullName: n.fullName,
-    firstName: n.firstName,
-    middleName: n.middleName,
-    lastName: n.lastName,
-    headline: oe(((m = t.personal) == null ? void 0 : m.headline) || t.headline, 180),
-    email: oe((h = t.personal) == null ? void 0 : h.email, 254),
-    phone: oe((A = t.personal) == null ? void 0 : A.phone, 40),
-    location: r.full,
-    city: r.city,
-    state: r.state,
-    country: r.country,
-    linkedin: oe((k = t.links) == null ? void 0 : k.linkedin, 300),
-    github: oe((N = t.links) == null ? void 0 : N.github, 300),
-    portfolio: oe(
+    fullName: r.fullName,
+    firstName: r.firstName,
+    middleName: r.middleName,
+    lastName: r.lastName,
+    headline: ie(((m = t.personal) == null ? void 0 : m.headline) || t.headline, 180),
+    email: ie((h = t.personal) == null ? void 0 : h.email, 254),
+    phone: ie((A = t.personal) == null ? void 0 : A.phone, 40),
+    location: n.full,
+    city: n.city,
+    state: n.state,
+    country: n.country,
+    linkedin: ie((O = t.links) == null ? void 0 : O.linkedin, 300),
+    github: ie((N = t.links) == null ? void 0 : N.github, 300),
+    portfolio: ie(
       ((_ = t.links) == null ? void 0 : _.portfolio) || ((S = t.links) == null ? void 0 : S.otherWebsite),
       300
     ),
-    summary: oe(t.summary, 2500),
+    summary: ie(t.summary, 2500),
     skillsList: o,
     skillsText: o.join(", "),
-    educationInstitution: oe(i.institution, 200),
-    educationDegree: oe(i.degree, 160),
-    educationField: oe(i.field, 160),
-    educationStartYear: oe(i.startYear, 16),
-    educationEndYear: oe(i.endYear, 16),
-    educationGrade: oe(i.grade, 40),
-    educationSummary: Bc(t.education),
-    educationAll: $c(t.education),
-    currentCompany: oe(f == null ? void 0 : f.company, 200),
-    currentTitle: oe(f == null ? void 0 : f.jobTitle, 160),
-    previousCompany: oe(s == null ? void 0 : s.company, 200),
-    previousTitle: oe(s == null ? void 0 : s.jobTitle, 160),
-    latestExperienceCompany: oe(p.company, 200),
-    latestExperienceTitle: oe(p.jobTitle, 160),
-    experienceAll: Yc(t.experience, t.internships),
-    internshipCompany: oe(a.company, 200),
-    internshipTitle: oe(a.jobTitle, 160),
-    projectsAll: Vc(t.projects),
-    certificationsAll: Kc(t.certifications),
-    achievementsAll: qc(t.achievements),
-    languagesText: Wc(t.languages)
+    educationInstitution: ie(i.institution, 200),
+    educationDegree: ie(i.degree, 160),
+    educationField: ie(i.field, 160),
+    educationStartYear: ie(i.startYear, 16),
+    educationEndYear: ie(i.endYear, 16),
+    educationGrade: ie(i.grade, 40),
+    educationSummary: Wc(t.education),
+    educationAll: Hc(t.education),
+    currentCompany: ie(f == null ? void 0 : f.company, 200),
+    currentTitle: ie(f == null ? void 0 : f.jobTitle, 160),
+    previousCompany: ie(s == null ? void 0 : s.company, 200),
+    previousTitle: ie(s == null ? void 0 : s.jobTitle, 160),
+    latestExperienceCompany: ie(p.company, 200),
+    latestExperienceTitle: ie(p.jobTitle, 160),
+    experienceAll: zc(t.experience, t.internships),
+    internshipCompany: ie(a.company, 200),
+    internshipTitle: ie(a.jobTitle, 160),
+    projectsAll: Jc(t.projects),
+    certificationsAll: Xc(t.certifications),
+    achievementsAll: Qc(t.achievements),
+    languagesText: Zc(t.languages)
   };
 }
-const an = new RegExp(
+const ar = new RegExp(
   [
     "\\bsex\\b",
     "\\bsexual\\s*orientation\\b",
@@ -3175,7 +3180,7 @@ const an = new RegExp(
     "\\barrest\\s*(?:history|record)\\b"
   ].join("|"),
   "i"
-), tl = /^(?:bday|sex|cc-|one-time-code|current-password|new-password)/i, nl = /^(?:unlabeled\s*field|field|input|value|answer|other|details?|info|information|text|response|notes?)$/i, rl = Object.freeze({
+), sl = /^(?:bday|sex|cc-|one-time-code|current-password|new-password)/i, cl = /^(?:unlabeled\s*field|field|input|value|answer|other|details?|info|information|text|response|notes?)$/i, ll = Object.freeze({
   "given-name": { source: "personal.firstName", confidence: 0.96, getValue: (e) => e.firstName },
   "additional-name": { source: "personal.middleName", confidence: 0.94, getValue: (e) => e.middleName },
   "family-name": { source: "personal.lastName", confidence: 0.96, getValue: (e) => e.lastName },
@@ -3188,53 +3193,53 @@ const an = new RegExp(
   "country-name": { source: "personal.location.country", confidence: 0.9, getValue: (e) => e.country },
   "street-address": { source: "personal.location", confidence: 0.88, getValue: (e) => e.location }
 });
-function al(e = "") {
+function ul(e = "") {
   const t = String(e || "").trim().toLowerCase().split(/\s+/).pop();
-  return t ? tl.test(t) ? { sensitive: !0, token: t } : rl[t] || null : null;
+  return t ? sl.test(t) ? { sensitive: !0, token: t } : ll[t] || null : null;
 }
-function Bo(e) {
+function Wo(e) {
   return [e.label, e.name, e.id].filter(Boolean).join(" ").replace(/[_-]+/g, " ").toLowerCase();
 }
-const ol = /\b(?:reference|referee|emergency|manager|supervisor|mentor|parent|father|mother|guardian|spouse|partner|referrer|referral|recruiter|hr\s+contact|hiring\s+manager|employer|company|organization|organisation|school|university|college|institution|witness|contact\s*person)\b/i;
-function Pn(e) {
-  return !Fs.test(e);
+const dl = /\b(?:reference|referee|emergency|manager|supervisor|mentor|parent|father|mother|guardian|spouse|partner|referrer|referral|recruiter|hr\s+contact|hiring\s+manager|employer|company|organization|organisation|school|university|college|institution|witness|contact\s*person)\b/i;
+function Lr(e) {
+  return !Ys.test(e);
 }
-function ke(e) {
-  return !ol.test(e);
+function Pe(e) {
+  return !dl.test(e);
 }
-function il(e) {
+function fl(e) {
   if (!e) return !1;
-  if (e.category === _t.COVER_LETTER) return !0;
-  const t = Bo(e);
+  if (e.category === ht.COVER_LETTER) return !0;
+  const t = Wo(e);
   return /\bcover[\s_-]*letter\b|\bmotivation\s*letter\b/.test(t);
 }
-function gt(e, t = "") {
-  const n = t ? `${e} ${t}` : e;
-  return !xs.test(n);
+function _t(e, t = "") {
+  const r = t ? `${e} ${t}` : e;
+  return !Vs.test(r);
 }
-const sl = [
+const pl = [
   {
     source: "personal.firstName",
     confidence: 0.94,
-    test: (e) => Pn(e) && /\bfirst\s*name\b|\bgiven\s*name\b|\bfname\b/.test(e),
+    test: (e) => Lr(e) && /\bfirst\s*name\b|\bgiven\s*name\b|\bfname\b/.test(e),
     getValue: (e) => e.firstName
   },
   {
     source: "personal.middleName",
     confidence: 0.92,
-    test: (e) => Pn(e) && /\bmiddle\s*name\b|\bmname\b/.test(e),
+    test: (e) => Lr(e) && /\bmiddle\s*name\b|\bmname\b/.test(e),
     getValue: (e) => e.middleName
   },
   {
     source: "personal.lastName",
     confidence: 0.94,
-    test: (e) => Pn(e) && /\blast\s*name\b|\bsurname\b|\bfamily\s*name\b|\blname\b/.test(e),
+    test: (e) => Lr(e) && /\blast\s*name\b|\bsurname\b|\bfamily\s*name\b|\blname\b/.test(e),
     getValue: (e) => e.lastName
   },
   {
     source: "personal.fullName",
     confidence: 0.93,
-    test: (e) => Pn(e) && !/\b(?:pronunciation|pronounce|phonetic|nickname|alias|maiden|meaning|origin|how\s+do\s+you\s+pronounce)\b/.test(
+    test: (e) => Lr(e) && !/\b(?:pronunciation|pronounce|phonetic|nickname|alias|maiden|meaning|origin|how\s+do\s+you\s+pronounce)\b/.test(
       e
     ) && /\bfull\s*name\b|\byour\s*name\b|\bcandidate\s*name\b|\bapplicant\s*name\b|^name\b|\bid\s*name\b/.test(
       e
@@ -3244,13 +3249,13 @@ const sl = [
   {
     source: "personal.email",
     confidence: 0.96,
-    test: (e, t) => ke(e) && (t.type === "email" || /\be\s*mail\b|\bemail\s*address\b/.test(e)),
+    test: (e, t) => Pe(e) && (t.type === "email" || /\be\s*mail\b|\bemail\s*address\b/.test(e)),
     getValue: (e) => e.email
   },
   {
     source: "personal.phone",
     confidence: 0.95,
-    test: (e, t) => ke(e) && (t.type === "tel" || /\bphone\b|\bmobile\b|\btelephone\b|\bwhatsapp\b|\bcontact\s*(?:number|no\.?)\b|\bphone\s*(?:number|no\.?)\b|\bmobile\s*(?:number|no\.?)\b|\bph\.?\s*no\.?\b/.test(
+    test: (e, t) => Pe(e) && (t.type === "tel" || /\bphone\b|\bmobile\b|\btelephone\b|\bwhatsapp\b|\bcontact\s*(?:number|no\.?)\b|\bphone\s*(?:number|no\.?)\b|\bmobile\s*(?:number|no\.?)\b|\bph\.?\s*no\.?\b/.test(
       e
     )),
     getValue: (e) => e.phone
@@ -3258,97 +3263,97 @@ const sl = [
   {
     source: "links.linkedin",
     confidence: 0.96,
-    test: (e) => ke(e) && /\blinkedin\b/.test(e) && !/\b(?:username|handle)\b/.test(e),
+    test: (e) => Pe(e) && /\blinkedin\b/.test(e) && !/\b(?:username|handle)\b/.test(e),
     getValue: (e) => e.linkedin
   },
   {
     source: "links.github",
     confidence: 0.96,
-    test: (e) => ke(e) && /\bgithub\b|\bcode\s*repository\b|\bgit\s*repo/.test(e) && !/\b(?:username|handle)\b/.test(e),
+    test: (e) => Pe(e) && /\bgithub\b|\bcode\s*repository\b|\bgit\s*repo/.test(e) && !/\b(?:username|handle)\b/.test(e),
     getValue: (e) => e.github
   },
   {
     source: "links.portfolio",
     confidence: 0.88,
-    test: (e) => ke(e) && /\bportfolio\b|\bpersonal\s*website\b|\bwebsite\b/.test(e),
+    test: (e) => Pe(e) && /\bportfolio\b|\bpersonal\s*website\b|\bwebsite\b/.test(e),
     getValue: (e) => e.portfolio
   },
   {
     source: "personal.location.city",
     confidence: 0.86,
-    test: (e) => ke(e) && /\bcity\b/.test(e),
+    test: (e) => Pe(e) && /\bcity\b/.test(e),
     getValue: (e) => e.city
   },
   {
     source: "personal.location.state",
     confidence: 0.82,
-    test: (e) => ke(e) && /\bstate\b|\bprovince\b/.test(e) && !/\bstatement\b/.test(e),
+    test: (e) => Pe(e) && /\bstate\b|\bprovince\b/.test(e) && !/\bstatement\b/.test(e),
     getValue: (e) => e.state
   },
   {
     source: "personal.location.country",
     confidence: 0.84,
-    test: (e) => ke(e) && /\bcountry\b/.test(e),
+    test: (e) => Pe(e) && /\bcountry\b/.test(e),
     getValue: (e) => e.country
   },
   {
     source: "personal.location",
     confidence: 0.86,
-    test: (e) => ke(e) && /\blocation\b|\bcurrent\s*address\b|\baddress\b/.test(e),
+    test: (e) => Pe(e) && /\blocation\b|\bcurrent\s*address\b|\baddress\b/.test(e),
     getValue: (e) => e.location
   },
   {
     source: "personal.headline",
     confidence: 0.88,
-    test: (e, t) => ke(e) && (t.type === "text" || t.type === "textarea") && /\b(?:professional\s*)?headline\b|\bprofile\s*title\b/.test(e),
+    test: (e, t) => Pe(e) && (t.type === "text" || t.type === "textarea") && /\b(?:professional\s*)?headline\b|\bprofile\s*title\b/.test(e),
     getValue: (e) => e.headline
   },
   {
     source: "summary",
     confidence: 0.8,
-    test: (e, t) => ke(e) && t.type === "textarea" && !Yr.test(e) && /\bsummary\b|\bprofessional\s*summary\b|\bobjective\b|\bbio\b/.test(e),
+    test: (e, t) => Pe(e) && t.type === "textarea" && !Kn.test(e) && /\bsummary\b|\bprofessional\s*summary\b|\bobjective\b|\bbio\b/.test(e),
     getValue: (e) => e.summary
   },
   {
     source: "skills",
     confidence: 0.82,
-    test: (e, t) => ke(e) && (t.type === "text" || t.type === "textarea") && /\bskills?\b|\btech\s*stack\b|\btechnologies\b/.test(e),
+    test: (e, t) => Pe(e) && (t.type === "text" || t.type === "textarea") && /\bskills?\b|\btech\s*stack\b|\btechnologies\b/.test(e),
     getValue: (e) => e.skillsText
   },
   {
     source: "education.institution",
     confidence: 0.86,
-    test: (e, t) => gt(e, t == null ? void 0 : t.sectionHeading) && t.type !== "url" && t.type !== "email" && t.type !== "tel" && !/\b(?:website|url|link|email|phone|contact|address|city|state|province|country|location|zip|postal)\b/.test(e) && /\buniversity\b|\bcollege\b|\bschool\b|\binstitution\b|\binstitute\b/.test(e),
+    test: (e, t) => _t(e, t == null ? void 0 : t.sectionHeading) && t.type !== "url" && t.type !== "email" && t.type !== "tel" && !/\b(?:website|url|link|email|phone|contact|address|city|state|province|country|location|zip|postal)\b/.test(e) && /\buniversity\b|\bcollege\b|\bschool\b|\binstitution\b|\binstitute\b/.test(e),
     getValue: (e) => e.educationInstitution
   },
   {
     source: "education.degree",
     confidence: 0.86,
-    test: (e, t) => gt(e, t == null ? void 0 : t.sectionHeading) && /\bdegree\b|\bhighest\s*qualification\b|\bqualification\b/.test(e),
+    test: (e, t) => _t(e, t == null ? void 0 : t.sectionHeading) && /\bdegree\b|\bhighest\s*qualification\b|\bqualification\b/.test(e),
     getValue: (e) => e.educationDegree
   },
   {
     source: "education.field",
     confidence: 0.86,
-    test: (e, t) => gt(e, t == null ? void 0 : t.sectionHeading) && /\bfield\s*of\s*study\b|\bmajor\b|\bdiscipline\b|\bbranch\b|\bspecialization\b|\bstream\b|\bcourse\b|\bdepartment\b/.test(e),
+    test: (e, t) => _t(e, t == null ? void 0 : t.sectionHeading) && /\bfield\s*of\s*study\b|\bmajor\b|\bdiscipline\b|\bbranch\b|\bspecialization\b|\bstream\b|\bcourse\b|\bdepartment\b/.test(e),
     getValue: (e) => e.educationField
   },
   {
     source: "education.grade",
     confidence: 0.78,
-    test: (e, t) => gt(e, t == null ? void 0 : t.sectionHeading) && /\bgpa\b|\bcgpa\b|\bgrade\b|\b(?:academic|college|degree|graduation|aggregate)\s*percentage\b/.test(e),
+    test: (e, t) => _t(e, t == null ? void 0 : t.sectionHeading) && /\bgpa\b|\bcgpa\b|\bgrade\b|\b(?:academic|college|degree|graduation|aggregate)\s*percentage\b/.test(e),
     getValue: (e) => e.educationGrade
   },
   {
     source: "education.startYear",
     confidence: 0.86,
-    test: (e, t) => gt(e, t == null ? void 0 : t.sectionHeading) && (t.type === "text" || t.type === "number" || t.type === "select" || t.type === "custom-select") && ((t == null ? void 0 : t.sectionKind) === "education" || /\beducation|school|university|college|academic\b/i.test(`${e} ${(t == null ? void 0 : t.sectionHeading) || ""}`)) && /\bstart\s*year\b|\byear\s*of\s*joining\b|\badmission\s*year\b/.test(e),
+    test: (e, t) => _t(e, t == null ? void 0 : t.sectionHeading) && (t.type === "text" || t.type === "number" || t.type === "select" || t.type === "custom-select") && ((t == null ? void 0 : t.sectionKind) === "education" || /\beducation|school|university|college|academic\b/i.test(`${e} ${(t == null ? void 0 : t.sectionHeading) || ""}`)) && /\bstart\s*year\b|\byear\s*of\s*joining\b|\badmission\s*year\b/.test(e),
     getValue: (e) => e.educationStartYear
   },
   {
     source: "education.endYear",
     confidence: 0.86,
-    test: (e, t) => gt(e, t == null ? void 0 : t.sectionHeading) && (t.type === "text" || t.type === "number" || t.type === "select" || t.type === "custom-select" || t.type === "radio-group") && /\bgraduation\s*year\b|\byear\s*of\s*(?:passing|graduation|completion)\b|\bpassing\s*year\b|\bexpected\s*graduation\b|\bend\s*year\b|\bbatch\b/.test(e),
+    test: (e, t) => _t(e, t == null ? void 0 : t.sectionHeading) && (t.type === "text" || t.type === "number" || t.type === "select" || t.type === "custom-select" || t.type === "radio-group") && /\bgraduation\s*year\b|\byear\s*of\s*(?:passing|graduation|completion)\b|\bpassing\s*year\b|\bexpected\s*graduation\b|\bend\s*year\b|\bbatch\b/.test(e),
     getValue: (e) => e.educationEndYear
   },
   {
@@ -3378,19 +3383,19 @@ const sl = [
   {
     source: "internships.company",
     confidence: 0.74,
-    test: (e, t) => gt(e, t == null ? void 0 : t.sectionHeading) && /\binternship\s*company\b/.test(e),
+    test: (e, t) => _t(e, t == null ? void 0 : t.sectionHeading) && /\binternship\s*company\b/.test(e),
     getValue: (e) => e.internshipCompany
   },
   {
     source: "experience",
     confidence: 0.7,
-    test: (e, t) => ke(e) && t.type === "textarea" && /\bwork\s*experience\b|\bexperience\s*summary\b/.test(e),
+    test: (e, t) => Pe(e) && t.type === "textarea" && /\bwork\s*experience\b|\bexperience\s*summary\b/.test(e),
     getValue: (e) => e.experienceAll
   },
   {
     source: "projects",
     confidence: 0.72,
-    test: (e, t) => ke(e) && t.type === "textarea" && /\bprojects?\b/.test(e),
+    test: (e, t) => Pe(e) && t.type === "textarea" && /\bprojects?\b/.test(e),
     getValue: (e) => e.projectsAll
   },
   {
@@ -3412,40 +3417,40 @@ const sl = [
     getValue: (e) => e.languagesText
   }
 ];
-function cl(e = [], t = "") {
+function bl(e = [], t = "") {
   if (!Array.isArray(e) || e.length === 0) return !0;
-  const n = String(t || "").split(/[\n,;]+/).map((r) => r.trim().toLowerCase()).filter(Boolean);
-  return n.length === 0 ? !1 : n.some(
-    (r) => e.some((o) => {
-      const i = String((o == null ? void 0 : o.label) || "").trim().toLowerCase(), u = String((o == null ? void 0 : o.value) || "").trim().toLowerCase();
-      return i === r || u === r;
+  const r = String(t || "").split(/[\n,;]+/).map((n) => n.trim().toLowerCase()).filter(Boolean);
+  return r.length === 0 ? !1 : r.some(
+    (n) => e.some((o) => {
+      const i = String((o == null ? void 0 : o.label) || "").trim().toLowerCase(), l = String((o == null ? void 0 : o.value) || "").trim().toLowerCase();
+      return i === n || l === n;
     })
   );
 }
-function $o({
+function Ho({
   fields: e = [],
   profile: t = null,
-  answerMemories: n = [],
-  personalLibrary: r = null,
+  answerMemories: r = [],
+  personalLibrary: n = null,
   jobContext: o = {},
   hasUploadedResume: i = !1,
-  deferRepeatableSections: u = !1
+  deferRepeatableSections: l = !1
 }) {
-  const f = el(t), s = [], p = (a, c) => {
+  const f = il(t), s = [], p = (a, c) => {
     var b;
-    if (!Array.isArray(n) || n.length === 0 || Kn(a.label || c)) return null;
-    const l = _c(a.label, n);
-    if (!l) return null;
-    const d = String(l.entry.answerText || "").trim();
-    return !d || (b = a.options) != null && b.length && !cl(a.options, d) ? null : {
+    if (!Array.isArray(r) || r.length === 0 || Vr(a.label || c)) return null;
+    const u = Ec(a.label, r);
+    if (!u) return null;
+    const d = String(u.entry.answerText || "").trim();
+    return !d || (b = a.options) != null && b.length && !bl(a.options, d) ? null : {
       value: d,
-      confidence: l.exact ? 0.94 : 0.88,
-      source: l.entry.source === "local_memory" ? "local_memory" : "answer_memory",
-      exact: l.exact
+      confidence: u.exact ? 0.94 : 0.88,
+      source: u.entry.source === "local_memory" ? "local_memory" : "answer_memory",
+      exact: u.exact
     };
   };
   for (const a of e) {
-    const c = Bo(a), l = {
+    const c = Wo(a), u = {
       expectedType: a.type || "",
       expectedName: a.name || "",
       expectedLabel: a.label || "",
@@ -3459,7 +3464,7 @@ function $o({
         type: a.type,
         category: a.category,
         required: !!a.required,
-        ...l,
+        ...u,
         status: V.MANUAL_ACTION_REQUIRED,
         proposedValue: "",
         currentValue: a.currentValue || "",
@@ -3471,14 +3476,14 @@ function $o({
       });
       continue;
     }
-    if (u && a.insideRepeatableSection) {
+    if (l && a.insideRepeatableSection) {
       s.push({
         fieldId: a.id,
         label: a.label,
         type: a.type,
         category: a.category,
         required: !!a.required,
-        ...l,
+        ...u,
         status: V.SKIPPED,
         proposedValue: "",
         currentValue: a.currentValue || "",
@@ -3490,8 +3495,8 @@ function $o({
       });
       continue;
     }
-    if (a.type === "file" || a.category === _t.RESUME_UPLOAD) {
-      const S = a.category === _t.RESUME_UPLOAD && !a.isAutofillHelperFile, I = a.isAutofillHelperFile ? "resume_autofill_helper" : S ? "resume_upload" : "other_file_upload", C = a.isAutofillHelperFile ? "Optional resume-parser shortcut — use the required Resume upload field instead." : S ? i ? "Your resume is saved in Autofy, but browsers require selecting local files manually." : "Upload a resume in Autofy, then select the file manually on this form." : "Non-resume file upload — select the requested document manually on this form.";
+    if (a.type === "file" || a.category === ht.RESUME_UPLOAD) {
+      const S = a.category === ht.RESUME_UPLOAD && !a.isAutofillHelperFile, I = a.isAutofillHelperFile ? "resume_autofill_helper" : S ? "resume_upload" : "other_file_upload", k = a.isAutofillHelperFile ? "Optional resume-parser shortcut — use the required Resume upload field instead." : S ? i ? "Your resume is saved in Autofy, but browsers require selecting local files manually." : "Upload a resume in Autofy, then select the file manually on this form." : "Non-resume file upload — select the requested document manually on this form.";
       s.push({
         fieldId: a.id,
         label: a.label,
@@ -3505,7 +3510,7 @@ function $o({
         confidence: S ? 0.96 : 0,
         approved: !1,
         allowOverwrite: !1,
-        reason: C
+        reason: k
       });
       continue;
     }
@@ -3527,14 +3532,14 @@ function $o({
       });
       continue;
     }
-    if ((a.type === "checkbox" || a.type === "checkbox-group") && Oo.test(`${c} ${a.legalContext || ""}`)) {
+    if ((a.type === "checkbox" || a.type === "checkbox-group") && Ro.test(`${c} ${a.legalContext || ""}`)) {
       s.push({
         fieldId: a.id,
         label: a.label,
         type: a.type,
         category: a.category,
         required: !!a.required,
-        ...l,
+        ...u,
         status: V.MANUAL_ACTION_REQUIRED,
         proposedValue: "",
         currentValue: a.currentValue || "",
@@ -3547,15 +3552,15 @@ function $o({
       continue;
     }
     if (a.type === "radio" && a.groupLabel && Array.isArray(a.groupOptions) && a.groupOptions.length >= 2) {
-      const S = `${a.groupLabel} ${a.name || ""}`.toLowerCase(), I = ka(a, a.groupLabel), C = !I && an.test(S), v = !I && (a.category === _t.EMPLOYMENT_QUESTIONS || hr.test(S)), L = r && !C ? Ln({
+      const S = `${a.groupLabel} ${a.name || ""}`.toLowerCase(), I = va(a, a.groupLabel), k = !I && ar.test(S), v = !I && (a.category === ht.EMPLOYMENT_QUESTIONS || Sn.test(S)), L = n && !k ? kr({
         field: { ...a, label: a.groupLabel, type: "radio-group", options: a.groupOptions },
-        librarySnapshot: r,
+        librarySnapshot: n,
         jobContext: o
       }) : null;
       if (L != null && L.value) {
-        const g = dn(L.value, {
+        const g = ur(L.value, {
           options: [{ label: a.label, value: a.label }]
-        }), E = !g && a.id && a.id.startsWith("nameval:") ? dn(L.value, {
+        }), E = !g && a.id && a.id.startsWith("nameval:") ? ur(L.value, {
           options: [{ label: a.id.split("|").slice(1).join("|") }]
         }) : "";
         if (!!(g || E) || String(a.label || "").trim().toLowerCase() === String(L.value).trim().toLowerCase()) {
@@ -3566,7 +3571,7 @@ function $o({
             type: a.type,
             category: a.category,
             required: !!a.required,
-            ...l,
+            ...u,
             status: x ? V.ALREADY_POPULATED : V.READY,
             proposedValue: L.value,
             currentValue: a.currentValue || "",
@@ -3584,7 +3589,7 @@ function $o({
           type: a.type,
           category: a.category,
           required: !!a.required,
-          ...l,
+          ...u,
           status: V.SKIPPED,
           proposedValue: "",
           currentValue: a.currentValue || "",
@@ -3603,7 +3608,7 @@ function $o({
           type: a.type,
           category: a.category,
           required: !!a.required,
-          ...l,
+          ...u,
           status: V.MANUAL_ACTION_REQUIRED,
           proposedValue: "",
           currentValue: a.currentValue || "",
@@ -3616,10 +3621,10 @@ function $o({
         continue;
       }
     }
-    if (a.type === "checkbox" && a.groupLabel && Array.isArray(a.groupOptions) && a.groupOptions.length >= 2 && !an.test(`${a.groupLabel} ${a.name || ""}`)) {
-      const S = r ? Ln({
+    if (a.type === "checkbox" && a.groupLabel && Array.isArray(a.groupOptions) && a.groupOptions.length >= 2 && !ar.test(`${a.groupLabel} ${a.name || ""}`)) {
+      const S = n ? kr({
         field: { ...a, label: a.groupLabel, type: "checkbox-group", options: a.groupOptions },
-        librarySnapshot: r,
+        librarySnapshot: n,
         jobContext: o
       }) : null;
       if (S != null && S.value) {
@@ -3633,7 +3638,7 @@ function $o({
             type: a.type,
             category: a.category,
             required: !!a.required,
-            ...l,
+            ...u,
             status: v ? V.ALREADY_POPULATED : V.READY,
             proposedValue: a.label,
             currentValue: a.currentValue || "",
@@ -3651,7 +3656,7 @@ function $o({
           type: a.type,
           category: a.category,
           required: !!a.required,
-          ...l,
+          ...u,
           status: V.SKIPPED,
           proposedValue: "",
           currentValue: a.currentValue || "",
@@ -3664,7 +3669,7 @@ function $o({
         continue;
       }
     }
-    const d = al(a.autocomplete), b = d && !d.sensitive && !ke(c) ? null : d;
+    const d = ul(a.autocomplete), b = d && !d.sensitive && !Pe(c) ? null : d;
     if (!(b != null && b.sensitive) && (a.type === "text" || a.type === "textarea") && /\b(?:current|present)\s*(?:company|employer|organi[sz]ation)\b/.test(c) && f.currentCompany) {
       const S = String(a.currentValue || "").trim(), I = S.toLowerCase() === f.currentCompany.toLowerCase();
       s.push({
@@ -3673,7 +3678,7 @@ function $o({
         type: a.type,
         category: a.category,
         required: !!a.required,
-        ...l,
+        ...u,
         status: I ? V.ALREADY_POPULATED : S ? V.CONFLICT_EXISTING : V.READY,
         proposedValue: f.currentCompany,
         currentValue: S,
@@ -3693,7 +3698,7 @@ function $o({
         type: a.type,
         category: a.category,
         required: !!a.required,
-        ...l,
+        ...u,
         status: I ? V.ALREADY_POPULATED : S ? V.CONFLICT_EXISTING : V.READY,
         proposedValue: f.previousCompany,
         currentValue: S,
@@ -3705,27 +3710,27 @@ function $o({
       });
       continue;
     }
-    if (a.category === _t.EMPLOYMENT_QUESTIONS || hr.test(c) || b != null && b.sensitive) {
-      if (!an.test(c) && (!(b != null && b.sensitive) || xc(a, c) || ka(a, c)) && r) {
-        const C = Ln({
+    if (a.category === ht.EMPLOYMENT_QUESTIONS || Sn.test(c) || b != null && b.sensitive) {
+      if (!ar.test(c) && (!(b != null && b.sensitive) || Vc(a, c) || va(a, c)) && n) {
+        const k = kr({
           field: a,
-          librarySnapshot: r,
+          librarySnapshot: n,
           jobContext: o
         });
-        if (C != null && C.value) {
-          const v = String(a.currentValue || "").trim(), L = v && v.toLowerCase() === C.value.toLowerCase();
+        if (k != null && k.value) {
+          const v = String(a.currentValue || "").trim(), L = v && v.toLowerCase() === k.value.toLowerCase();
           s.push({
             fieldId: a.id,
             label: a.label,
             type: a.type,
             category: a.category,
             required: !!a.required,
-            ...l,
+            ...u,
             status: L ? V.ALREADY_POPULATED : v ? V.CONFLICT_EXISTING : V.READY,
-            proposedValue: C.value,
+            proposedValue: k.value,
             currentValue: v,
             matchSource: "personal_library",
-            confidence: C.confidence,
+            confidence: k.confidence,
             approved: !v,
             allowOverwrite: !1,
             reason: L ? "Field already matches your Personal Answer Library." : v ? "Already contains a different value. Approve explicitly to overwrite." : "Matched from your approved Personal Answer Library."
@@ -3733,7 +3738,7 @@ function $o({
           continue;
         }
       }
-      const I = !(b != null && b.sensitive) && !Kn(a.label || c) ? p(a, c) : null;
+      const I = !(b != null && b.sensitive) && !Vr(a.label || c) ? p(a, c) : null;
       if (I && I.source === "local_memory" && !a.currentValue) {
         s.push({
           fieldId: a.id,
@@ -3741,7 +3746,7 @@ function $o({
           type: a.type,
           category: a.category,
           required: !!a.required,
-          ...l,
+          ...u,
           status: V.READY,
           proposedValue: I.value,
           currentValue: "",
@@ -3759,7 +3764,7 @@ function $o({
         type: a.type,
         category: a.category,
         required: !!a.required,
-        ...l,
+        ...u,
         status: V.MANUAL_ACTION_REQUIRED,
         proposedValue: "",
         currentValue: a.currentValue || "",
@@ -3771,26 +3776,26 @@ function $o({
       });
       continue;
     }
-    if (r && !an.test(c)) {
-      const S = Ln({
+    if (n && !ar.test(c)) {
+      const S = kr({
         field: a,
-        librarySnapshot: r,
+        librarySnapshot: n,
         jobContext: o
       });
       if (S != null && S.value) {
-        const I = String(a.currentValue || "").trim(), C = I && a.type === "tel" ? Ea(
+        const I = String(a.currentValue || "").trim(), k = I && a.type === "tel" ? La(
           I,
           S.value,
           a.hasCountryCodeSibling ? { hasSibling: !0, dialCode: a.detectedCountryCode || "" } : null
         ) : null;
-        if (C != null && C.countryMismatch) {
+        if (k != null && k.countryMismatch) {
           s.push({
             fieldId: a.id,
             label: a.label,
             type: a.type,
             category: a.category,
             required: !!a.required,
-            ...l,
+            ...u,
             status: V.MANUAL_ACTION_REQUIRED,
             proposedValue: "",
             currentValue: I,
@@ -3798,18 +3803,18 @@ function $o({
             confidence: 0,
             approved: !1,
             allowOverwrite: !1,
-            reason: C.reason
+            reason: k.reason
           });
           continue;
         }
-        const v = I && (I.toLowerCase() === S.value.toLowerCase() || !!(C != null && C.match));
+        const v = I && (I.toLowerCase() === S.value.toLowerCase() || !!(k != null && k.match));
         s.push({
           fieldId: a.id,
           label: a.label,
           type: a.type,
           category: a.category,
           required: !!a.required,
-          ...l,
+          ...u,
           status: v ? V.ALREADY_POPULATED : I ? V.CONFLICT_EXISTING : V.READY,
           proposedValue: S.value,
           currentValue: I,
@@ -3822,14 +3827,14 @@ function $o({
         continue;
       }
     }
-    if (an.test(c)) {
+    if (ar.test(c)) {
       s.push({
         fieldId: a.id,
         label: a.label,
         type: a.type,
         category: a.category,
         required: !!a.required,
-        ...l,
+        ...u,
         status: V.MANUAL_ACTION_REQUIRED,
         proposedValue: "",
         currentValue: a.currentValue || "",
@@ -3841,15 +3846,15 @@ function $o({
       });
       continue;
     }
-    if (a.category === _t.OPEN_ENDED_QUESTION || (a.type === "textarea" || a.type === "text") && Yr.test(c)) {
+    if (a.category === ht.OPEN_ENDED_QUESTION || (a.type === "textarea" || a.type === "text") && Kn.test(c)) {
       s.push({
         fieldId: a.id,
         label: a.label,
         type: a.type,
-        category: _t.OPEN_ENDED_QUESTION,
+        category: ht.OPEN_ENDED_QUESTION,
         required: !!a.required,
         status: V.MANUAL_ACTION_REQUIRED,
-        ...l,
+        ...u,
         proposedValue: "",
         currentValue: a.currentValue || "",
         matchSource: "open_ended_question",
@@ -3863,10 +3868,10 @@ function $o({
     let m = b && !b.sensitive ? b : null;
     if (!m) {
       const S = String(a.label || "").trim();
-      if (!(nl.test(S) && !a.name && a.type !== "email" && a.type !== "tel")) {
-        for (const C of sl)
-          if (C.test(c, a)) {
-            m = C;
+      if (!(cl.test(S) && !a.name && a.type !== "email" && a.type !== "tel")) {
+        for (const k of pl)
+          if (k.test(c, a)) {
+            m = k;
             break;
           }
       }
@@ -3874,22 +3879,22 @@ function $o({
     if (!m) {
       const S = p(a, c);
       if (S) {
-        const I = String(a.currentValue || "").trim(), C = I && I.toLowerCase() === S.value.toLowerCase();
+        const I = String(a.currentValue || "").trim(), k = I && I.toLowerCase() === S.value.toLowerCase();
         s.push({
           fieldId: a.id,
           label: a.label,
           type: a.type,
           category: a.category,
           required: !!a.required,
-          ...l,
-          status: C ? V.ALREADY_POPULATED : I ? V.CONFLICT_EXISTING : V.READY,
+          ...u,
+          status: k ? V.ALREADY_POPULATED : I ? V.CONFLICT_EXISTING : V.READY,
           proposedValue: S.value,
           currentValue: I,
           matchSource: "answer_memory",
           confidence: S.confidence,
           approved: !I,
           allowOverwrite: !1,
-          reason: C ? "Field already matches your saved answer." : I ? "Already contains a different value. Approve explicitly to overwrite." : "Matched from your saved Answer Memory."
+          reason: k ? "Field already matches your saved answer." : I ? "Already contains a different value. Approve explicitly to overwrite." : "Matched from your saved Answer Memory."
         });
         continue;
       }
@@ -3899,7 +3904,7 @@ function $o({
         type: a.type,
         category: a.category,
         required: !!a.required,
-        ...l,
+        ...u,
         status: V.SKIPPED,
         proposedValue: "",
         currentValue: a.currentValue || "",
@@ -3917,11 +3922,11 @@ function $o({
       const S = Number(a.maxLength || a.maxlength || 0), I = {
         maxLength: S > 0 ? S : -1,
         pattern: a.pattern || "",
-        getAttribute(C) {
-          return C === "maxlength" ? S > 0 ? String(S) : null : C === "inputmode" ? a.inputMode || "" : C === "pattern" ? a.pattern || "" : null;
+        getAttribute(k) {
+          return k === "maxlength" ? S > 0 ? String(S) : null : k === "inputmode" ? a.inputMode || "" : k === "pattern" ? a.pattern || "" : null;
         }
       };
-      if (A = vo(A, I, {
+      if (A = Bo(A, I, {
         hasCountryCodeSibling: !1
       }), S > 0 && A.length > S) {
         s.push({
@@ -3930,7 +3935,7 @@ function $o({
           type: a.type,
           category: a.category,
           required: !!a.required,
-          ...l,
+          ...u,
           status: V.MANUAL_ACTION_REQUIRED,
           proposedValue: "",
           currentValue: String(a.currentValue || "").trim(),
@@ -3954,7 +3959,7 @@ function $o({
           type: a.type,
           category: a.category,
           required: !!a.required,
-          ...l,
+          ...u,
           status: I ? V.CONFLICT_EXISTING : V.READY,
           proposedValue: A,
           currentValue: I,
@@ -3972,7 +3977,7 @@ function $o({
         type: a.type,
         category: a.category,
         required: !!a.required,
-        ...l,
+        ...u,
         status: V.MANUAL_ACTION_REQUIRED,
         proposedValue: "",
         currentValue: a.currentValue || "",
@@ -4002,7 +4007,7 @@ function $o({
       });
       continue;
     }
-    const k = m.confidence, N = String(a.currentValue || "").trim(), _ = N && m.source === "personal.phone" ? Ea(
+    const O = m.confidence, N = String(a.currentValue || "").trim(), _ = N && m.source === "personal.phone" ? La(
       N,
       A,
       a.hasCountryCodeSibling ? { hasSibling: !0, dialCode: a.detectedCountryCode || "" } : null
@@ -4014,7 +4019,7 @@ function $o({
         type: a.type,
         category: a.category,
         required: !!a.required,
-        ...l,
+        ...u,
         status: V.MANUAL_ACTION_REQUIRED,
         proposedValue: "",
         currentValue: N,
@@ -4037,7 +4042,7 @@ function $o({
         proposedValue: A,
         currentValue: N,
         matchSource: m.source,
-        confidence: k,
+        confidence: O,
         approved: !1,
         allowOverwrite: !1,
         reason: _ != null && _.normalizedMatch ? "Phone number already matches your profile (normalized format)." : "Field already matches your profile."
@@ -4052,18 +4057,18 @@ function $o({
         category: a.category,
         required: !!a.required,
         status: V.CONFLICT_EXISTING,
-        ...l,
+        ...u,
         proposedValue: A,
         currentValue: N,
         matchSource: m.source,
-        confidence: k,
+        confidence: O,
         approved: !1,
         allowOverwrite: !1,
         reason: "Already contains a different value. Approve explicitly to overwrite."
       });
       continue;
     }
-    if (k >= Yn.HIGH) {
+    if (O >= $r.HIGH) {
       s.push({
         fieldId: a.id,
         label: a.label,
@@ -4071,18 +4076,18 @@ function $o({
         category: a.category,
         required: !!a.required,
         status: V.READY,
-        ...l,
+        ...u,
         proposedValue: A,
         currentValue: "",
         matchSource: m.source,
-        confidence: k,
+        confidence: O,
         approved: !0,
         allowOverwrite: !1,
         reason: "High-confidence match from saved profile."
       });
       continue;
     }
-    if (k >= Yn.MEDIUM) {
+    if (O >= $r.MEDIUM) {
       s.push({
         fieldId: a.id,
         label: a.label,
@@ -4090,11 +4095,11 @@ function $o({
         category: a.category,
         required: !!a.required,
         status: V.NEEDS_REVIEW,
-        ...l,
+        ...u,
         proposedValue: A,
         currentValue: "",
         matchSource: m.source,
-        confidence: k,
+        confidence: O,
         approved: !1,
         allowOverwrite: !1,
         reason: "Medium-confidence match — review before approving."
@@ -4111,7 +4116,7 @@ function $o({
       proposedValue: "",
       currentValue: "",
       matchSource: m.source,
-      confidence: k,
+      confidence: O,
       approved: !1,
       allowOverwrite: !1,
       reason: "Confidence too low for autofill."
@@ -4119,20 +4124,20 @@ function $o({
   }
   return s;
 }
-const La = "autofy_job_documents_v1", Pa = /* @__PURE__ */ new Map();
-function ll(e) {
-  var t, n;
-  return e || (typeof chrome < "u" && ((n = (t = chrome.storage) == null ? void 0 : t.local) != null && n.get) ? chrome.storage.local : null);
+const Ma = "autofy_job_documents_v1", Fa = /* @__PURE__ */ new Map();
+function yl(e) {
+  var t, r;
+  return e || (typeof chrome < "u" && ((r = (t = chrome.storage) == null ? void 0 : t.local) != null && r.get) ? chrome.storage.local : null);
 }
-function ul(e = "") {
+function ml(e = "") {
   const t = String(e || "").trim();
-  return t ? `${La}:${t}` : La;
+  return t ? `${Ma}:${t}` : Ma;
 }
-function Yo({
+function zo({
   url: e = "",
   jobTitle: t = "",
-  companyName: n = "",
-  tabId: r = null
+  companyName: r = "",
+  tabId: n = null
 } = {}) {
   let o = "";
   try {
@@ -4141,38 +4146,38 @@ function Yo({
   } catch {
     o = "";
   }
-  const i = String(n || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40), u = String(t || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
-  return o && (i || u) ? `job_${o}_${i || "role"}_${u || "open"}`.slice(0, 160) : o ? `job_${o}`.slice(0, 160) : i || u ? `job_${i || "org"}_${u || "role"}`.slice(0, 160) : `job_tab_${Number.isInteger(r) ? r : "current"}`;
+  const i = String(r || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40), l = String(t || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 40);
+  return o && (i || l) ? `job_${o}_${i || "role"}_${l || "open"}`.slice(0, 160) : o ? `job_${o}`.slice(0, 160) : i || l ? `job_${i || "org"}_${l || "role"}`.slice(0, 160) : `job_tab_${Number.isInteger(n) ? n : "current"}`;
 }
-async function dl(e, t) {
-  const n = ul(e), r = ll(t);
-  if (!r)
-    return { ...Pa.get(n) || {} };
+async function gl(e, t) {
+  const r = ml(e), n = yl(t);
+  if (!n)
+    return { ...Fa.get(r) || {} };
   try {
-    const o = await r.get(n), i = o == null ? void 0 : o[n];
+    const o = await n.get(r), i = o == null ? void 0 : o[r];
     return i && typeof i == "object" ? { ...i } : {};
   } catch {
-    return { ...Pa.get(n) || {} };
+    return { ...Fa.get(r) || {} };
   }
 }
-async function Vo(e = "", t = "", { storageArea: n } = {}) {
-  const r = String(e || "").trim(), o = String(t || "").trim();
-  if (!r || !o) return null;
-  const u = (await dl(r, n))[o] || null;
-  return !u || u.userId !== r || u.jobContextId !== o ? null : u;
+async function Jo(e = "", t = "", { storageArea: r } = {}) {
+  const n = String(e || "").trim(), o = String(t || "").trim();
+  if (!n || !o) return null;
+  const l = (await gl(n, r))[o] || null;
+  return !l || l.userId !== n || l.jobContextId !== o ? null : l;
 }
-async function fl(e = "", t = "", n = null, { storageArea: r } = {}) {
+async function _l(e = "", t = "", r = null, { storageArea: n } = {}) {
   const o = {
     mode: "original",
     jobContextId: t || "",
-    resumeId: (n == null ? void 0 : n.id) || (n == null ? void 0 : n._id) || null,
-    fileName: (n == null ? void 0 : n.originalFileName) || "Resume.pdf",
+    resumeId: (r == null ? void 0 : r.id) || (r == null ? void 0 : r._id) || null,
+    fileName: (r == null ? void 0 : r.originalFileName) || "Resume.pdf",
     optimizedResumeId: null,
     isJobSpecific: !1
   };
   if (!e || !t)
     return o;
-  const i = await Vo(e, t, { storageArea: r });
+  const i = await Jo(e, t, { storageArea: n });
   return !i || i.status !== "active" || !i.useJobSpecificResume || !i.jobSpecificResumeId ? o : {
     mode: "job_specific",
     jobContextId: i.jobContextId,
@@ -4183,65 +4188,65 @@ async function fl(e = "", t = "", n = null, { storageArea: r } = {}) {
     isJobSpecific: !0
   };
 }
-async function pl(e = "", { jobContextId: t = "", optimizedResumeId: n = null } = {}, { storageArea: r } = {}) {
-  if (!n)
+async function hl(e = "", { jobContextId: t = "", optimizedResumeId: r = null } = {}, { storageArea: n } = {}) {
+  if (!r)
     return { ok: !0, mode: "original" };
-  const o = await Vo(e, t, { storageArea: r });
-  return !o || o.userId !== String(e || "").trim() || o.jobContextId !== String(t || "").trim() || o.status !== "active" || !o.useJobSpecificResume || o.jobSpecificResumeId !== n ? {
+  const o = await Jo(e, t, { storageArea: n });
+  return !o || o.userId !== String(e || "").trim() || o.jobContextId !== String(t || "").trim() || o.status !== "active" || !o.useJobSpecificResume || o.jobSpecificResumeId !== r ? {
     ok: !1,
     error: "Selected document does not match this active job context. Upload aborted to prevent cross-job leakage."
   } : { ok: !0, mode: "job_specific", binding: o };
 }
-async function bl(e) {
+async function Sl(e) {
   if (!e) return "";
   if (typeof e.arrayBuffer == "function") {
-    const t = await e.arrayBuffer(), n = new Uint8Array(t);
-    let r = "";
+    const t = await e.arrayBuffer(), r = new Uint8Array(t);
+    let n = "";
     const o = 32768;
-    for (let i = 0; i < n.length; i += o)
-      r += String.fromCharCode(...n.subarray(i, i + o));
-    return btoa(r);
+    for (let i = 0; i < r.length; i += o)
+      n += String.fromCharCode(...r.subarray(i, i + o));
+    return btoa(n);
   }
   return "";
 }
-function Ko(e = []) {
-  const t = [], n = [], r = [];
+function Xo(e = []) {
+  const t = [], r = [], n = [];
   for (const o of Array.isArray(e) ? e : []) {
     if (!o || !o.id) continue;
     const i = String(o.type || "").toLowerCase();
-    if (il(o)) {
-      i === "file" ? r.push(o) : (i === "textarea" || i === "text" || i === "") && n.push(o);
+    if (fl(o)) {
+      i === "file" ? n.push(o) : (i === "textarea" || i === "text" || i === "") && r.push(o);
       continue;
     }
     i === "file" && o.category === "resume_upload" && t.push(o);
   }
   return {
     resumeUploadFields: t,
-    coverLetterTextFields: n,
-    coverLetterFileFields: r,
-    hasCoverLetterField: n.length > 0 || r.length > 0
+    coverLetterTextFields: r,
+    coverLetterFileFields: n,
+    hasCoverLetterField: r.length > 0 || n.length > 0
   };
 }
-async function qo({
+async function Qo({
   userId: e,
   jobContextId: t,
-  originalResume: n,
-  targetTabId: r,
+  originalResume: r,
+  targetTabId: n,
   resumeUploadFields: o = [],
   downloadOriginal: i,
-  downloadJobSpecific: u,
+  downloadJobSpecific: l,
   uploadFile: f,
   storageArea: s
 }) {
-  var k;
-  if (!o.length || !r)
+  var O;
+  if (!o.length || !n)
     return { attempted: !1, ok: !1, results: [] };
-  const p = await fl(e, t, n, {
+  const p = await _l(e, t, r, {
     storageArea: s
   });
-  if (!p.resumeId && !n)
+  if (!p.resumeId && !r)
     return { attempted: !1, ok: !1, results: [], reason: "No resume uploaded yet." };
-  const a = await pl(
+  const a = await hl(
     e,
     {
       jobContextId: t,
@@ -4255,11 +4260,11 @@ async function qo({
       ok: !1,
       manualFallback: !0,
       reason: a.error,
-      fileName: (n == null ? void 0 : n.originalFileName) || "Resume.pdf",
+      fileName: (r == null ? void 0 : r.originalFileName) || "Resume.pdf",
       isJobSpecific: !1,
       results: []
     };
-  const c = p.isJobSpecific ? await u(p.optimizedResumeId) : await i();
+  const c = p.isJobSpecific ? await l(p.optimizedResumeId) : await i();
   if (!(c != null && c.ok) || !c.blob)
     return {
       attempted: !0,
@@ -4271,15 +4276,15 @@ async function qo({
       status: c == null ? void 0 : c.status,
       results: []
     };
-  const l = await bl(c.blob), d = p.isJobSpecific ? p.fileName : c.fileName || (n == null ? void 0 : n.originalFileName) || "Resume.pdf", b = ((k = c.blob) == null ? void 0 : k.type) || (/\.docx$/i.test(d) ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf"), m = [];
+  const u = await Sl(c.blob), d = p.isJobSpecific ? p.fileName : c.fileName || (r == null ? void 0 : r.originalFileName) || "Resume.pdf", b = ((O = c.blob) == null ? void 0 : O.type) || (/\.docx$/i.test(d) ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : "application/pdf"), m = [];
   let h = !1, A = !1;
   for (const N of o.slice(0, 2)) {
-    const _ = await f(r, {
+    const _ = await f(n, {
       fieldId: N.id,
       fileKind: "resume",
       fileName: d,
       mimeType: b,
-      base64Data: l
+      base64Data: u
     });
     m.push({ fieldId: N.id, label: N.label || "Resume", fileName: d, ..._ }), _ != null && _.ok && _.verified ? h = !0 : A = !0;
   }
@@ -4293,22 +4298,22 @@ async function qo({
     results: m
   };
 }
-const yl = Yn.HIGH;
-function ml(e = {}) {
-  const t = e == null ? void 0 : e.autofillMode, n = !!(e != null && e.aiAnswersOptIn);
-  return t === $e.ASK_FIRST ? $e.ASK_FIRST : t === $e.AUTO_WITH_AI_ANSWERS && n ? $e.AUTO_WITH_AI_ANSWERS : $e.AUTO_HIGH_CONFIDENCE;
+const Tl = $r.HIGH;
+function Al(e = {}) {
+  const t = e == null ? void 0 : e.autofillMode, r = !!(e != null && e.aiAnswersOptIn);
+  return t === Ye.ASK_FIRST ? Ye.ASK_FIRST : t === Ye.AUTO_WITH_AI_ANSWERS && r ? Ye.AUTO_WITH_AI_ANSWERS : Ye.AUTO_HIGH_CONFIDENCE;
 }
-function Fn(e = {}) {
-  return !!(e != null && e.autofillConsentGranted) && !!(e != null && e.aiAnswersOptIn) && ml(e) === $e.AUTO_WITH_AI_ANSWERS;
+function Mr(e = {}) {
+  return !!(e != null && e.autofillConsentGranted) && !!(e != null && e.aiAnswersOptIn) && Al(e) === Ye.AUTO_WITH_AI_ANSWERS;
 }
-const Wo = /* @__PURE__ */ new Set([
+const Zo = /* @__PURE__ */ new Set([
   "text",
   "textarea",
   "select",
   "custom-select",
   "radio-group",
   "checkbox-group"
-]), gl = /* @__PURE__ */ new Set([
+]), wl = /* @__PURE__ */ new Set([
   "resume_upload",
   "resume_autofill_helper",
   "other_file_upload",
@@ -4317,27 +4322,27 @@ const Wo = /* @__PURE__ */ new Set([
   "unstable_locator",
   "custom_combobox"
 ]);
-function Wr(e) {
-  return !e || e.alreadyCompletedInSession || !Wo.has(e.type) || gl.has(e.matchSource) || e.status === V.ALREADY_POPULATED || e.status === V.CONFLICT_EXISTING ? !1 : e.matchSource === "open_ended_question" || e.status === V.SKIPPED || e.status === V.NEEDS_REVIEW || e.status === V.MANUAL_ACTION_REQUIRED && e.matchSource !== "manual_only_question";
+function zn(e) {
+  return !e || e.alreadyCompletedInSession || !Zo.has(e.type) || wl.has(e.matchSource) || e.status === V.ALREADY_POPULATED || e.status === V.CONFLICT_EXISTING ? !1 : e.matchSource === "open_ended_question" || e.status === V.SKIPPED || e.status === V.NEEDS_REVIEW || e.status === V.MANUAL_ACTION_REQUIRED && e.matchSource !== "manual_only_question";
 }
-function Ho(e = []) {
-  return (Array.isArray(e) ? e : []).filter((t) => Wr(t)).slice(0, 25).map((t) => ({
+function ei(e = []) {
+  return (Array.isArray(e) ? e : []).filter((t) => zn(t)).slice(0, 25).map((t) => ({
     fieldId: t.fieldId,
     label: t.label,
-    fieldType: Wo.has(t.type) ? t.type : "textarea",
-    ...Array.isArray(t.options) && t.options.length > 0 ? { options: t.options.map((n) => String((n == null ? void 0 : n.label) || (n == null ? void 0 : n.value) || "").trim()).filter(Boolean).slice(0, 60) } : {}
+    fieldType: Zo.has(t.type) ? t.type : "textarea",
+    ...Array.isArray(t.options) && t.options.length > 0 ? { options: t.options.map((r) => String((r == null ? void 0 : r.label) || (r == null ? void 0 : r.value) || "").trim()).filter(Boolean).slice(0, 60) } : {}
   }));
 }
-function zo(e = [], t = []) {
-  const n = /* @__PURE__ */ new Map();
-  for (const r of Array.isArray(t) ? t : [])
-    r != null && r.fieldId && n.set(r.fieldId, r);
-  return (Array.isArray(e) ? e : []).map((r) => {
-    const o = n.get(r.fieldId);
-    return !o || !Wr(r) ? r : o.status === gr.SENSITIVE ? {
-      ...r,
+function ti(e = [], t = []) {
+  const r = /* @__PURE__ */ new Map();
+  for (const n of Array.isArray(t) ? t : [])
+    n != null && n.fieldId && r.set(n.fieldId, n);
+  return (Array.isArray(e) ? e : []).map((n) => {
+    const o = r.get(n.fieldId);
+    return !o || !zn(n) ? n : o.status === _n.SENSITIVE ? {
+      ...n,
       matchSource: "manual_only_question",
-      aiStatus: gr.SENSITIVE,
+      aiStatus: _n.SENSITIVE,
       aiAnswer: "",
       aiConfidence: 0,
       aiEvidenceSources: [],
@@ -4345,7 +4350,7 @@ function zo(e = [], t = []) {
       aiWarnings: [],
       reason: "Sensitive or personal question — answer manually."
     } : {
-      ...r,
+      ...n,
       aiStatus: o.status,
       aiAnswer: typeof o.answer == "string" ? o.answer : "",
       aiConfidence: Number(o.confidence || 0),
@@ -4357,16 +4362,16 @@ function zo(e = [], t = []) {
     };
   });
 }
-function Jo(e) {
-  return !!(e && Wr(e) && !e.alreadyCompletedInSession && e.aiStatus === gr.READY && e.aiConfidence >= yl && typeof e.aiAnswer == "string" && e.aiAnswer.trim().length > 0 && (!Array.isArray(e.aiWarnings) || e.aiWarnings.length === 0));
+function ri(e) {
+  return !!(e && zn(e) && !e.alreadyCompletedInSession && e.aiStatus === _n.READY && e.aiConfidence >= Tl && typeof e.aiAnswer == "string" && e.aiAnswer.trim().length > 0 && (!Array.isArray(e.aiWarnings) || e.aiWarnings.length === 0));
 }
-function _l(e = [], { allowAiAnswers: t = !1 } = {}) {
-  return (Array.isArray(e) ? e : []).filter((n) => !n || n.alreadyCompletedInSession ? !1 : !!(n.status === V.READY && n.confidence >= Yn.HIGH && typeof n.proposedValue == "string" && n.proposedValue.trim().length > 0 || t && Jo(n)));
+function El(e = [], { allowAiAnswers: t = !1 } = {}) {
+  return (Array.isArray(e) ? e : []).filter((r) => !r || r.alreadyCompletedInSession ? !1 : !!(r.status === V.READY && r.confidence >= $r.HIGH && typeof r.proposedValue == "string" && r.proposedValue.trim().length > 0 || t && ri(r)));
 }
-function Xo(e = [], { allowAiAnswers: t = !1 } = {}) {
-  const n = _l(e, { allowAiAnswers: t }), r = new Set(n.map((o) => o.fieldId));
+function ni(e = [], { allowAiAnswers: t = !1 } = {}) {
+  const r = El(e, { allowAiAnswers: t }), n = new Set(r.map((o) => o.fieldId));
   return (Array.isArray(e) ? e : []).map((o) => {
-    const i = t && Jo(o);
+    const i = t && ri(o);
     return {
       fieldId: o.fieldId,
       label: o.label,
@@ -4375,35 +4380,35 @@ function Xo(e = [], { allowAiAnswers: t = !1 } = {}) {
       expectedLabel: o.expectedLabel || o.label || "",
       ...o.sectionHeading ? { sectionHeading: o.sectionHeading } : {},
       matchSource: o.matchSource || null,
-      approved: r.has(o.fieldId),
+      approved: n.has(o.fieldId),
       value: i ? o.aiAnswer : o.proposedValue || "",
       allowOverwrite: !1,
       reason: i ? `Grounded AI answer (${Math.round(o.aiConfidence * 100)}% confidence).` : o.reason || ""
     };
   });
 }
-const hl = "autofy_agent_session:", Sl = "autofy_agent_tab_sessions:", Tl = 20, Cr = /* @__PURE__ */ new Map();
-function Qo(e) {
+const Il = "autofy_agent_session:", Nl = "autofy_agent_tab_sessions:", Ol = 20, kn = /* @__PURE__ */ new Map();
+function ai(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function Al(e) {
+function Cl(e) {
   const t = String(e || "").trim();
-  return t ? `${hl}${t}` : null;
+  return t ? `${Il}${t}` : null;
 }
-function wl(e) {
+function kl(e) {
   const t = String(e || "").trim();
-  return t ? `${Sl}${t}` : null;
+  return t ? `${Nl}${t}` : null;
 }
-function El({ userId: e, job: t = {}, tabId: n = null, taskId: r = null, mode: o = "autonomous", portalId: i = "" } = {}) {
-  const u = (/* @__PURE__ */ new Date()).toISOString();
+function Ll({ userId: e, job: t = {}, tabId: r = null, taskId: n = null, mode: o = "autonomous", portalId: i = "" } = {}) {
+  const l = (/* @__PURE__ */ new Date()).toISOString();
   return {
-    id: r || `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    taskId: r || `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    id: n || `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    taskId: n || `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     workflow: "auto_apply",
     mode: o === "assisted" ? "assisted" : "autonomous",
     portalId: String(i || ""),
     userId: String(e || ""),
-    tabId: Number.isInteger(n) ? n : null,
+    tabId: Number.isInteger(r) ? r : null,
     job: {
       id: t.id || "",
       title: String(t.title || "").trim(),
@@ -4436,48 +4441,48 @@ function El({ userId: e, job: t = {}, tabId: n = null, taskId: r = null, mode: o
       confirmedAt: null,
       url: ""
     },
-    startedAt: u,
-    updatedAt: u
+    startedAt: l,
+    updatedAt: l
   };
 }
-async function Il(e, { chromeApi: t = Qo() } = {}) {
+async function Pl(e, { chromeApi: t = ai() } = {}) {
   var o;
-  const n = Al(e == null ? void 0 : e.userId);
-  if (!n || !e) return null;
-  const r = { ...e, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
-  if (Cr.set(n, r), (o = t == null ? void 0 : t.storage) != null && o.local)
+  const r = Cl(e == null ? void 0 : e.userId);
+  if (!r || !e) return null;
+  const n = { ...e, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+  if (kn.set(r, n), (o = t == null ? void 0 : t.storage) != null && o.local)
     try {
-      await t.storage.local.set({ [n]: r });
+      await t.storage.local.set({ [r]: n });
     } catch {
     }
-  return await Nl(r, { chromeApi: t }), r;
+  return await Ul(n, { chromeApi: t }), n;
 }
-async function Nl(e, { chromeApi: t = Qo() } = {}) {
+async function Ul(e, { chromeApi: t = ai() } = {}) {
   var p, a;
-  const n = wl(e == null ? void 0 : e.userId), r = (e == null ? void 0 : e.taskId) || (e == null ? void 0 : e.id);
-  if (!n || !r) return null;
-  let o = Cr.get(n) || {};
+  const r = kl(e == null ? void 0 : e.userId), n = (e == null ? void 0 : e.taskId) || (e == null ? void 0 : e.id);
+  if (!r || !n) return null;
+  let o = kn.get(r) || {};
   if ((p = t == null ? void 0 : t.storage) != null && p.local)
     try {
-      const c = await t.storage.local.get(n);
-      c != null && c[n] && typeof c[n] == "object" && (o = c[n]);
+      const c = await t.storage.local.get(r);
+      c != null && c[r] && typeof c[r] == "object" && (o = c[r]);
     } catch {
     }
-  const i = { ...e, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }, u = { ...o, [r]: i }, f = Object.entries(u).sort((c, l) => {
+  const i = { ...e, updatedAt: (/* @__PURE__ */ new Date()).toISOString() }, l = { ...o, [n]: i }, f = Object.entries(l).sort((c, u) => {
     var d, b;
-    return Date.parse(((d = l[1]) == null ? void 0 : d.updatedAt) || 0) - Date.parse(((b = c[1]) == null ? void 0 : b.updatedAt) || 0);
-  }).slice(0, Tl), s = Object.fromEntries(f);
-  if (Cr.set(n, s), (a = t == null ? void 0 : t.storage) != null && a.local)
+    return Date.parse(((d = u[1]) == null ? void 0 : d.updatedAt) || 0) - Date.parse(((b = c[1]) == null ? void 0 : b.updatedAt) || 0);
+  }).slice(0, Ol), s = Object.fromEntries(f);
+  if (kn.set(r, s), (a = t == null ? void 0 : t.storage) != null && a.local)
     try {
-      await t.storage.local.set({ [n]: s });
+      await t.storage.local.set({ [r]: s });
     } catch {
     }
   return i;
 }
-const Ol = "autofy_app_history:", Cl = "autofy_auto_apply_history:", kl = 20, me = Object.freeze({
+const Rl = "autofy_app_history:", Dl = "autofy_auto_apply_history:", vl = 20, me = Object.freeze({
   FILL_ASSISTED: "fill_assisted",
   AUTO_APPLY: "auto_apply"
-}), Zo = /* @__PURE__ */ new Map(), Ll = /* @__PURE__ */ new Set([
+}), oi = /* @__PURE__ */ new Map(), Ml = /* @__PURE__ */ new Set([
   "personal.firstName",
   "personal.lastName",
   "personal.fullName",
@@ -4500,37 +4505,37 @@ const Ol = "autofy_app_history:", Cl = "autofy_auto_apply_history:", kl = 20, me
   "headline",
   "professional.headline",
   "professional.currentTitle"
-]), Pl = /\b(salary|ctc|compensation|expected pay|pay rate|hourly rate|notice period|joining date|start date|availab|relocat|work auth|authorized to work|visa|sponsor|citizenship|why (do you want|should we hire|this company|this role|join)|cover letter|tell us about yourself|describe your|relevant experience|strengths|weaknesses|agree|certify|declare|signature|acknowledge|consent|dob|birth|gender|pronoun|race|ethnic|veteran|disab|marital|criminal|background check|ssn|tax id|pan|aadhaar|passport|national id)\b/i, Ul = /* @__PURE__ */ new Set([
+]), Fl = /\b(salary|ctc|compensation|expected pay|pay rate|hourly rate|notice period|joining date|start date|availab|relocat|work auth|authorized to work|visa|sponsor|citizenship|why (do you want|should we hire|this company|this role|join)|cover letter|tell us about yourself|describe your|relevant experience|strengths|weaknesses|agree|certify|declare|signature|acknowledge|consent|dob|birth|gender|pronoun|race|ethnic|veteran|disab|marital|criminal|background check|ssn|tax id|pan|aadhaar|passport|national id)\b/i, xl = /* @__PURE__ */ new Set([
   "open_ended_question",
   "manual_only_question",
   "legal_declaration",
   "cover_letter",
   "resume_upload"
 ]);
-function ei(e) {
+function ii(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function ti(e, t = me.FILL_ASSISTED) {
-  const n = String(e || "").trim();
-  return n ? `${t === me.AUTO_APPLY ? Cl : Ol}${n}` : null;
+function si(e, t = me.FILL_ASSISTED) {
+  const r = String(e || "").trim();
+  return r ? `${t === me.AUTO_APPLY ? Dl : Rl}${r}` : null;
 }
-function Ua(e) {
+function xa(e) {
   return String(e || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
-function Rl({ label: e = "", matchSource: t = "" } = {}) {
-  if (Ul.has(t))
+function Gl({ label: e = "", matchSource: t = "" } = {}) {
+  if (xl.has(t))
     return { blocked: !0, reason: "Job-specific or manual-only field — never blindly reused." };
-  const n = `${e} ${t}`;
-  return hr.test(n) || Oo.test(n) || Yr.test(n) || Pl.test(n) ? {
+  const r = `${e} ${t}`;
+  return Sn.test(r) || Ro.test(r) || Kn.test(r) || Fl.test(r) ? {
     blocked: !0,
     reason: "Sensitive or context-dependent answer — confirm manually for each job."
   } : { blocked: !1, reason: "" };
 }
-function Dl(e = {}) {
-  const t = String(e.label || "").trim(), n = String(e.matchSource || "").trim(), r = String(e.value ?? "").trim(), o = Rl({ label: t, matchSource: n });
-  return o.blocked ? { category: "context_dependent", reason: o.reason } : !r || r.length > 240 ? { category: "skip", reason: "Empty or too long for safe reuse." } : Ll.has(n) ? { category: "reusable_personal", reason: "Reusable profile/contact field." } : n && !n.startsWith("education.") && !n.startsWith("experience.") ? { category: "skip", reason: "Not marked safe for automatic cross-job reuse." } : /^(education|experience)\./.test(n) ? { category: "reusable_personal", reason: "Verified background entry." } : { category: "skip", reason: "Context-dependent or custom field." };
+function jl(e = {}) {
+  const t = String(e.label || "").trim(), r = String(e.matchSource || "").trim(), n = String(e.value ?? "").trim(), o = Gl({ label: t, matchSource: r });
+  return o.blocked ? { category: "context_dependent", reason: o.reason } : !n || n.length > 240 ? { category: "skip", reason: "Empty or too long for safe reuse." } : Ml.has(r) ? { category: "reusable_personal", reason: "Reusable profile/contact field." } : r && !r.startsWith("education.") && !r.startsWith("experience.") ? { category: "skip", reason: "Not marked safe for automatic cross-job reuse." } : /^(education|experience)\./.test(r) ? { category: "reusable_personal", reason: "Verified background entry." } : { category: "skip", reason: "Context-dependent or custom field." };
 }
-const Ue = Object.freeze({
+const De = Object.freeze({
   IN_PROGRESS: "in_progress",
   NEEDS_ATTENTION: "needs_attention",
   READY_TO_REVIEW: "ready_to_review",
@@ -4539,57 +4544,57 @@ const Ue = Object.freeze({
   SUBMISSION_UNCONFIRMED: "submission_unconfirmed",
   PAUSED: "paused"
 });
-function vl(e = "") {
+function Bl(e = "") {
   switch (String(e || "").toLowerCase()) {
     case "submitted_confirmed":
-      return Ue.SUBMITTED_CONFIRMED;
+      return De.SUBMITTED_CONFIRMED;
     case "submission_unconfirmed":
-      return Ue.SUBMISSION_UNCONFIRMED;
+      return De.SUBMISSION_UNCONFIRMED;
     case "submitted_by_user":
-      return Ue.SUBMITTED_BY_USER;
+      return De.SUBMITTED_BY_USER;
     case "paused":
-      return Ue.PAUSED;
+      return De.PAUSED;
     case "ready_to_review":
     case "ready_to_submit":
     case "completed":
-      return Ue.READY_TO_REVIEW;
+      return De.READY_TO_REVIEW;
     case "needs_attention":
     case "incomplete":
     case "failed":
-      return Ue.NEEDS_ATTENTION;
+      return De.NEEDS_ATTENTION;
     default:
-      return Ue.IN_PROGRESS;
+      return De.IN_PROGRESS;
   }
 }
 function Mt({
   userId: e,
   workflow: t = me.FILL_ASSISTED,
-  url: n = "",
-  domain: r = "",
+  url: r = "",
+  domain: n = "",
   companyName: o = "",
   jobTitle: i = "",
-  location: u = "",
-  status: f = Ue.IN_PROGRESS,
+  location: l = "",
+  status: f = De.IN_PROGRESS,
   coverLetterStatus: s = "none",
   pendingQuestionsCount: p = 0,
   resume: a = null,
   plan: c = [],
-  fillResults: l = [],
+  fillResults: u = [],
   now: d = (/* @__PURE__ */ new Date()).toISOString()
 } = {}) {
-  const b = t === me.AUTO_APPLY ? me.AUTO_APPLY : me.FILL_ASSISTED, m = $s(n) || "", h = Zn(n) || "", A = /* @__PURE__ */ new Map();
+  const b = t === me.AUTO_APPLY ? me.AUTO_APPLY : me.FILL_ASSISTED, m = Hs(r) || "", h = Qr(r) || "", A = /* @__PURE__ */ new Map();
   for (const L of Array.isArray(c) ? c : [])
     L != null && L.fieldId && A.set(L.fieldId, L);
-  const k = [], N = [], _ = /* @__PURE__ */ new Set(), S = /* @__PURE__ */ new Set();
-  let I = 0, C = 0;
-  for (const L of Array.isArray(l) ? l : []) {
+  const O = [], N = [], _ = /* @__PURE__ */ new Set(), S = /* @__PURE__ */ new Set();
+  let I = 0, k = 0;
+  for (const L of Array.isArray(u) ? u : []) {
     if (!(L != null && L.fieldId)) continue;
-    const g = A.get(L.fieldId) || {}, E = L.label || g.label || L.fieldId, M = L.matchSource || g.matchSource || "", x = L.verified === !0 && (L.outcome === ha.FILLED || L.outcome === ha.ALREADY_POPULATED);
-    x ? I += 1 : C += 1;
-    const F = L.filledValue ?? g.aiAnswer ?? g.proposedValue ?? g.currentValue ?? "", G = Dl({ label: E, matchSource: M, value: F });
+    const g = A.get(L.fieldId) || {}, E = L.label || g.label || L.fieldId, M = L.matchSource || g.matchSource || "", x = L.verified === !0 && (L.outcome === Ia.FILLED || L.outcome === Ia.ALREADY_POPULATED);
+    x ? I += 1 : k += 1;
+    const F = L.filledValue ?? g.aiAnswer ?? g.proposedValue ?? g.currentValue ?? "", G = jl({ label: E, matchSource: M, value: F });
     if (G.category === "reusable_personal" && x) {
-      const P = M || Ua(E);
-      P && !_.has(P) && (_.add(P), k.push({
+      const U = M || xa(E);
+      U && !_.has(U) && (_.add(U), O.push({
         fieldId: L.fieldId,
         label: E,
         matchSource: M,
@@ -4597,28 +4602,28 @@ function Mt({
         category: "reusable_personal"
       }));
     } else if (G.category === "context_dependent") {
-      const P = Ua(E);
-      P && !S.has(P) && (S.add(P), N.push({
+      const U = xa(E);
+      U && !S.has(U) && (S.add(U), N.push({
         label: E,
         matchSource: M,
         reason: G.reason
       }));
     }
   }
-  const v = m ? `${h}:${new URL(m).pathname}` : `${r}:${o}:${i}`;
+  const v = m ? `${h}:${new URL(m).pathname}` : `${n}:${o}:${i}`;
   return {
     id: `app_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     stableKey: v,
     userId: String(e || ""),
     companyName: String(o || "").trim() || null,
     jobTitle: String(i || "").trim() || null,
-    location: String(u || "").trim() || null,
+    location: String(l || "").trim() || null,
     url: m || null,
     origin: h || null,
-    domain: String(r || "").trim() || null,
+    domain: String(n || "").trim() || null,
     date: d,
     lastActivity: d,
-    status: vl(f),
+    status: Bl(f),
     coverLetterStatus: s,
     pendingQuestionsCount: Math.max(0, Number(p) || 0),
     resumeRef: a != null && a.originalFileName ? {
@@ -4626,45 +4631,45 @@ function Mt({
       uploadedAt: a.uploadedAt || null
     } : null,
     filledCount: I,
-    skippedCount: C,
-    reusableFields: k.slice(0, 25),
+    skippedCount: k,
+    reusableFields: O.slice(0, 25),
     contextDependentFields: N.slice(0, 15),
     workflow: b,
     source: b === me.AUTO_APPLY ? "auto_apply_agent" : "autofill_session"
   };
 }
-async function Ml(e, { workflow: t = me.FILL_ASSISTED, chromeApi: n = ei() } = {}) {
+async function $l(e, { workflow: t = me.FILL_ASSISTED, chromeApi: r = ii() } = {}) {
   var o;
-  const r = ti(e, t);
-  if (!r) return [];
-  if (!((o = n == null ? void 0 : n.storage) != null && o.local))
-    return [...Zo.get(r) || []];
+  const n = si(e, t);
+  if (!n) return [];
+  if (!((o = r == null ? void 0 : r.storage) != null && o.local))
+    return [...oi.get(n) || []];
   try {
-    const i = await n.storage.local.get(r);
-    return (Array.isArray(i == null ? void 0 : i[r]) ? i[r] : []).filter((f) => f && typeof f == "object" && f.id).sort((f, s) => Date.parse(s.date || 0) - Date.parse(f.date || 0));
+    const i = await r.storage.local.get(n);
+    return (Array.isArray(i == null ? void 0 : i[n]) ? i[n] : []).filter((f) => f && typeof f == "object" && f.id).sort((f, s) => Date.parse(s.date || 0) - Date.parse(f.date || 0));
   } catch {
     return [];
   }
 }
-async function ni(e, t, { workflow: n = (t == null ? void 0 : t.workflow) || me.FILL_ASSISTED, chromeApi: r = ei() } = {}) {
+async function ci(e, t, { workflow: r = (t == null ? void 0 : t.workflow) || me.FILL_ASSISTED, chromeApi: n = ii() } = {}) {
   var p;
-  const o = ti(e, n);
+  const o = si(e, r);
   if (!o || !t || typeof t != "object")
     return [];
   const i = {
     ...t,
-    workflow: n === me.AUTO_APPLY ? me.AUTO_APPLY : me.FILL_ASSISTED
-  }, f = (await Ml(e, { workflow: n, chromeApi: r })).filter(
+    workflow: r === me.AUTO_APPLY ? me.AUTO_APPLY : me.FILL_ASSISTED
+  }, f = (await $l(e, { workflow: r, chromeApi: n })).filter(
     (a) => !(i.stableKey && a.stableKey === i.stableKey)
-  ), s = [i, ...f].slice(0, kl);
-  if (Zo.set(o, s), (p = r == null ? void 0 : r.storage) != null && p.local)
+  ), s = [i, ...f].slice(0, vl);
+  if (oi.set(o, s), (p = n == null ? void 0 : n.storage) != null && p.local)
     try {
-      await r.storage.local.set({ [o]: s });
+      await n.storage.local.set({ [o]: s });
     } catch {
     }
   return s;
 }
-const Fl = Object.freeze([
+const Yl = Object.freeze([
   { id: "gmail", name: "Gmail", category: "email", pattern: /^mail\.google\.com$/i, isJobSite: !1, isEmailSite: !0, skipFormScan: !0 },
   { id: "linkedin", name: "LinkedIn", category: "job_portal", pattern: /(?:^|\.)linkedin\.com$/i, isJobSite: !0, isEmailSite: !1, skipFormScan: !1 },
   { id: "naukri", name: "Naukri", category: "job_portal", pattern: /(?:^|\.)naukri\.com$/i, isJobSite: !0, isEmailSite: !1, skipFormScan: !1 },
@@ -4680,7 +4685,7 @@ const Fl = Object.freeze([
   { id: "workable", name: "Workable", category: "ats", pattern: /(?:^|\.)workable\.com$/i, isJobSite: !0, isEmailSite: !1, skipFormScan: !1 },
   { id: "icims", name: "iCIMS", category: "ats", pattern: /(?:^|\.)icims\.com$/i, isJobSite: !0, isEmailSite: !1, skipFormScan: !1 }
 ]);
-function xl(e = "") {
+function Vl(e = "") {
   const t = String(e || "").trim();
   if (!t)
     return {
@@ -4692,9 +4697,9 @@ function xl(e = "") {
       isEmailSite: !1,
       skipFormScan: !1
     };
-  let n;
+  let r;
   try {
-    n = new URL(t);
+    r = new URL(t);
   } catch {
     return {
       id: "unknown",
@@ -4706,7 +4711,7 @@ function xl(e = "") {
       skipFormScan: !1
     };
   }
-  if (n.protocol !== "http:" && n.protocol !== "https:")
+  if (r.protocol !== "http:" && r.protocol !== "https:")
     return {
       id: "browser_page",
       name: "Browser page",
@@ -4716,23 +4721,23 @@ function xl(e = "") {
       isEmailSite: !1,
       skipFormScan: !0
     };
-  const r = n.hostname.replace(/^www\./i, "").toLowerCase();
-  if (r === "docs.google.com" && /\/forms\//i.test(n.pathname))
+  const n = r.hostname.replace(/^www\./i, "").toLowerCase();
+  if (n === "docs.google.com" && /\/forms\//i.test(r.pathname))
     return {
       id: "google_forms",
       name: "Google Forms",
-      hostname: r,
+      hostname: n,
       category: "form",
       isJobSite: !0,
       isEmailSite: !1,
       skipFormScan: !1
     };
-  for (const o of Fl)
-    if (o.pattern.test(r))
+  for (const o of Yl)
+    if (o.pattern.test(n))
       return {
         id: o.id,
         name: o.name,
-        hostname: r,
+        hostname: n,
         category: o.category,
         isJobSite: o.isJobSite,
         isEmailSite: o.isEmailSite,
@@ -4740,59 +4745,59 @@ function xl(e = "") {
       };
   return {
     id: "web",
-    name: r,
-    hostname: r,
+    name: n,
+    hostname: n,
     category: "web",
     isJobSite: !1,
     isEmailSite: !1,
     skipFormScan: !1
   };
 }
-const Gl = "content/contentScript.js";
-function ri(e) {
+const Kl = "content/contentScript.js";
+function li(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function jl(e) {
+function ql(e) {
   return !!(e != null && e.scripting && typeof e.scripting.executeScript == "function");
 }
-function Bl(e) {
-  var t, n, r;
+function Wl(e) {
+  var t, r, n;
   try {
-    return ((r = (n = (t = e == null ? void 0 : e.runtime) == null ? void 0 : t.getManifest) == null ? void 0 : n.call(t)) == null ? void 0 : r.permissions) || [];
+    return ((n = (r = (t = e == null ? void 0 : e.runtime) == null ? void 0 : t.getManifest) == null ? void 0 : r.call(t)) == null ? void 0 : n.permissions) || [];
   } catch {
     return [];
   }
 }
-async function $l(e, t, n = ri()) {
+async function Hl(e, t, r = li()) {
   try {
-    return { ok: !0, response: await n.tabs.sendMessage(e, t) };
-  } catch (r) {
-    return { ok: !1, error: r };
+    return { ok: !0, response: await r.tabs.sendMessage(e, t) };
+  } catch (n) {
+    return { ok: !1, error: n };
   }
 }
-async function Ze(e, { chromeApi: t = ri() } = {}) {
+async function et(e, { chromeApi: t = li() } = {}) {
   var f, s, p, a;
-  const n = await $l(e, { type: U.DETECTION_PING }, t);
-  if (n.ok && ((f = n.response) != null && f.ok))
+  const r = await Hl(e, { type: P.DETECTION_PING }, t);
+  if (r.ok && ((f = r.response) != null && f.ok))
     return { ok: !0, via: "already_injected" };
-  if (jl(t))
+  if (ql(t))
     try {
       return await t.scripting.executeScript({
         target: { tabId: e },
-        files: [Gl]
+        files: [Kl]
       }), { ok: !0, via: "popup_scripting" };
     } catch (c) {
-      const l = Io((c == null ? void 0 : c.message) || "");
+      const u = Po((c == null ? void 0 : c.message) || "");
       return {
         ok: !1,
-        code: l.code,
-        error: l.message
+        code: u.code,
+        error: u.message
       };
     }
   if (t != null && t.runtime && typeof t.runtime.sendMessage == "function")
     try {
       const c = await t.runtime.sendMessage({
-        type: U.DETECTION_INJECT,
+        type: P.DETECTION_INJECT,
         tabId: e
       });
       if (c != null && c.ok)
@@ -4801,96 +4806,96 @@ async function Ze(e, { chromeApi: t = ri() } = {}) {
         return { ok: !1, error: c.error, code: c.code };
     } catch {
     }
-  const o = Bl(t).includes("scripting");
+  const o = Wl(t).includes("scripting");
   let i = "";
   try {
     i = ((a = (p = (s = t == null ? void 0 : t.runtime) == null ? void 0 : s.getManifest) == null ? void 0 : p.call(s)) == null ? void 0 : a.version) || "";
   } catch {
     i = "";
   }
-  const u = i ? ` (version ${i})` : "";
+  const l = i ? ` (version ${i})` : "";
   return {
     ok: !1,
     code: "SCRIPTING_UNAVAILABLE",
-    error: o ? "Chrome scripting API is unavailable in this context. Close this popup, reload Autofy at chrome://extensions, and reopen it." : `The "scripting" permission is not active yet. Click Reload (↻) on Autofy at chrome://extensions${u}.`
+    error: o ? "Chrome scripting API is unavailable in this context. Close this popup, reload Autofy at chrome://extensions, and reopen it." : `The "scripting" permission is not active yet. Click Reload (↻) on Autofy at chrome://extensions${l}.`
   };
 }
-const Yl = 120 * 1e3, Xe = /* @__PURE__ */ new Map();
-let ht = "", Ra = !1;
-function Vl() {
+const zl = 120 * 1e3, Qe = /* @__PURE__ */ new Map();
+let St = "", Ga = !1;
+function Jl() {
   var e, t;
-  Ra || typeof chrome > "u" || !((t = (e = chrome.storage) == null ? void 0 : e.onChanged) != null && t.addListener) || (Ra = !0, chrome.storage.onChanged.addListener((n, r) => {
-    var u, f, s, p, a, c, l, d;
-    if (r !== "local" || !(n != null && n[Qe])) return;
-    const o = String(((f = (u = n[Qe].oldValue) == null ? void 0 : u.user) == null ? void 0 : f.id) || ((p = (s = n[Qe].oldValue) == null ? void 0 : s.user) == null ? void 0 : p._id) || "").trim(), i = String(((c = (a = n[Qe].newValue) == null ? void 0 : a.user) == null ? void 0 : c.id) || ((d = (l = n[Qe].newValue) == null ? void 0 : l.user) == null ? void 0 : d._id) || "").trim();
-    (!i || o && o !== i) && (Xe.clear(), ht = i);
+  Ga || typeof chrome > "u" || !((t = (e = chrome.storage) == null ? void 0 : e.onChanged) != null && t.addListener) || (Ga = !0, chrome.storage.onChanged.addListener((r, n) => {
+    var l, f, s, p, a, c, u, d;
+    if (n !== "local" || !(r != null && r[Ze])) return;
+    const o = String(((f = (l = r[Ze].oldValue) == null ? void 0 : l.user) == null ? void 0 : f.id) || ((p = (s = r[Ze].oldValue) == null ? void 0 : s.user) == null ? void 0 : p._id) || "").trim(), i = String(((c = (a = r[Ze].newValue) == null ? void 0 : a.user) == null ? void 0 : c.id) || ((d = (u = r[Ze].newValue) == null ? void 0 : u.user) == null ? void 0 : d._id) || "").trim();
+    (!i || o && o !== i) && (Qe.clear(), St = i);
   }));
 }
-async function Kl(e = "") {
-  var n, r;
-  Vl();
+async function Xl(e = "") {
+  var r, n;
+  Jl();
   const t = String(e || "").trim();
   if (t) return t;
   try {
     const o = await ae();
-    return String(((n = o == null ? void 0 : o.user) == null ? void 0 : n.id) || ((r = o == null ? void 0 : o.user) == null ? void 0 : r._id) || "").trim();
+    return String(((r = o == null ? void 0 : o.user) == null ? void 0 : r.id) || ((n = o == null ? void 0 : o.user) == null ? void 0 : n._id) || "").trim();
   } catch {
     return "";
   }
 }
-async function ai({ forceRefresh: e = !1, userId: t = "" } = {}) {
+async function ui({ forceRefresh: e = !1, userId: t = "" } = {}) {
   var i;
-  const n = await Kl(t);
-  if (!n)
-    return ht && (Xe.clear(), ht = ""), null;
-  ht && ht !== n && Xe.delete(ht), ht = n;
-  const r = Date.now(), o = Xe.get(n);
-  if (!e && o && r - o.cachedAtMs < Yl)
+  const r = await Xl(t);
+  if (!r)
+    return St && (Qe.clear(), St = ""), null;
+  St && St !== r && Qe.delete(St), St = r;
+  const n = Date.now(), o = Qe.get(r);
+  if (!e && o && n - o.cachedAtMs < zl)
     return o.snapshot;
   try {
-    const u = await cs();
-    if (u != null && u.ok && u.data && Array.isArray(u.data.questions)) {
+    const l = await bs();
+    if (l != null && l.ok && l.data && Array.isArray(l.data.questions)) {
       const f = {
-        questions: u.data.questions,
-        answers: Array.isArray(u.data.answers) ? u.data.answers : [],
-        links: Array.isArray(u.data.links) ? u.data.links : []
+        questions: l.data.questions,
+        answers: Array.isArray(l.data.answers) ? l.data.answers : [],
+        links: Array.isArray(l.data.links) ? l.data.links : []
       };
-      return Xe.set(n, { snapshot: f, cachedAtMs: r }), f;
+      return Qe.set(r, { snapshot: f, cachedAtMs: n }), f;
     }
-    if ((u == null ? void 0 : u.status) === 401 || (u == null ? void 0 : u.status) === 403)
-      return Xe.delete(n), null;
+    if ((l == null ? void 0 : l.status) === 401 || (l == null ? void 0 : l.status) === 403)
+      return Qe.delete(r), null;
   } catch {
   }
-  return ((i = Xe.get(n)) == null ? void 0 : i.snapshot) || null;
+  return ((i = Qe.get(r)) == null ? void 0 : i.snapshot) || null;
 }
-function ql(e = "") {
+function Ql(e = "") {
   const t = String(e || "").trim();
-  t ? Xe.delete(t) : Xe.clear();
+  t ? Qe.delete(t) : Qe.clear();
 }
-function yn() {
+function br() {
   return typeof globalThis.chrome < "u" ? globalThis.chrome : void 0;
 }
-async function Wl(e) {
-  const t = yn();
+async function Zl(e) {
+  const t = br();
   if (!(t != null && t.tabs) || !e)
     return {
       ok: !1,
       error: "Active browser tab is unavailable for scanning."
     };
-  const n = await Ze(e, { chromeApi: t });
-  if (!n.ok)
-    return n;
+  const r = await et(e, { chromeApi: t });
+  if (!r.ok)
+    return r;
   try {
-    const r = await t.tabs.sendMessage(e, {
-      type: U.AUTOFILL_PREPARE_SCAN
+    const n = await t.tabs.sendMessage(e, {
+      type: P.AUTOFILL_PREPARE_SCAN
     });
-    return r != null && r.ok ? {
+    return n != null && n.ok ? {
       ok: !0,
-      result: r,
-      observing: !!r.observing
+      result: n,
+      observing: !!n.observing
     } : {
       ok: !1,
-      error: (r == null ? void 0 : r.error) || "Could not scan the full application form."
+      error: (n == null ? void 0 : n.error) || "Could not scan the full application form."
     };
   } catch {
     return {
@@ -4899,19 +4904,19 @@ async function Wl(e) {
     };
   }
 }
-async function oi(e, t) {
-  const n = yn();
-  if (!(n != null && n.tabs) || !e)
+async function di(e, t) {
+  const r = br();
+  if (!(r != null && r.tabs) || !e)
     return {
       ok: !1,
       error: "Active browser tab is unavailable for autofill."
     };
-  const r = await Ze(e, { chromeApi: n });
-  if (!r.ok)
-    return r;
+  const n = await et(e, { chromeApi: r });
+  if (!n.ok)
+    return n;
   try {
-    const o = await n.tabs.sendMessage(e, {
-      type: U.AUTOFILL_EXECUTE,
+    const o = await r.tabs.sendMessage(e, {
+      type: P.AUTOFILL_EXECUTE,
       items: t
     });
     return o != null && o.ok ? {
@@ -4929,47 +4934,47 @@ async function oi(e, t) {
     };
   }
 }
-async function ii(e, { fieldId: t, fileKind: n = "resume", fileName: r, mimeType: o = "application/pdf", base64Data: i }) {
-  const u = yn();
-  if (!(u != null && u.tabs) || !e || !t)
+async function fi(e, { fieldId: t, fileKind: r = "resume", fileName: n, mimeType: o = "application/pdf", base64Data: i }) {
+  const l = br();
+  if (!(l != null && l.tabs) || !e || !t)
     return { ok: !1, manualFallback: !0, reason: "Active browser tab is unavailable for file upload." };
-  const f = await Ze(e, { chromeApi: u });
+  const f = await et(e, { chromeApi: l });
   if (!f.ok)
     return { ok: !1, manualFallback: !0, reason: f.error || "Could not access the page to upload the file." };
   try {
-    const s = await u.tabs.sendMessage(e, {
-      type: U.AUTOFILL_UPLOAD_FILE,
+    const s = await l.tabs.sendMessage(e, {
+      type: P.AUTOFILL_UPLOAD_FILE,
       fieldId: t,
-      fileKind: n,
-      fileName: r,
+      fileKind: r,
+      fileName: n,
       mimeType: o,
       base64Data: i
     });
     return s != null && s.ok ? s : {
       ok: !1,
       manualFallback: !0,
-      fileName: (s == null ? void 0 : s.fileName) || r,
+      fileName: (s == null ? void 0 : s.fileName) || n,
       reason: (s == null ? void 0 : s.reason) || "Automatic file upload was blocked. Please upload manually."
     };
   } catch {
     return {
       ok: !1,
       manualFallback: !0,
-      fileName: r,
+      fileName: n,
       reason: "Lost connection to the page while uploading the file. Please upload manually."
     };
   }
 }
-async function si(e, t) {
-  const n = yn();
-  if (!(n != null && n.tabs) || !e || !t)
+async function pi(e, t) {
+  const r = br();
+  if (!(r != null && r.tabs) || !e || !t)
     return { ok: !0, summary: { sectionsProcessed: 0, entriesAdded: 0, entriesFilled: 0, entriesFailed: 0 }, sections: [] };
-  const r = await Ze(e, { chromeApi: n });
-  if (!r.ok)
-    return r;
+  const n = await et(e, { chromeApi: r });
+  if (!n.ok)
+    return n;
   try {
-    const o = await n.tabs.sendMessage(e, {
-      type: U.AUTOFILL_FILL_REPEATABLE,
+    const o = await r.tabs.sendMessage(e, {
+      type: P.AUTOFILL_FILL_REPEATABLE,
       profile: t
     });
     return o != null && o.ok ? o : {
@@ -4983,32 +4988,32 @@ async function si(e, t) {
     };
   }
 }
-async function Hl(e) {
-  const t = yn();
+async function eu(e) {
+  const t = br();
   if (!(t != null && t.tabs) || !e)
     return { ok: !0 };
   try {
     await t.tabs.sendMessage(e, {
-      type: U.AUTOFILL_STOP
+      type: P.AUTOFILL_STOP
     });
   } catch {
   }
   return { ok: !0 };
 }
-function zl(e) {
+function tu(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-async function Jl(e, t, { timeoutMs: n = 3500, chromeApi: r = zl() } = {}) {
-  if (!(r != null && r.tabs) || !e)
+async function ru(e, t, { timeoutMs: r = 3500, chromeApi: n = tu() } = {}) {
+  if (!(n != null && n.tabs) || !e)
     return { ok: !1, error: "Active browser tab is unavailable." };
-  const o = await Ze(e, { chromeApi: r });
+  const o = await et(e, { chromeApi: n });
   if (!o.ok)
     return o;
   try {
-    const i = await r.tabs.sendMessage(e, {
-      type: U.MULTIPAGE_WAIT_TRANSITION,
+    const i = await n.tabs.sendMessage(e, {
+      type: P.MULTIPAGE_WAIT_TRANSITION,
       previousFingerprint: t,
-      timeoutMs: n
+      timeoutMs: r
     });
     return i != null && i.ok ? i : {
       ok: !1,
@@ -5021,172 +5026,172 @@ async function Jl(e, t, { timeoutMs: n = 3500, chromeApi: r = zl() } = {}) {
     };
   }
 }
-const nr = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9]), lt = nr.length, kr = "autofy_cta_retry:", Lr = "autofy_blocker_watch:", ci = 3e4, Xl = 12e4;
-function li(e) {
+const tn = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8, 9]), lt = tn.length, Ln = "autofy_cta_retry:", Pn = "autofy_blocker_watch:", bi = 3e4, nu = 12e4;
+function yi(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function ui(e) {
-  return `${kr}${String(e || "")}`;
+function mi(e) {
+  return `${Ln}${String(e || "")}`;
 }
-function Ql(e = "") {
+function au(e = "") {
   const t = String(e || "");
-  return t.startsWith(kr) ? { kind: "cta_retry", taskId: t.slice(kr.length) } : t.startsWith(Lr) ? { kind: "blocker_watch", taskId: t.slice(Lr.length) } : null;
+  return t.startsWith(Ln) ? { kind: "cta_retry", taskId: t.slice(Ln.length) } : t.startsWith(Pn) ? { kind: "blocker_watch", taskId: t.slice(Pn.length) } : null;
 }
-function di(e) {
-  return `${Lr}${String(e || "")}`;
+function gi(e) {
+  return `${Pn}${String(e || "")}`;
 }
-function Pr({
+function Un({
   jobKey: e = "",
   phase: t = "retrying",
-  attempt: n = 0,
-  nowMs: r = Date.now()
+  attempt: r = 0,
+  nowMs: n = Date.now()
 } = {}) {
   return {
     phase: t,
     // 'idle' | 'retrying' | 'monitoring' | 'found' | 'exhausted_unavailable' | 'stopped'
-    attempt: Math.max(0, Number(n) || 0),
+    attempt: Math.max(0, Number(r) || 0),
     maxAttempts: lt,
     lastStrategy: "",
-    nextDelaySec: nr[0],
+    nextDelaySec: tn[0],
     nextCheckAtMs: null,
     monitorChecks: 0,
     jobKey: String(e || "").slice(0, 300),
-    startedAtMs: r,
-    updatedAtMs: r
+    startedAtMs: n,
+    updatedAtMs: n
   };
 }
-function Zl(e = null, { strategy: t = "", nowMs: n = Date.now() } = {}) {
-  const r = e && typeof e == "object" ? e : Pr({ nowMs: n }), o = (Number(r.attempt) || 0) + 1;
+function ou(e = null, { strategy: t = "", nowMs: r = Date.now() } = {}) {
+  const n = e && typeof e == "object" ? e : Un({ nowMs: r }), o = (Number(n.attempt) || 0) + 1;
   if (o <= lt) {
-    const f = nr[o - 1];
+    const f = tn[o - 1];
     return {
-      ...r,
+      ...n,
       phase: "retrying",
       attempt: o,
       maxAttempts: lt,
-      lastStrategy: String(t || r.lastStrategy || "").slice(0, 80),
+      lastStrategy: String(t || n.lastStrategy || "").slice(0, 80),
       nextDelaySec: f,
-      nextCheckAtMs: n + f * 1e3,
-      updatedAtMs: n
+      nextCheckAtMs: r + f * 1e3,
+      updatedAtMs: r
     };
   }
-  const i = (Number(r.monitorChecks) || 0) + 1, u = Math.min(
-    Xl,
-    ci * Math.min(4, i)
+  const i = (Number(n.monitorChecks) || 0) + 1, l = Math.min(
+    nu,
+    bi * Math.min(4, i)
   );
   return {
-    ...r,
+    ...n,
     phase: "monitoring",
     attempt: lt,
     maxAttempts: lt,
     lastStrategy: String(t || "comprehensive_monitor").slice(0, 80),
-    nextDelaySec: Math.round(u / 1e3),
-    nextCheckAtMs: n + u,
+    nextDelaySec: Math.round(l / 1e3),
+    nextCheckAtMs: r + l,
     monitorChecks: i,
-    updatedAtMs: n
+    updatedAtMs: r
   };
 }
-async function Be(e, t, { chromeApi: n = li(), kind: r = "cta_retry" } = {}) {
+async function $e(e, t, { chromeApi: r = yi(), kind: n = "cta_retry" } = {}) {
   var i;
-  if (!e || !((i = n == null ? void 0 : n.alarms) != null && i.create))
+  if (!e || !((i = r == null ? void 0 : r.alarms) != null && i.create))
     return { ok: !1, supported: !1 };
-  const o = r === "blocker_watch" ? di(e) : ui(e);
+  const o = n === "blocker_watch" ? gi(e) : mi(e);
   try {
-    typeof n.alarms.clear == "function" && await n.alarms.clear(o);
-    const u = Math.max(1e3, Number(t) || ci), f = Math.max(0.5, u / 6e4);
+    typeof r.alarms.clear == "function" && await r.alarms.clear(o);
+    const l = Math.max(1e3, Number(t) || bi), f = Math.max(0.5, l / 6e4);
     try {
-      await n.alarms.create(o, { delayInMinutes: f });
+      await r.alarms.create(o, { delayInMinutes: f });
     } catch {
-      await n.alarms.create(o, { delayInMinutes: Math.max(1, f) });
+      await r.alarms.create(o, { delayInMinutes: Math.max(1, f) });
     }
     return { ok: !0, supported: !0, alarmName: o, delayInMinutes: f };
   } catch {
     return { ok: !1, supported: !0 };
   }
 }
-async function Ee(e, { chromeApi: t = li() } = {}) {
-  var r;
-  if (!e || !((r = t == null ? void 0 : t.alarms) != null && r.clear))
+async function Ee(e, { chromeApi: t = yi() } = {}) {
+  var n;
+  if (!e || !((n = t == null ? void 0 : t.alarms) != null && n.clear))
     return !1;
-  let n = !1;
-  for (const o of [ui(e), di(e)])
+  let r = !1;
+  for (const o of [mi(e), gi(e)])
     try {
-      await t.alarms.clear(o) && (n = !0);
+      await t.alarms.clear(o) && (r = !0);
     } catch {
     }
-  return n;
-}
-const Ur = "autofy_tasks_v1", eu = 80, tu = 336 * 60 * 60 * 1e3, nu = 300 * 1e3;
-let Rr = {}, Da = Promise.resolve();
-const rr = /* @__PURE__ */ new Set(), Hr = /* @__PURE__ */ new Set(), fn = /* @__PURE__ */ new Set(), ru = 1200, Ft = /* @__PURE__ */ new Map(), sn = /* @__PURE__ */ new Map();
-let va = 0;
-function mn(e) {
-  const t = Da.then(e, e);
-  return Da = t.catch(() => {
-  }), t;
-}
-function Ce(e) {
-  return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
-}
-function ar(e = "task") {
-  return `${e}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-}
-function xn(e = {}, t = Date.now()) {
-  const n = Object.entries(e || {}).filter(([, o]) => {
-    if (!o || typeof o != "object" || !o.taskId) return !1;
-    const i = Number(o.updatedAtMs || Date.parse(o.updatedAt || ""));
-    return Number.isNaN(i) || o.status === R.RUNNING || o.status === R.WAITING || o.status === R.PAUSED ? !0 : t - i <= tu;
-  });
-  n.sort(
-    (o, i) => Number(i[1].updatedAtMs || Date.parse(i[1].updatedAt || 0)) - Number(o[1].updatedAtMs || Date.parse(o[1].updatedAt || 0))
-  );
-  const r = {};
-  for (const [o, i] of n.slice(0, eu))
-    r[o] = i;
   return r;
 }
-async function et(e = Ce()) {
-  var n;
-  const t = (n = e == null ? void 0 : e.storage) == null ? void 0 : n.local;
-  if (!t || typeof t.get != "function")
-    return xn(Rr);
-  try {
-    const r = await t.get(Ur);
-    return xn((r == null ? void 0 : r[Ur]) || {});
-  } catch {
-    return xn(Rr);
-  }
+const Rn = "autofy_tasks_v1", iu = 80, su = 336 * 60 * 60 * 1e3, cu = 300 * 1e3;
+let Dn = {}, ja = Promise.resolve();
+const rn = /* @__PURE__ */ new Set(), Jn = /* @__PURE__ */ new Set(), dr = /* @__PURE__ */ new Set(), lu = 1200, Ft = /* @__PURE__ */ new Map(), ir = /* @__PURE__ */ new Map();
+let Ba = 0;
+function yr(e) {
+  const t = ja.then(e, e);
+  return ja = t.catch(() => {
+  }), t;
 }
-async function $t(e, t = Ce()) {
-  var o;
-  const n = xn(e);
-  Rr = n;
-  const r = (o = t == null ? void 0 : t.storage) == null ? void 0 : o.local;
-  if (r && typeof r.set == "function")
-    try {
-      await r.set({ [Ur]: n });
-    } catch {
-    }
+function ke(e) {
+  return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
+}
+function nn(e = "task") {
+  return `${e}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+function Fr(e = {}, t = Date.now()) {
+  const r = Object.entries(e || {}).filter(([, o]) => {
+    if (!o || typeof o != "object" || !o.taskId) return !1;
+    const i = Number(o.updatedAtMs || Date.parse(o.updatedAt || ""));
+    return Number.isNaN(i) || o.status === R.RUNNING || o.status === R.WAITING || o.status === R.PAUSED ? !0 : t - i <= su;
+  });
+  r.sort(
+    (o, i) => Number(i[1].updatedAtMs || Date.parse(i[1].updatedAt || 0)) - Number(o[1].updatedAtMs || Date.parse(o[1].updatedAt || 0))
+  );
+  const n = {};
+  for (const [o, i] of r.slice(0, iu))
+    n[o] = i;
   return n;
 }
-function gn(e, t = Ce()) {
-  var n;
-  if ((n = t == null ? void 0 : t.runtime) != null && n.sendMessage)
+async function tt(e = ke()) {
+  var r;
+  const t = (r = e == null ? void 0 : e.storage) == null ? void 0 : r.local;
+  if (!t || typeof t.get != "function")
+    return Fr(Dn);
+  try {
+    const n = await t.get(Rn);
+    return Fr((n == null ? void 0 : n[Rn]) || {});
+  } catch {
+    return Fr(Dn);
+  }
+}
+async function $t(e, t = ke()) {
+  var o;
+  const r = Fr(e);
+  Dn = r;
+  const n = (o = t == null ? void 0 : t.storage) == null ? void 0 : o.local;
+  if (n && typeof n.set == "function")
     try {
-      const r = t.runtime.sendMessage({
-        type: U.TASK_UPDATED,
+      await n.set({ [Rn]: r });
+    } catch {
+    }
+  return r;
+}
+function mr(e, t = ke()) {
+  var r;
+  if ((r = t == null ? void 0 : t.runtime) != null && r.sendMessage)
+    try {
+      const n = t.runtime.sendMessage({
+        type: P.TASK_UPDATED,
         taskId: (e == null ? void 0 : e.taskId) || null,
         task: e
       });
-      r && typeof r.catch == "function" && r.catch(() => {
+      n && typeof n.catch == "function" && n.catch(() => {
       });
     } catch {
     }
 }
-function au(e, { syncBackend: t = !1 } = {}) {
-  var s, p, a, c, l, d, b, m, h, A, k, N, _, S, I, C, v, L, g, E, M, x;
+function uu(e, { syncBackend: t = !1 } = {}) {
+  var s, p, a, c, u, d, b, m, h, A, O, N, _, S, I, k, v, L, g, E, M, x;
   if (!t || !(e != null && e.taskId)) return;
-  const n = {
+  const r = {
     taskId: e.taskId,
     tabId: Number.isInteger(e.tabId) && e.tabId > 0 ? e.tabId : null,
     workflow: e.workflow || _e.AUTO_APPLY,
@@ -5201,13 +5206,13 @@ function au(e, { syncBackend: t = !1 } = {}) {
       total: Math.max(0, Number((p = e.progress) == null ? void 0 : p.total) || 0),
       filledCount: Math.max(0, Number((a = e.progress) == null ? void 0 : a.filledCount) || 0),
       stepsCompleted: Math.max(0, Number((c = e.progress) == null ? void 0 : c.stepsCompleted) || 0),
-      submittedCount: Math.max(0, Number((l = e.progress) == null ? void 0 : l.submittedCount) || 0),
+      submittedCount: Math.max(0, Number((u = e.progress) == null ? void 0 : u.submittedCount) || 0),
       targetLimit: ((d = e.progress) == null ? void 0 : d.targetLimit) === null || ((b = e.progress) == null ? void 0 : b.targetLimit) === void 0 ? null : Math.max(1, Number(e.progress.targetLimit)),
       unlimited: !!((m = e.progress) != null && m.unlimited)
     },
     jobContext: {
       jobId: String(((h = e.jobContext) == null ? void 0 : h.jobId) || ((A = e.jobContext) == null ? void 0 : A.id) || "").slice(0, 320),
-      title: String(((k = e.jobContext) == null ? void 0 : k.title) || "").slice(0, 220),
+      title: String(((O = e.jobContext) == null ? void 0 : O.title) || "").slice(0, 220),
       company: String(((N = e.jobContext) == null ? void 0 : N.company) || "").slice(0, 180),
       location: String(((_ = e.jobContext) == null ? void 0 : _.location) || "").slice(0, 180),
       url: String(((S = e.jobContext) == null ? void 0 : S.url) || "").slice(0, 900)
@@ -5216,7 +5221,7 @@ function au(e, { syncBackend: t = !1 } = {}) {
     error: String(e.error || "").slice(0, 500),
     recovery: {
       stepFingerprint: String(((I = e.recovery) == null ? void 0 : I.stepFingerprint) || "").slice(0, 180),
-      entryHops: Math.max(0, Number((C = e.recovery) == null ? void 0 : C.entryHops) || 0),
+      entryHops: Math.max(0, Number((k = e.recovery) == null ? void 0 : k.entryHops) || 0),
       lastUrl: String(((v = e.recovery) == null ? void 0 : v.lastUrl) || "").slice(0, 900),
       actionSignatures: Array.isArray((L = e.recovery) == null ? void 0 : L.actionSignatures) ? e.recovery.actionSignatures.slice(-40) : []
     },
@@ -5228,47 +5233,47 @@ function au(e, { syncBackend: t = !1 } = {}) {
         url: String(e.submissionEvidence.url || ((E = e.jobContext) == null ? void 0 : E.url) || "").slice(0, 900)
       }
     } : {}
-  }, r = JSON.stringify({
-    status: n.status,
-    stage: n.stage,
-    stageMessage: n.stageMessage,
-    current: n.progress.current,
-    filledCount: n.progress.filledCount,
-    submittedCount: n.progress.submittedCount,
-    confirmed: !!((M = n.submissionEvidence) != null && M.confirmed),
-    url: n.jobContext.url
-  }), o = !!((x = n.submissionEvidence) != null && x.confirmed) || n.status === R.SUBMITTED || n.status === R.FAILED || n.status === R.STOPPED || n.status === R.PAUSED || n.status === R.COMPLETED;
-  if (!o && sn.get(n.taskId) === r)
+  }, n = JSON.stringify({
+    status: r.status,
+    stage: r.stage,
+    stageMessage: r.stageMessage,
+    current: r.progress.current,
+    filledCount: r.progress.filledCount,
+    submittedCount: r.progress.submittedCount,
+    confirmed: !!((M = r.submissionEvidence) != null && M.confirmed),
+    url: r.jobContext.url
+  }), o = !!((x = r.submissionEvidence) != null && x.confirmed) || r.status === R.SUBMITTED || r.status === R.FAILED || r.status === R.STOPPED || r.status === R.PAUSED || r.status === R.COMPLETED;
+  if (!o && ir.get(r.taskId) === n)
     return;
   const i = (F) => {
     const G = Ft.get(F);
-    G && (Ft.delete(F), G.timer && clearTimeout(G.timer), !(Date.now() < va) && (sn.set(F, G.signature), Promise.resolve().then(() => ls(G.payload)).then((P) => {
-      if (P && !P.ok && P.status === 429) {
-        const j = Math.min(60, Math.max(5, Number(P.retryAfterSeconds) || 15));
-        va = Date.now() + j * 1e3, sn.delete(F);
+    G && (Ft.delete(F), G.timer && clearTimeout(G.timer), !(Date.now() < Ba) && (ir.set(F, G.signature), Promise.resolve().then(() => ys(G.payload)).then((U) => {
+      if (U && !U.ok && U.status === 429) {
+        const B = Math.min(60, Math.max(5, Number(U.retryAfterSeconds) || 15));
+        Ba = Date.now() + B * 1e3, ir.delete(F);
       }
     }).catch(() => {
-      sn.delete(F);
+      ir.delete(F);
     })));
-  }, u = Ft.get(n.taskId);
-  u != null && u.timer && clearTimeout(u.timer);
-  const f = o ? null : setTimeout(() => i(n.taskId), ru);
-  Ft.set(n.taskId, { payload: n, signature: r, timer: f }), o && i(n.taskId);
+  }, l = Ft.get(r.taskId);
+  l != null && l.timer && clearTimeout(l.timer);
+  const f = o ? null : setTimeout(() => i(r.taskId), lu);
+  Ft.set(r.taskId, { payload: r, signature: n, timer: f }), o && i(r.taskId);
 }
-function ou({
-  taskId: e = ar("task"),
+function du({
+  taskId: e = nn("task"),
   userId: t = "",
-  tabId: n = null,
-  parentTaskId: r = null,
+  tabId: r = null,
+  parentTaskId: n = null,
   workflow: o = _e.AUTO_APPLY,
   mode: i = "",
-  portalId: u = "",
+  portalId: l = "",
   portalName: f = "",
   status: s = R.RUNNING,
   stage: p = "idle",
   message: a = "",
   jobContext: c = null,
-  progress: l = {},
+  progress: u = {},
   recovery: d = {},
   allowAiAnswers: b = !1,
   selectedPortalIds: m = null,
@@ -5278,11 +5283,11 @@ function ou({
   return {
     taskId: e,
     userId: String(t || ""),
-    tabId: Number.isInteger(n) && n > 0 ? n : null,
-    parentTaskId: r || null,
+    tabId: Number.isInteger(r) && r > 0 ? r : null,
+    parentTaskId: n || null,
     workflow: o,
     mode: i || "",
-    portalId: u || "",
+    portalId: l || "",
     portalName: f || "",
     status: s,
     stage: p,
@@ -5298,13 +5303,13 @@ function ou({
       jobDescription: String(c.jobDescription || c.descriptionExcerpt || "").slice(0, 12e3)
     } : null,
     progress: {
-      current: Number(l.current) || 0,
-      total: Number(l.total) || 0,
-      filledCount: Number(l.filledCount) || 0,
-      stepsCompleted: Number(l.stepsCompleted) || 0,
-      submittedCount: Number(l.submittedCount) || 0,
-      targetLimit: l.targetLimit === null || l.targetLimit === void 0 ? null : Number(l.targetLimit),
-      unlimited: !!l.unlimited
+      current: Number(u.current) || 0,
+      total: Number(u.total) || 0,
+      filledCount: Number(u.filledCount) || 0,
+      stepsCompleted: Number(u.stepsCompleted) || 0,
+      submittedCount: Number(u.submittedCount) || 0,
+      targetLimit: u.targetLimit === null || u.targetLimit === void 0 ? null : Number(u.targetLimit),
+      unlimited: !!u.unlimited
     },
     pauseReason: "",
     error: "",
@@ -5317,7 +5322,7 @@ function ou({
       actionSignatures: Array.isArray(d.actionSignatures) ? d.actionSignatures.slice(-40) : [],
       clickedNextFingerprints: Array.isArray(d.clickedNextFingerprints) ? d.clickedNextFingerprints.slice(-40) : [],
       processedJobUrls: Array.isArray(d.processedJobUrls) ? d.processedJobUrls.slice(-100) : [],
-      childTabIds: Array.isArray(d.childTabIds) ? d.childTabIds.filter((k) => Number.isInteger(k) && k > 0).slice(-10) : [],
+      childTabIds: Array.isArray(d.childTabIds) ? d.childTabIds.filter((O) => Number.isInteger(O) && O > 0).slice(-10) : [],
       ctaRetry: d.ctaRetry && typeof d.ctaRetry == "object" ? d.ctaRetry : null
     },
     submissionEvidence: {
@@ -5331,108 +5336,108 @@ function ou({
     updatedAtMs: h
   };
 }
-function zr(e) {
-  return !e || fn.has(e) ? !1 : (fn.add(e), !0);
+function Xn(e) {
+  return !e || dr.has(e) ? !1 : (dr.add(e), !0);
 }
-function Jr(e) {
-  fn.delete(e);
+function Qn(e) {
+  dr.delete(e);
 }
-function iu(e) {
-  return fn.has(e);
+function fu(e) {
+  return dr.has(e);
 }
-function su(e) {
-  e && rr.add(e);
+function pu(e) {
+  e && rn.add(e);
 }
-function fi(e) {
-  e && (Hr.add(e), rr.delete(e));
+function _i(e) {
+  e && (Jn.add(e), rn.delete(e));
 }
-function cu(e) {
-  rr.delete(e), Hr.delete(e);
+function bu(e) {
+  rn.delete(e), Jn.delete(e);
 }
 function dt(e) {
-  return e ? Hr.has(e) ? "stopped" : rr.has(e) ? "paused" : null : null;
+  return e ? Jn.has(e) ? "stopped" : rn.has(e) ? "paused" : null : null;
 }
-async function He(e, { userId: t = "", chromeApi: n = Ce() } = {}) {
+async function ze(e, { userId: t = "", chromeApi: r = ke() } = {}) {
   if (!e) return null;
-  const o = (await et(n))[e] || null;
+  const o = (await tt(r))[e] || null;
   return !o || t && o.userId && o.userId !== String(t) ? null : o;
 }
-function Xr(e = "") {
+function Zn(e = "") {
   return e === R.RUNNING || e === R.WAITING || e === R.PAUSED;
 }
-async function qn({ userId: e = "", workflow: t = "", status: n = "", tabId: r = null, activeOnly: o = !1 } = {}, { chromeApi: i = Ce() } = {}) {
-  const u = await et(i);
-  let f = Object.values(u);
-  return e && (f = f.filter((s) => s.userId === String(e))), t && (f = f.filter((s) => s.workflow === t)), n && (f = f.filter((s) => s.status === n)), o && (f = f.filter((s) => Xr(s.status))), Number.isInteger(r) && (f = f.filter((s) => s.tabId === r)), f.sort((s, p) => Number(p.updatedAtMs || 0) - Number(s.updatedAtMs || 0)), f;
+async function Kr({ userId: e = "", workflow: t = "", status: r = "", tabId: n = null, activeOnly: o = !1 } = {}, { chromeApi: i = ke() } = {}) {
+  const l = await tt(i);
+  let f = Object.values(l);
+  return e && (f = f.filter((s) => s.userId === String(e))), t && (f = f.filter((s) => s.workflow === t)), r && (f = f.filter((s) => s.status === r)), o && (f = f.filter((s) => Zn(s.status))), Number.isInteger(n) && (f = f.filter((s) => s.tabId === n)), f.sort((s, p) => Number(p.updatedAtMs || 0) - Number(s.updatedAtMs || 0)), f;
 }
-async function Wn(e, { userId: t = "", chromeApi: n = Ce() } = {}) {
+async function qr(e, { userId: t = "", chromeApi: r = ke() } = {}) {
   if (!e) return !1;
-  const r = await mn(async () => {
-    const o = await et(n), i = o[e];
+  const n = await yr(async () => {
+    const o = await tt(r), i = o[e];
     if (!i || t && i.userId && i.userId !== String(t))
       return !1;
     delete o[e];
-    const u = Ft.get(e);
-    return u != null && u.timer && clearTimeout(u.timer), Ft.delete(e), sn.delete(e), await $t(o, n), !0;
+    const l = Ft.get(e);
+    return l != null && l.timer && clearTimeout(l.timer), Ft.delete(e), ir.delete(e), await $t(o, r), !0;
   });
-  return r && (Ee(e, { chromeApi: n }).catch(() => {
-  }), gn(null, n)), r;
+  return n && (Ee(e, { chromeApi: r }).catch(() => {
+  }), mr(null, r)), n;
 }
-async function lu({
+async function yu({
   userId: e = "",
   workflow: t = "",
-  chromeApi: n = Ce()
+  chromeApi: r = ke()
 } = {}) {
-  const r = await mn(async () => {
-    const o = await et(n);
+  const n = await yr(async () => {
+    const o = await tt(r);
     let i = 0;
-    for (const [u, f] of Object.entries(o))
-      e && f.userId && f.userId !== String(e) || t && f.workflow !== t || Xr(f.status) || (delete o[u], i += 1);
-    return i > 0 && await $t(o, n), i;
+    for (const [l, f] of Object.entries(o))
+      e && f.userId && f.userId !== String(e) || t && f.workflow !== t || Zn(f.status) || (delete o[l], i += 1);
+    return i > 0 && await $t(o, r), i;
   });
-  return r > 0 && gn(null, n), { removedCount: r };
+  return n > 0 && mr(null, r), { removedCount: n };
 }
-async function Qr(e, { chromeApi: t = Ce() } = {}) {
+async function ea(e, { chromeApi: t = ke() } = {}) {
   if (!Number.isInteger(e) || e <= 0) return null;
-  const n = await et(t), r = Object.values(n).filter(
+  const r = await tt(t), n = Object.values(r).filter(
     (o) => {
       var i;
       return o.tabId === e || Array.isArray((i = o.recovery) == null ? void 0 : i.childTabIds) && o.recovery.childTabIds.includes(e);
     }
   ).sort((o, i) => Number(i.updatedAtMs || 0) - Number(o.updatedAtMs || 0));
-  return r.find(
+  return n.find(
     (o) => o.status === R.RUNNING || o.status === R.WAITING || o.status === R.PAUSED
-  ) || r[0] || null;
+  ) || n[0] || null;
 }
-async function pi(e, t, { chromeApi: n = Ce(), nowMs: r = Date.now() } = {}) {
-  return !e || !Number.isInteger(t) || t <= 0 ? null : mn(async () => {
+async function hi(e, t, { chromeApi: r = ke(), nowMs: n = Date.now() } = {}) {
+  return !e || !Number.isInteger(t) || t <= 0 ? null : yr(async () => {
     var p;
-    const o = await et(n), i = o[e];
+    const o = await tt(r), i = o[e];
     if (!i) return null;
-    const u = Array.isArray((p = i.recovery) == null ? void 0 : p.childTabIds) ? i.recovery.childTabIds : [], f = Array.from(/* @__PURE__ */ new Set([...u, t])).slice(-10), s = {
+    const l = Array.isArray((p = i.recovery) == null ? void 0 : p.childTabIds) ? i.recovery.childTabIds : [], f = Array.from(/* @__PURE__ */ new Set([...l, t])).slice(-10), s = {
       ...i,
       recovery: {
         ...i.recovery || {},
         childTabIds: f
       },
-      updatedAtMs: r,
-      updatedAt: new Date(r).toISOString()
+      updatedAtMs: n,
+      updatedAt: new Date(n).toISOString()
     };
-    return o[e] = s, await $t(o, n), s;
+    return o[e] = s, await $t(o, r), s;
   });
 }
-async function Et(e, { chromeApi: t = Ce(), nowMs: n = Date.now(), broadcast: r = !0, syncBackend: o = !1 } = {}) {
+async function It(e, { chromeApi: t = ke(), nowMs: r = Date.now(), broadcast: n = !0, syncBackend: o = !1 } = {}) {
   if (!(e != null && e.taskId)) return null;
-  const i = await mn(async () => {
-    const u = await et(t), s = u[e.taskId] || null || ou({ ...e, nowMs: n }), p = {
+  const i = await yr(async () => {
+    const l = await tt(t), s = l[e.taskId] || null || du({ ...e, nowMs: r }), p = {
       ...s.progress || {},
       ...e.progress || {}
     }, a = {
       ...s.recovery || {},
       ...e.recovery || {}
-    }, c = e.jobContext === void 0 ? s.jobContext : e.jobContext ? { ...s.jobContext || {}, ...e.jobContext } : null, l = e.submissionEvidence ? { ...s.submissionEvidence || {}, ...e.submissionEvidence } : s.submissionEvidence;
+    }, c = e.jobContext === void 0 ? s.jobContext : e.jobContext ? { ...s.jobContext || {}, ...e.jobContext } : null, u = e.submissionEvidence ? { ...s.submissionEvidence || {}, ...e.submissionEvidence } : s.submissionEvidence;
     let d = e.status !== void 0 ? e.status : s.status;
-    d === R.SUBMITTED && !(l != null && l.confirmed) && (d = R.WAITING);
+    d === R.SUBMITTED && !(u != null && u.confirmed) && (d = R.WAITING);
     const b = {
       ...s,
       ...e,
@@ -5440,243 +5445,243 @@ async function Et(e, { chromeApi: t = Ce(), nowMs: n = Date.now(), broadcast: r 
       progress: p,
       recovery: a,
       jobContext: c,
-      submissionEvidence: l,
-      updatedAtMs: n,
-      updatedAt: new Date(n).toISOString()
+      submissionEvidence: u,
+      updatedAtMs: r,
+      updatedAt: new Date(r).toISOString()
     };
-    return u[b.taskId] = b, await $t(u, t), b;
+    return l[b.taskId] = b, await $t(l, t), b;
   });
-  return r && gn(i, t), o && au(i, { syncBackend: !0 }), i;
+  return n && mr(i, t), o && uu(i, { syncBackend: !0 }), i;
 }
-function jt(e, t, n = Ce()) {
+function jt(e, t, r = ke()) {
   var o, i;
-  if (!((o = n == null ? void 0 : n.tabs) != null && o.sendMessage) || !e) return;
-  const r = /* @__PURE__ */ new Set();
-  Number.isInteger(e.tabId) && e.tabId > 0 && r.add(e.tabId);
-  for (const u of ((i = e.recovery) == null ? void 0 : i.childTabIds) || [])
-    Number.isInteger(u) && u > 0 && r.add(u);
-  for (const u of r)
+  if (!((o = r == null ? void 0 : r.tabs) != null && o.sendMessage) || !e) return;
+  const n = /* @__PURE__ */ new Set();
+  Number.isInteger(e.tabId) && e.tabId > 0 && n.add(e.tabId);
+  for (const l of ((i = e.recovery) == null ? void 0 : i.childTabIds) || [])
+    Number.isInteger(l) && l > 0 && n.add(l);
+  for (const l of n)
     try {
-      const f = n.tabs.sendMessage(u, t);
+      const f = r.tabs.sendMessage(l, t);
       f && typeof f.catch == "function" && f.catch(() => {
       });
     } catch {
     }
 }
-async function bi(e, { userId: t = "", reason: n = "Paused by user.", chromeApi: r = Ce(), syncBackend: o = !1 } = {}) {
-  var s, p, a, c, l;
-  const i = await He(e, { userId: t, chromeApi: r });
+async function Si(e, { userId: t = "", reason: r = "Paused by user.", chromeApi: n = ke(), syncBackend: o = !1 } = {}) {
+  var s, p, a, c, u;
+  const i = await ze(e, { userId: t, chromeApi: n });
   if (!i) return null;
-  if (su(e), await Ee(e, { chromeApi: r }), jt(i, { type: U.AGENT_STOP_CTA_WATCH }, r), i.status === R.SUBMITTED || i.status === R.STOPPED || i.status === R.COMPLETED)
+  if (pu(e), await Ee(e, { chromeApi: n }), jt(i, { type: P.AGENT_STOP_CTA_WATCH }, n), i.status === R.SUBMITTED || i.status === R.STOPPED || i.status === R.COMPLETED)
     return i;
-  const u = (s = i.recovery) != null && s.ctaRetry ? { ...i.recovery.ctaRetry, phase: "paused", nextCheckAtMs: null } : null, f = await Et(
+  const l = (s = i.recovery) != null && s.ctaRetry ? { ...i.recovery.ctaRetry, phase: "paused", nextCheckAtMs: null } : null, f = await It(
     {
       taskId: e,
       status: R.PAUSED,
       stage: "paused",
-      pauseReason: n,
-      message: n,
-      ...u ? { recovery: { ctaRetry: u } } : {}
+      pauseReason: r,
+      message: r,
+      ...l ? { recovery: { ctaRetry: l } } : {}
     },
-    { chromeApi: r, syncBackend: o }
+    { chromeApi: n, syncBackend: o }
   );
   return jt(
     f,
     {
-      type: U.AGENT_TAB_PROGRESS_UPDATE,
+      type: P.AGENT_TAB_PROGRESS_UPDATE,
       payload: {
         taskId: e,
         stage: "paused",
-        message: n,
+        message: r,
         jobTitle: ((p = f.jobContext) == null ? void 0 : p.title) || "",
         company: ((a = f.jobContext) == null ? void 0 : a.company) || "",
         jobUrl: ((c = f.jobContext) == null ? void 0 : c.url) || "",
-        filledCount: ((l = f.progress) == null ? void 0 : l.filledCount) || 0,
+        filledCount: ((u = f.progress) == null ? void 0 : u.filledCount) || 0,
         completedSteps: []
       }
     },
-    r
+    n
   ), o && Promise.resolve().then(
-    () => _r(e, {
+    () => hn(e, {
       status: R.PAUSED,
       stage: "paused",
-      stageMessage: n,
-      pauseReason: n
+      stageMessage: r,
+      pauseReason: r
     })
   ).catch(() => {
   }), f;
 }
-async function br(e, {
+async function yn(e, {
   userId: t = "",
-  reason: n = "Stopped by user.",
-  chromeApi: r = Ce(),
+  reason: r = "Stopped by user.",
+  chromeApi: n = ke(),
   syncBackend: o = !1,
   removeOnStop: i = !1
 } = {}) {
   var p;
-  const u = await He(e, { userId: t, chromeApi: r });
-  if (!u) return null;
-  if (fi(e), await Ee(e, { chromeApi: r }), jt(u, { type: U.AGENT_STOP_CTA_WATCH }, r), jt(
-    u,
-    { type: U.AGENT_TAB_PROGRESS_UPDATE, hide: !0, payload: { taskId: e, stage: "stopped" } },
-    r
-  ), u.status === R.SUBMITTED)
-    return i && await Wn(e, { userId: t, chromeApi: r }), u;
-  const f = (p = u.recovery) != null && p.ctaRetry ? { ...u.recovery.ctaRetry, phase: "stopped", nextCheckAtMs: null } : null;
+  const l = await ze(e, { userId: t, chromeApi: n });
+  if (!l) return null;
+  if (_i(e), await Ee(e, { chromeApi: n }), jt(l, { type: P.AGENT_STOP_CTA_WATCH }, n), jt(
+    l,
+    { type: P.AGENT_TAB_PROGRESS_UPDATE, hide: !0, payload: { taskId: e, stage: "stopped" } },
+    n
+  ), l.status === R.SUBMITTED)
+    return i && await qr(e, { userId: t, chromeApi: n }), l;
+  const f = (p = l.recovery) != null && p.ctaRetry ? { ...l.recovery.ctaRetry, phase: "stopped", nextCheckAtMs: null } : null;
   if (i)
-    return await Wn(e, { userId: t, chromeApi: r }), o && Promise.resolve().then(
-      () => _r(e, {
+    return await qr(e, { userId: t, chromeApi: n }), o && Promise.resolve().then(
+      () => hn(e, {
         status: R.STOPPED,
         stage: "stopped",
-        stageMessage: n
+        stageMessage: r
       })
     ).catch(() => {
     }), {
-      ...u,
+      ...l,
       status: R.STOPPED,
       stage: "stopped",
       pauseReason: "",
-      message: n,
-      ...f ? { recovery: { ...u.recovery || {}, ctaRetry: f } } : {}
+      message: r,
+      ...f ? { recovery: { ...l.recovery || {}, ctaRetry: f } } : {}
     };
-  const s = await Et(
+  const s = await It(
     {
       taskId: e,
       status: R.STOPPED,
       stage: "stopped",
       pauseReason: "",
-      message: n,
+      message: r,
       ...f ? { recovery: { ctaRetry: f } } : {}
     },
-    { chromeApi: r, syncBackend: o }
+    { chromeApi: n, syncBackend: o }
   );
   return o && Promise.resolve().then(
-    () => _r(e, {
+    () => hn(e, {
       status: R.STOPPED,
       stage: "stopped",
-      stageMessage: n
+      stageMessage: r
     })
   ).catch(() => {
   }), s;
 }
-async function uu({
+async function mu({
   userId: e = "",
   workflow: t = "",
-  chromeApi: n = Ce(),
-  syncBackend: r = !1,
+  chromeApi: r = ke(),
+  syncBackend: n = !1,
   removeOnStop: o = !1
 } = {}) {
-  const i = await mn(async () => {
+  const i = await yr(async () => {
     var a;
-    const u = await et(n), f = Date.now(), s = new Date(f).toISOString();
+    const l = await tt(r), f = Date.now(), s = new Date(f).toISOString();
     let p = 0;
-    for (const [c, l] of Object.entries(u))
-      e && l.userId !== String(e) || t && l.workflow !== t || (Xr(l.status) ? (fi(l.taskId), Ee(l.taskId, { chromeApi: n }).catch(() => {
-      }), jt(l, { type: U.AGENT_STOP_CTA_WATCH }, n), jt(
-        l,
-        { type: U.AGENT_TAB_PROGRESS_UPDATE, hide: !0, payload: { taskId: l.taskId, stage: "stopped" } },
-        n
-      ), o ? delete u[c] : (l.status = R.STOPPED, l.stage = "stopped", l.message = "Stopped by user (Stop All).", l.pauseReason = "", (a = l.recovery) != null && a.ctaRetry && (l.recovery.ctaRetry = { ...l.recovery.ctaRetry, phase: "stopped", nextCheckAtMs: null }), l.updatedAtMs = f, l.updatedAt = s), p += 1) : o && delete u[c]);
-    return await $t(u, n), p;
+    for (const [c, u] of Object.entries(l))
+      e && u.userId !== String(e) || t && u.workflow !== t || (Zn(u.status) ? (_i(u.taskId), Ee(u.taskId, { chromeApi: r }).catch(() => {
+      }), jt(u, { type: P.AGENT_STOP_CTA_WATCH }, r), jt(
+        u,
+        { type: P.AGENT_TAB_PROGRESS_UPDATE, hide: !0, payload: { taskId: u.taskId, stage: "stopped" } },
+        r
+      ), o ? delete l[c] : (u.status = R.STOPPED, u.stage = "stopped", u.message = "Stopped by user (Stop All).", u.pauseReason = "", (a = u.recovery) != null && a.ctaRetry && (u.recovery.ctaRetry = { ...u.recovery.ctaRetry, phase: "stopped", nextCheckAtMs: null }), u.updatedAtMs = f, u.updatedAt = s), p += 1) : o && delete l[c]);
+    return await $t(l, r), p;
   });
-  return gn(null, n), r && Promise.resolve().then(() => us()).catch(() => {
+  return mr(null, r), n && Promise.resolve().then(() => ms()).catch(() => {
   }), { stoppedCount: i };
 }
-async function du({
-  chromeApi: e = Ce(),
+async function gu({
+  chromeApi: e = ke(),
   nowMs: t = Date.now()
 } = {}) {
-  var o, i, u, f, s, p, a, c;
-  const n = await et(e);
-  let r = 0;
-  for (const l of Object.values(n)) {
-    const d = t - Number(l.updatedAtMs || 0) >= nu, b = l.stage === "monitoring_page" || l.stage === "searching_cta" || ((i = (o = l.recovery) == null ? void 0 : o.ctaRetry) == null ? void 0 : i.phase) === "monitoring" || ((f = (u = l.recovery) == null ? void 0 : u.ctaRetry) == null ? void 0 : f.phase) === "retrying";
-    if (l.status === R.RUNNING && (!fn.has(l.taskId) || d)) {
+  var o, i, l, f, s, p, a, c;
+  const r = await tt(e);
+  let n = 0;
+  for (const u of Object.values(r)) {
+    const d = t - Number(u.updatedAtMs || 0) >= cu, b = u.stage === "monitoring_page" || u.stage === "searching_cta" || ((i = (o = u.recovery) == null ? void 0 : o.ctaRetry) == null ? void 0 : i.phase) === "monitoring" || ((f = (l = u.recovery) == null ? void 0 : l.ctaRetry) == null ? void 0 : f.phase) === "retrying";
+    if (u.status === R.RUNNING && (!dr.has(u.taskId) || d)) {
       if (b) {
-        l.message = ((p = (s = l.recovery) == null ? void 0 : s.ctaRetry) == null ? void 0 : p.phase) === "monitoring" ? "Monitoring page changes for application CTA..." : `Searching for application CTA (Attempt ${((c = (a = l.recovery) == null ? void 0 : a.ctaRetry) == null ? void 0 : c.attempt) || 1} of 9)...`, l.updatedAtMs = t, l.updatedAt = new Date(t).toISOString(), r += 1;
+        u.message = ((p = (s = u.recovery) == null ? void 0 : s.ctaRetry) == null ? void 0 : p.phase) === "monitoring" ? "Monitoring page changes for application CTA..." : `Searching for application CTA (Attempt ${((c = (a = u.recovery) == null ? void 0 : a.ctaRetry) == null ? void 0 : c.attempt) || 1} of 9)...`, u.updatedAtMs = t, u.updatedAt = new Date(t).toISOString(), n += 1;
         continue;
       }
-      l.status = R.PAUSED, l.stage = "paused", l.pauseReason = "worker_restarted", l.message = "Paused safely after background restart. Click Resume to continue.", l.updatedAtMs = t, l.updatedAt = new Date(t).toISOString(), r += 1;
+      u.status = R.PAUSED, u.stage = "paused", u.pauseReason = "worker_restarted", u.message = "Paused safely after background restart. Click Resume to continue.", u.updatedAtMs = t, u.updatedAt = new Date(t).toISOString(), n += 1;
     }
   }
-  return r > 0 && (await $t(n, e), gn(null, e)), { recovered: r };
+  return n > 0 && (await $t(r, e), mr(null, e)), { recovered: n };
 }
-async function yi(e, { chromeApi: t = Ce(), sinceMs: n = 0, parentTaskId: r = null } = {}) {
-  var u, f;
-  const o = await qn({ userId: e }, { chromeApi: t }), i = /* @__PURE__ */ new Set();
+async function Ti(e, { chromeApi: t = ke(), sinceMs: r = 0, parentTaskId: n = null } = {}) {
+  var l, f;
+  const o = await Kr({ userId: e }, { chromeApi: t }), i = /* @__PURE__ */ new Set();
   for (const s of o) {
-    if (!((u = s.submissionEvidence) != null && u.confirmed) || r && s.parentTaskId !== r && s.taskId !== r) continue;
-    if (n > 0) {
+    if (!((l = s.submissionEvidence) != null && l.confirmed) || n && s.parentTaskId !== n && s.taskId !== n) continue;
+    if (r > 0) {
       const c = Date.parse(s.submissionEvidence.confirmedAt || s.updatedAt || "");
-      if (Number.isFinite(c) && c < n) continue;
+      if (Number.isFinite(c) && c < r) continue;
     }
     const p = s.submissionEvidence.url || ((f = s.jobContext) == null ? void 0 : f.url) || s.taskId, a = String(p).split("#")[0].split("?")[0].toLowerCase();
     i.add(a);
   }
   return i.size;
 }
-const Dr = "autofy_ats_patterns_v1", fu = 60, Ma = 10, pu = /[@]|(?:\+?\d[\d\s()-]{6,}\d)|(?:https?:\/\/)|(?:bearer\s+)|(?:password|secret|token|ssn|aadhaar|pan\b)/i;
-function bu(e) {
+const vn = "autofy_ats_patterns_v1", _u = 60, $a = 10, hu = /[@]|(?:\+?\d[\d\s()-]{6,}\d)|(?:https?:\/\/)|(?:bearer\s+)|(?:password|secret|token|ssn|aadhaar|pan\b)/i;
+function Su(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function yu(e = "", t = "") {
+function Tu(e = "", t = "") {
   if (e)
     try {
-      const r = new URL(String(e)).hostname.toLowerCase().replace(/^www\./, "");
-      if (r && r.length <= 120) return r;
+      const n = new URL(String(e)).hostname.toLowerCase().replace(/^www\./, "");
+      if (n && n.length <= 120) return n;
     } catch {
     }
   return String(t || "").toLowerCase().replace(/[^a-z0-9_.-]+/g, "").slice(0, 60) || "";
 }
-function mu(e = "") {
+function Au(e = "") {
   const t = String(e || "").replace(/\s+/g, " ").trim();
-  return !t || t.length < 2 || t.length > 60 || pu.test(t) ? "" : t;
+  return !t || t.length < 2 || t.length > 60 || hu.test(t) ? "" : t;
 }
-function Un(e = [], t = "") {
-  const n = mu(t);
-  if (!n) return Array.isArray(e) ? e.slice(0, Ma) : [];
-  const r = [n], o = n.toLowerCase();
+function Pr(e = [], t = "") {
+  const r = Au(t);
+  if (!r) return Array.isArray(e) ? e.slice(0, $a) : [];
+  const n = [r], o = r.toLowerCase();
   for (const i of Array.isArray(e) ? e : [])
-    if (String(i || "").toLowerCase() !== o && (r.push(i), r.length >= Ma))
+    if (String(i || "").toLowerCase() !== o && (n.push(i), n.length >= $a))
       break;
-  return r;
+  return n;
 }
-async function gu(e) {
-  var t, n;
-  if (!((n = (t = e == null ? void 0 : e.storage) == null ? void 0 : t.local) != null && n.get)) return {};
+async function wu(e) {
+  var t, r;
+  if (!((r = (t = e == null ? void 0 : e.storage) == null ? void 0 : t.local) != null && r.get)) return {};
   try {
-    const r = await e.storage.local.get(Dr), o = r == null ? void 0 : r[Dr];
+    const n = await e.storage.local.get(vn), o = n == null ? void 0 : n[vn];
     return o && typeof o == "object" ? o : {};
   } catch {
     return {};
   }
 }
-async function _u(e, t) {
-  var n, r;
-  if ((r = (n = t == null ? void 0 : t.storage) == null ? void 0 : n.local) != null && r.set)
+async function Eu(e, t) {
+  var r, n;
+  if ((n = (r = t == null ? void 0 : t.storage) == null ? void 0 : r.local) != null && n.set)
     try {
-      const o = Object.entries(e || {}).sort((i, u) => {
+      const o = Object.entries(e || {}).sort((i, l) => {
         var f, s;
-        return Number(((f = u[1]) == null ? void 0 : f.updatedAtMs) || 0) - Number(((s = i[1]) == null ? void 0 : s.updatedAtMs) || 0);
-      }).slice(0, fu);
-      await t.storage.local.set({ [Dr]: Object.fromEntries(o) });
+        return Number(((f = l[1]) == null ? void 0 : f.updatedAtMs) || 0) - Number(((s = i[1]) == null ? void 0 : s.updatedAtMs) || 0);
+      }).slice(0, _u);
+      await t.storage.local.set({ [vn]: Object.fromEntries(o) });
     } catch {
     }
 }
-async function Fa({
+async function Ya({
   url: e = "",
   adapterName: t = "",
-  ctaLabel: n = "",
-  nextLabel: r = "",
+  ctaLabel: r = "",
+  nextLabel: n = "",
   submitLabel: o = "",
   confirmationPhrase: i = "",
-  failedStrategy: u = "",
+  failedStrategy: l = "",
   fieldsFilledCount: f = 0,
   success: s = !1
-} = {}, { chromeApi: p = bu(), nowMs: a = Date.now() } = {}) {
-  const c = yu(e, t);
+} = {}, { chromeApi: p = Su(), nowMs: a = Date.now() } = {}) {
+  const c = Tu(e, t);
   if (!c) return null;
-  const l = await gu(p), d = l[c] || {
+  const u = await wu(p), d = u[c] || {
     adapterName: String(t || "").slice(0, 40),
     successfulCtaLabels: [],
     successfulNextLabels: [],
@@ -5686,61 +5691,61 @@ async function Fa({
     successCount: 0,
     failCount: 0,
     avgFieldsFilled: 0
-  }, b = d.successCount + (s ? 1 : 0), m = d.failCount + (s ? 0 : 1), h = Math.max(0, Number(f) || 0), A = s && h > 0 ? Math.round((d.avgFieldsFilled * d.successCount + h) / Math.max(1, b)) : d.avgFieldsFilled, k = { ...d.failedStrategies || {} };
-  if (u) {
-    const _ = String(u).replace(/[^a-z0-9_]+/gi, "").slice(0, 40);
-    _ && (k[_] = (Number(k[_]) || 0) + 1);
+  }, b = d.successCount + (s ? 1 : 0), m = d.failCount + (s ? 0 : 1), h = Math.max(0, Number(f) || 0), A = s && h > 0 ? Math.round((d.avgFieldsFilled * d.successCount + h) / Math.max(1, b)) : d.avgFieldsFilled, O = { ...d.failedStrategies || {} };
+  if (l) {
+    const _ = String(l).replace(/[^a-z0-9_]+/gi, "").slice(0, 40);
+    _ && (O[_] = (Number(O[_]) || 0) + 1);
   }
   const N = {
     host: c,
     adapterName: String(t || d.adapterName || "").slice(0, 40),
-    successfulCtaLabels: s ? Un(d.successfulCtaLabels, n) : d.successfulCtaLabels,
-    successfulNextLabels: Un(d.successfulNextLabels, r),
-    successfulSubmitLabels: s ? Un(d.successfulSubmitLabels, o) : d.successfulSubmitLabels,
-    confirmationPhrases: s ? Un(d.confirmationPhrases, i) : d.confirmationPhrases,
-    failedStrategies: k,
+    successfulCtaLabels: s ? Pr(d.successfulCtaLabels, r) : d.successfulCtaLabels,
+    successfulNextLabels: Pr(d.successfulNextLabels, n),
+    successfulSubmitLabels: s ? Pr(d.successfulSubmitLabels, o) : d.successfulSubmitLabels,
+    confirmationPhrases: s ? Pr(d.confirmationPhrases, i) : d.confirmationPhrases,
+    failedStrategies: O,
     successCount: b,
     failCount: m,
     avgFieldsFilled: A,
     updatedAtMs: a
   };
-  return l[c] = N, await _u(l, p), N;
+  return u[c] = N, await Eu(u, p), N;
 }
-const hu = /tabs\s+cannot\s+be\s+edited\s+right\s+now|user\s+may\s+be\s+dragging\s+a\s+tab|no\s+current\s+window|tab\s+strip\s+is\s+locked/i, Su = /\/(?:help|support|faq|faqs|career-?guide|career-?guidance|career-?advice|salary-?guide|salaries|blog|blogs|articles?|news|events?|about(?:-us)?|contact(?:-us)?|privacy(?:-policy)?|terms(?:-of-use|-and-conditions)?|cookies?|login|signin|sign-in|signup|sign-up|register|auth|account|settings|preferences|pricing|plans|for-employers|employers|recruiters|company-reviews|reviews)\b/i, Tu = /^(?:career\s+guid(?:e|ance)|career\s+advice|salary\s+guide|indeed\s+help|help\s+cent(?:er|re)|support|how\s+to\s+(?:write|build|prepare|apply)|resume\s+tips?|interview\s+tips?|blog|articles?|jobs?|careers?|openings?|apply|view\s+all|see\s+all|back|home|next|previous|login|sign\s*in|sign\s*up|register|forgot\s+password|privacy\s+policy|terms\s+(?:and|&)\s+conditions|contact\s+us|about\s+us|cookie\s+policy|employer\s+dashboard|post\s+a\s+job)$/i, Au = /\/(?:jobs\/search|jobs\?|search\b|internships\/keywords-)|[?&](?:q|query|k|keywords|searchTerm)=/i, mi = ["jk", "currentJobId", "jobId", "job_id", "gh_jid", "reqId", "id"];
-function wu(e) {
+const Iu = /tabs\s+cannot\s+be\s+edited\s+right\s+now|user\s+may\s+be\s+dragging\s+a\s+tab|no\s+current\s+window|tab\s+strip\s+is\s+locked/i, Nu = /\/(?:help|support|faq|faqs|career-?guide|career-?guidance|career-?advice|salary-?guide|salaries|blog|blogs|articles?|news|events?|about(?:-us)?|contact(?:-us)?|privacy(?:-policy)?|terms(?:-of-use|-and-conditions)?|cookies?|login|signin|sign-in|signup|sign-up|register|auth|account|settings|preferences|pricing|plans|for-employers|employers|recruiters|company-reviews|reviews)\b/i, Ou = /^(?:career\s+guid(?:e|ance)|career\s+advice|salary\s+guide|indeed\s+help|help\s+cent(?:er|re)|support|how\s+to\s+(?:write|build|prepare|apply)|resume\s+tips?|interview\s+tips?|blog|articles?|jobs?|careers?|openings?|apply|view\s+all|see\s+all|back|home|next|previous|login|sign\s*in|sign\s*up|register|forgot\s+password|privacy\s+policy|terms\s+(?:and|&)\s+conditions|contact\s+us|about\s+us|cookie\s+policy|employer\s+dashboard|post\s+a\s+job)$/i, Cu = /\/(?:jobs\/search|jobs\?|search\b|internships\/keywords-)|[?&](?:q|query|k|keywords|searchTerm)=/i, Ai = ["jk", "currentJobId", "jobId", "job_id", "gh_jid", "reqId", "id"];
+function ku(e) {
   return new Promise((t) => setTimeout(t, e));
 }
-function Eu(e) {
+function Lu(e) {
   const t = String((e == null ? void 0 : e.message) || e || "");
-  return hu.test(t);
+  return Iu.test(t);
 }
-async function gi(e, { maxAttempts: t = 5, baseDelayMs: n = 250, sleepFn: r = wu } = {}) {
+async function wi(e, { maxAttempts: t = 5, baseDelayMs: r = 250, sleepFn: n = ku } = {}) {
   let o = null;
   for (let i = 1; i <= t; i += 1)
     try {
       return await e();
-    } catch (u) {
-      if (o = u, !Eu(u) || i === t)
-        throw u;
-      await r(n * i);
+    } catch (l) {
+      if (o = l, !Lu(l) || i === t)
+        throw l;
+      await n(r * i);
     }
   throw o;
 }
-async function _i(e, t, n) {
-  var r;
-  if (!((r = e == null ? void 0 : e.tabs) != null && r.create))
+async function Ei(e, t, r) {
+  var n;
+  if (!((n = e == null ? void 0 : e.tabs) != null && n.create))
     throw new Error("Browser tab creation is unavailable.");
-  return gi(() => e.tabs.create(t), n);
+  return wi(() => e.tabs.create(t), r);
 }
-async function Rn(e, t, n, r) {
+async function Ur(e, t, r, n) {
   var o;
   if (!((o = e == null ? void 0 : e.tabs) != null && o.update))
     throw new Error("Browser tab updates are unavailable.");
-  return gi(() => e.tabs.update(t, n), r);
+  return wi(() => e.tabs.update(t, r), n);
 }
-function Hn({ url: e = "", title: t = "", allowSearchListing: n = !1 } = {}) {
-  const r = String(t || "").replace(/\s+/g, " ").trim();
-  if (r && Tu.test(r) || /\b(?:career\s+guid(?:e|ance)|indeed\s+help|help\s+cent(?:er|re)|salary\s+guide|privacy\s+policy|terms\s+of\s+service|terms\s+and\s+conditions|resume\s+builder)\b/i.test(r))
+function Wr({ url: e = "", title: t = "", allowSearchListing: r = !1 } = {}) {
+  const n = String(t || "").replace(/\s+/g, " ").trim();
+  if (n && Ou.test(n) || /\b(?:career\s+guid(?:e|ance)|indeed\s+help|help\s+cent(?:er|re)|salary\s+guide|privacy\s+policy|terms\s+of\s+service|terms\s+and\s+conditions|resume\s+builder)\b/i.test(n))
     return !0;
   if (!e) return !1;
   let o;
@@ -5750,115 +5755,115 @@ function Hn({ url: e = "", title: t = "", allowSearchListing: n = !1 } = {}) {
     return !0;
   }
   if (o.protocol !== "http:" && o.protocol !== "https:") return !0;
-  const i = o.pathname.toLowerCase(), u = mi.some((f) => {
+  const i = o.pathname.toLowerCase(), l = Ai.some((f) => {
     const s = o.searchParams.get(f);
     return !!(s && String(s).trim().length >= 3);
   });
-  return !!(Su.test(i) && !/\/apply\b|\/viewjob\b|\/jobs\/view\//i.test(i) || (i === "/" || /^\/[a-z]{2}(?:-[a-z]{2})?\/?$/i.test(i)) && !u || !n && Au.test(o.pathname + o.search) && !u);
+  return !!(Nu.test(i) && !/\/apply\b|\/viewjob\b|\/jobs\/view\//i.test(i) || (i === "/" || /^\/[a-z]{2}(?:-[a-z]{2})?\/?$/i.test(i)) && !l || !r && Cu.test(o.pathname + o.search) && !l);
 }
-function or({ url: e = "", company: t = "", title: n = "" } = {}) {
-  const r = String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), o = String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+function an({ url: e = "", company: t = "", title: r = "", location: n = "" } = {}) {
+  const o = String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), i = String(r || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), l = String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   if (e)
     try {
-      const i = new URL(e), u = i.hostname.toLowerCase().replace(/^www\./, ""), f = i.pathname.toLowerCase().replace(/\/+$/, "") || "/", s = [];
-      for (const p of mi) {
-        const a = i.searchParams.get(p);
-        a && s.push(`${p}=${String(a).trim().toLowerCase()}`);
+      const f = new URL(e), s = f.hostname.toLowerCase().replace(/^www\./, ""), p = f.pathname.toLowerCase().replace(/\/+$/, "") || "/", a = [];
+      for (const c of Ai) {
+        const u = f.searchParams.get(c);
+        u && a.push(`${c}=${String(u).trim().toLowerCase()}`);
       }
-      if (s.length > 0)
-        return `url:${u}${f}?${s.sort().join("&")}`;
-      if (f !== "/" && f.length > 2)
-        return `url:${u}${f}`;
+      if (a.length > 0)
+        return `url:${s}${p}?${a.sort().join("&")}`;
+      if (p !== "/" && p.length > 2)
+        return i && /\/(?:careers?|jobs|openings|apply)\/?$/i.test(p) ? `url:${s}${p}::${o}::${i}${l ? `::${l}` : ""}` : `url:${s}${p}`;
     } catch {
     }
-  return r && o ? `job:${r}::${o}` : String(e || `${r}::${o}`).split("#")[0].split("?")[0].trim().toLowerCase();
+  return o && i ? `job:${o}::${i}${l ? `::${l}` : ""}` : String(e || `${o}::${i}`).split("#")[0].split("?")[0].trim().toLowerCase();
 }
-const Iu = "autofy_applied_jobs_v1:", Nu = 200, Gn = /* @__PURE__ */ new Map();
-function hi(e) {
+const Pu = "autofy_applied_jobs_v1:", Uu = 200, xr = /* @__PURE__ */ new Map();
+function Ii(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function Si(e) {
+function Ni(e) {
   const t = String(e || "").trim();
-  return t ? `${Iu}${t}` : null;
+  return t ? `${Pu}${t}` : null;
 }
-function Ti(e = [], t = Date.now()) {
-  return Array.isArray(e) ? e.filter((n) => {
-    if (!n || n.status !== "submitted_confirmed") return !1;
-    const r = Number(n.expiresAtMs || Date.parse(n.expiresAt || ""));
-    if (!Number.isFinite(r)) {
-      const o = Date.parse(n.appliedAt || "");
-      return Number.isFinite(o) ? o + uo > t : !1;
+function Oi(e = [], t = Date.now()) {
+  return Array.isArray(e) ? e.filter((r) => {
+    if (!r || r.status !== "submitted_confirmed") return !1;
+    const n = Number(r.expiresAtMs || Date.parse(r.expiresAt || ""));
+    if (!Number.isFinite(n)) {
+      const o = Date.parse(r.appliedAt || "");
+      return Number.isFinite(o) ? o + go > t : !1;
     }
-    return r > t;
-  }).sort((n, r) => (Date.parse(r.appliedAt || "") || 0) - (Date.parse(n.appliedAt || "") || 0)).slice(0, Nu) : [];
+    return n > t;
+  }).sort((r, n) => (Date.parse(n.appliedAt || "") || 0) - (Date.parse(r.appliedAt || "") || 0)).slice(0, Uu) : [];
 }
-async function Ai(e, { chromeApi: t = hi(), nowMs: n = Date.now() } = {}) {
-  var u, f, s, p;
-  const r = Si(e);
-  if (!r) return [];
+async function Ci(e, { chromeApi: t = Ii(), nowMs: r = Date.now() } = {}) {
+  var l, f, s, p;
+  const n = Ni(e);
+  if (!n) return [];
   let o = [];
-  if ((f = (u = t == null ? void 0 : t.storage) == null ? void 0 : u.local) != null && f.get)
+  if ((f = (l = t == null ? void 0 : t.storage) == null ? void 0 : l.local) != null && f.get)
     try {
-      const a = await t.storage.local.get(r);
-      o = Array.isArray(a == null ? void 0 : a[r]) ? a[r] : [];
+      const a = await t.storage.local.get(n);
+      o = Array.isArray(a == null ? void 0 : a[n]) ? a[n] : [];
     } catch {
-      o = Gn.get(r) || [];
+      o = xr.get(n) || [];
     }
   else
-    o = Gn.get(r) || [];
-  const i = Ti(o, n);
+    o = xr.get(n) || [];
+  const i = Oi(o, r);
   if (i.length !== o.length && ((p = (s = t == null ? void 0 : t.storage) == null ? void 0 : s.local) != null && p.set))
     try {
-      await t.storage.local.set({ [r]: i });
+      await t.storage.local.set({ [n]: i });
     } catch {
     }
-  return Gn.set(r, i), i;
+  return xr.set(n, i), i;
 }
-async function zn(e, { url: t = "", company: n = "", title: r = "" } = {}, o = {}) {
-  const i = or({ url: t, company: n, title: r });
-  return i ? (await Ai(e, o)).some((f) => f.jobKey === i) : !1;
+async function Hr(e, { url: t = "", company: r = "", title: n = "" } = {}, o = {}) {
+  const i = an({ url: t, company: r, title: n });
+  return i ? (await Ci(e, o)).some((f) => f.jobKey === i) : !1;
 }
-async function Ou(e, {
+async function Ru(e, {
   jobTitle: t = "",
-  companyName: n = "",
-  portal: r = "",
+  companyName: r = "",
+  portal: n = "",
   jobUrl: o = "",
   confirmationText: i = "",
-  confirmed: u = !1,
+  confirmed: l = !1,
   appliedAt: f = (/* @__PURE__ */ new Date()).toISOString()
-} = {}, { chromeApi: s = hi(), syncBackend: p = !1 } = {}) {
-  var A, k;
-  if (!u)
+} = {}, { chromeApi: s = Ii(), syncBackend: p = !1 } = {}) {
+  var A, O;
+  if (!l)
     return { ok: !1, error: "Only confirmed submissions can be added to Applied Jobs." };
-  const a = Si(e);
+  const a = Ni(e);
   if (!a)
     return { ok: !1, error: "Missing user identifier." };
-  const c = or({ url: o, company: n, title: t });
+  const c = an({ url: o, company: r, title: t });
   if (!c)
     return { ok: !1, error: "Missing canonical job identifier." };
-  const l = Date.parse(f) || Date.now(), d = l + uo, b = {
-    id: `applied_${l}_${Math.random().toString(36).slice(2, 7)}`,
+  const u = Date.parse(f) || Date.now(), d = u + go, b = {
+    id: `applied_${u}_${Math.random().toString(36).slice(2, 7)}`,
     jobKey: c,
     jobTitle: String(t || "").trim().slice(0, 220),
-    companyName: String(n || "").trim().slice(0, 180),
-    portal: String(r || "").trim().slice(0, 120),
+    companyName: String(r || "").trim().slice(0, 180),
+    portal: String(n || "").trim().slice(0, 120),
     jobUrl: String(o || "").trim().slice(0, 900),
     status: "submitted_confirmed",
     confirmationText: String(i || "").trim().slice(0, 300),
-    appliedAt: new Date(l).toISOString(),
+    appliedAt: new Date(u).toISOString(),
     expiresAt: new Date(d).toISOString(),
     expiresAtMs: d
-  }, m = await Ai(e, { chromeApi: s, nowMs: Date.now() }), h = Ti([
+  }, m = await Ci(e, { chromeApi: s, nowMs: Date.now() }), h = Oi([
     b,
     ...m.filter((N) => N.jobKey !== c)
   ]);
-  if (Gn.set(a, h), (k = (A = s == null ? void 0 : s.storage) == null ? void 0 : A.local) != null && k.set)
+  if (xr.set(a, h), (O = (A = s == null ? void 0 : s.storage) == null ? void 0 : A.local) != null && O.set)
     try {
       await s.storage.local.set({ [a]: h });
     } catch {
     }
   return p && Promise.resolve().then(
-    () => ds({
+    () => gs({
       jobKey: c,
       jobTitle: b.jobTitle,
       companyName: b.companyName,
@@ -5871,14 +5876,14 @@ async function Ou(e, {
   ).catch(() => {
   }), { ok: !0, record: b };
 }
-const Cu = 8, ku = 3, Lu = 18e3;
-function Jn(e) {
+const Du = 8, vu = 3, Mu = 18e3;
+function zr(e) {
   return new Promise((t) => setTimeout(t, e));
 }
-function wi(e) {
+function ki(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function Pu(e) {
+function Fu(e) {
   switch (e) {
     case T.SUBMITTED:
       return R.SUBMITTED;
@@ -5913,23 +5918,23 @@ function Pu(e) {
       return R.RUNNING;
   }
 }
-async function xa(e) {
+async function Va(e) {
   var t;
   if (!((t = e == null ? void 0 : e.tabs) != null && t.query)) return /* @__PURE__ */ new Set();
   try {
-    const n = await e.tabs.query({});
-    return new Set(n.map((r) => r == null ? void 0 : r.id).filter((r) => Number.isInteger(r) && r > 0));
+    const r = await e.tabs.query({});
+    return new Set(r.map((n) => n == null ? void 0 : n.id).filter((n) => Number.isInteger(n) && n > 0));
   } catch {
     return /* @__PURE__ */ new Set();
   }
 }
-async function Ga(e, t, n, { timeoutMs: r = 2500, sleepFn: o = Jn } = {}) {
-  var u;
-  if (!((u = n == null ? void 0 : n.tabs) != null && u.query) || e.size === 0) return null;
-  const i = Date.now() + r;
+async function Ka(e, t, r, { timeoutMs: n = 2500, sleepFn: o = zr } = {}) {
+  var l;
+  if (!((l = r == null ? void 0 : r.tabs) != null && l.query) || e.size === 0) return null;
+  const i = Date.now() + n;
   for (; Date.now() < i; ) {
     try {
-      const s = (await n.tabs.query({})).find(
+      const s = (await r.tabs.query({})).find(
         (p) => Number.isInteger(p == null ? void 0 : p.id) && p.id > 0 && !e.has(p.id) && (p.openerTabId === t || !Number.isInteger(p.openerTabId))
       );
       if (s != null && s.id) return s;
@@ -5940,11 +5945,11 @@ async function Ga(e, t, n, { timeoutMs: r = 2500, sleepFn: o = Jn } = {}) {
   }
   return null;
 }
-async function Uu(e, { chromeApi: t, timeoutMs: n = Lu } = {}) {
+async function xu(e, { chromeApi: t, timeoutMs: r = Mu } = {}) {
   var o;
   if (!((o = t == null ? void 0 : t.tabs) != null && o.get)) return;
-  const r = Date.now() + n;
-  for (; Date.now() < r; ) {
+  const n = Date.now() + r;
+  for (; Date.now() < n; ) {
     try {
       const i = await t.tabs.get(e);
       if ((i == null ? void 0 : i.status) === "complete" && /^https?:\/\//i.test(i.url || ""))
@@ -5952,36 +5957,36 @@ async function Uu(e, { chromeApi: t, timeoutMs: n = Lu } = {}) {
     } catch {
       return null;
     }
-    await Jn(350);
+    await zr(350);
   }
   return null;
 }
-async function Ei(e, t, { chromeApi: n }) {
-  const r = await Ze(e, { chromeApi: n });
-  if (!r.ok)
-    return { ok: !1, error: r.error || "Could not inspect this page." };
+async function Li(e, t, { chromeApi: r }) {
+  const n = await et(e, { chromeApi: r });
+  if (!n.ok)
+    return { ok: !1, error: n.error || "Could not inspect this page." };
   try {
-    return await n.tabs.sendMessage(e, t) || { ok: !1, error: "No response from page." };
+    return await r.tabs.sendMessage(e, t) || { ok: !1, error: "No response from page." };
   } catch {
     return { ok: !1, error: "Lost connection to the page. Click Resume to continue." };
   }
 }
-async function Ii({ taskId: e, tabId: t, userId: n = "" }, r = {}) {
-  var l, d, b, m, h, A, k;
-  const o = wi(r.chromeApi), i = r.sendTabMessage || ((N, _) => Ei(N, _, { chromeApi: o })), u = r.upsertTask || ((N) => Et(N, { chromeApi: o, syncBackend: !!r.syncBackend })), f = r.getTask || ((N) => He(N, { chromeApi: o }));
+async function Pi({ taskId: e, tabId: t, userId: r = "" }, n = {}) {
+  var u, d, b, m, h, A, O;
+  const o = ki(n.chromeApi), i = n.sendTabMessage || ((N, _) => Li(N, _, { chromeApi: o })), l = n.upsertTask || ((N) => It(N, { chromeApi: o, syncBackend: !!n.syncBackend })), f = n.getTask || ((N) => ze(N, { chromeApi: o }));
   if (!e || !Number.isInteger(t) || t <= 0)
     return { ok: !1, confirmed: !1 };
   const s = await f(e);
   if (!s || s.status === R.SUBMITTED)
-    return { ok: !0, confirmed: !!((l = s == null ? void 0 : s.submissionEvidence) != null && l.confirmed), task: s };
+    return { ok: !0, confirmed: !!((u = s == null ? void 0 : s.submissionEvidence) != null && u.confirmed), task: s };
   const p = await i(t, {
-    type: U.AGENT_DETECT_SUBMISSION
+    type: P.AGENT_DETECT_SUBMISSION
   });
   if (!(p != null && p.ok) || !p.confirmed)
     return { ok: !0, confirmed: !1, task: s };
-  const a = (/* @__PURE__ */ new Date()).toISOString(), c = await u({
+  const a = (/* @__PURE__ */ new Date()).toISOString(), c = await l({
     taskId: e,
-    userId: n || s.userId || "",
+    userId: r || s.userId || "",
     tabId: t,
     workflow: s.workflow || _e.AUTO_APPLY,
     status: R.SUBMITTED,
@@ -5998,16 +6003,16 @@ async function Ii({ taskId: e, tabId: t, userId: n = "" }, r = {}) {
       submittedCount: Math.max(1, Number((b = s.progress) == null ? void 0 : b.submittedCount) || 0)
     }
   });
-  return (s.userId || n) && await ni(
-    s.userId || n,
+  return (s.userId || r) && await ci(
+    s.userId || r,
     Mt({
-      userId: s.userId || n,
+      userId: s.userId || r,
       workflow: me.AUTO_APPLY,
       url: p.url || ((m = s.jobContext) == null ? void 0 : m.url) || "",
       companyName: ((h = s.jobContext) == null ? void 0 : h.company) || "",
       jobTitle: ((A = s.jobContext) == null ? void 0 : A.title) || "",
-      location: ((k = s.jobContext) == null ? void 0 : k.location) || "",
-      status: Ue.SUBMITTED_BY_USER,
+      location: ((O = s.jobContext) == null ? void 0 : O.location) || "",
+      status: De.SUBMITTED_BY_USER,
       plan: [],
       fillResults: []
     }),
@@ -6018,78 +6023,78 @@ async function Ii({ taskId: e, tabId: t, userId: n = "" }, r = {}) {
 async function Gt({
   userId: e,
   job: t = {},
-  existingSession: n = null,
-  existingTabId: r = null,
+  existingSession: r = null,
+  existingTabId: n = null,
   originListingTabId: o = null,
   taskId: i = null,
-  parentTaskId: u = null,
-  mode: f = se.AUTONOMOUS,
+  parentTaskId: l = null,
+  mode: f = ce.AUTONOMOUS,
   portalId: s = "",
   portalName: p = "",
   profile: a = null,
   resume: c = null,
-  allowAiAnswers: l = !1,
+  allowAiAnswers: u = !1,
   syncBackend: d = !1,
   removeCompletedOnSubmit: b = !1,
   onProgress: m = () => {
   },
   shouldStop: h = () => !1,
   getStopReason: A = () => T.STOPPED,
-  startFromMonitor: k = !1
+  startFromMonitor: O = !1
 }, N = {}) {
-  var Ie, J, Ne, Q, le, Pe, q, Ve, ue, Oe, Nt, Ot, nt, Yt, hn, Vt, ft, ze, Kt, Sn, Re, Ct, Se, kt, qt, Lt, Wt, Ht, Tn, An, zt, rt, at, H, de, cr, Jt, ra, aa, oa, ia, sa, ca, la, ua, da;
-  const _ = wi(N.chromeApi), S = N.sendTabMessage || ((w, ee) => Ei(w, ee, { chromeApi: _ })), I = N.executeAutofill || oi, C = N.waitForStepTransition || Jl, v = N.fetchMemories || (async () => {
-    var fe;
+  var Ie, J, Ne, Q, ue, Re, q, Ke, de, Oe, Ot, Ct, nt, Yt, _r, Vt, ft, Je, Kt, hr, ve, kt, Se, Lt, qt, Pt, Wt, Ht, Sr, Tr, zt, at, ot, H, fe, cn, Jt, oa, ia, sa, ca, la, ua, da, fa, pa, ba, ya, ma;
+  const _ = ki(N.chromeApi), S = N.sendTabMessage || ((w, ee) => Li(w, ee, { chromeApi: _ })), I = N.executeAutofill || di, k = N.waitForStepTransition || ru, v = N.fetchMemories || (async () => {
+    var pe;
     const [w, ee] = await Promise.all([
-      Do(e),
-      ho(100)
-    ]), te = ee != null && ee.ok && Array.isArray((fe = ee.data) == null ? void 0 : fe.items) ? ee.data.items : [];
+      jo(e),
+      Io(100)
+    ]), te = ee != null && ee.ok && Array.isArray((pe = ee.data) == null ? void 0 : pe.items) ? ee.data.items : [];
     return [...w, ...te];
-  }), L = N.generateAiAnswers || _o, g = N.loadPersonalLibrary || ai, E = N.requestDecision || ss, M = N.saveHistory || ((w) => ni(e, w, {
+  }), L = N.generateAiAnswers || Eo, g = N.loadPersonalLibrary || ui, E = N.requestDecision || ps, M = N.saveHistory || ((w) => ci(e, w, {
     workflow: me.AUTO_APPLY
-  })), x = N.waitForTabReady || ((w) => Uu(w, { chromeApi: _ })), F = N.sleepFn || (async (w) => {
+  })), x = N.waitForTabReady || ((w) => xu(w, { chromeApi: _ })), F = N.sleepFn || (async (w) => {
     const ee = Math.max(0, Number(w) || 0);
     if (ee <= 200) {
-      await Jn(ee);
+      await zr(ee);
       return;
     }
     let te = 0;
     for (; te < ee; ) {
       if (dt(D) || h()) return;
-      const fe = Math.min(100, ee - te);
-      await Jn(fe), te += fe;
+      const pe = Math.min(100, ee - te);
+      await zr(pe), te += pe;
     }
-  }), G = N.saveSession || ((w) => Il(w, { chromeApi: _ })), P = N.uploadResume === !1 ? null : N.uploadResume || (N.downloadOriginal || typeof ((Ie = _ == null ? void 0 : _.runtime) == null ? void 0 : Ie.id) == "string" ? qo : null), j = N.upsertTask || ((w) => Et(w, { chromeApi: _, syncBackend: d })), D = i || (n == null ? void 0 : n.taskId) || (n == null ? void 0 : n.id) || `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, K = f === se.ASSISTED || (n == null ? void 0 : n.mode) === se.ASSISTED ? se.ASSISTED : se.AUTONOMOUS;
-  let y = n ? {
-    ...n,
+  }), G = N.saveSession || ((w) => Pl(w, { chromeApi: _ })), U = N.uploadResume === !1 ? null : N.uploadResume || (N.downloadOriginal || typeof ((Ie = _ == null ? void 0 : _.runtime) == null ? void 0 : Ie.id) == "string" ? Qo : null), B = N.upsertTask || ((w) => It(w, { chromeApi: _, syncBackend: d })), D = i || (r == null ? void 0 : r.taskId) || (r == null ? void 0 : r.id) || `agent_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`, K = f === ce.ASSISTED || (r == null ? void 0 : r.mode) === ce.ASSISTED ? ce.ASSISTED : ce.AUTONOMOUS;
+  let y = r ? {
+    ...r,
     taskId: D,
     id: D,
     mode: K,
-    portalId: s || n.portalId || "",
-    portalName: p || n.portalName || "",
+    portalId: s || r.portalId || "",
+    portalName: p || r.portalName || "",
     workflow: me.AUTO_APPLY,
-    aiDecisions: Array.isArray(n.aiDecisions) ? n.aiDecisions : [],
-    filledValues: Array.isArray(n.filledValues) ? n.filledValues : [],
-    actionSignatures: Array.isArray(n.actionSignatures) ? n.actionSignatures : []
-  } : El({
+    aiDecisions: Array.isArray(r.aiDecisions) ? r.aiDecisions : [],
+    filledValues: Array.isArray(r.filledValues) ? r.filledValues : [],
+    actionSignatures: Array.isArray(r.actionSignatures) ? r.actionSignatures : []
+  } : Ll({
     userId: e,
     job: t,
-    tabId: Number.isInteger(r) ? r : null,
+    tabId: Number.isInteger(n) ? n : null,
     taskId: D,
     mode: K,
     portalId: s
   });
-  p && (y.portalName = p), zr(D);
-  const O = async (w = {}) => {
-    var $, Te, pt, bt, ge, Je, ot, Ke, wn, Xt, Ge;
+  p && (y.portalName = p), Xn(D);
+  const C = async (w = {}) => {
+    var $, Te, pt, bt, ge, qe, Le, Xe, Xt, yt, Ar;
     const ee = dt(D);
     if (ee === "stopped" && w.stage !== T.STOPPED || ee === "paused" && w.stage !== T.PAUSED)
       return y;
     y = { ...y, ...w, taskId: D, mode: K }, await G(y);
-    const te = Pu(y.stage);
-    await j({
+    const te = Fu(y.stage);
+    await B({
       taskId: D,
-      parentTaskId: u || null,
+      parentTaskId: l || null,
       userId: String(e || y.userId || ""),
       tabId: Number.isInteger(y.tabId) ? y.tabId : null,
       workflow: _e.AUTO_APPLY,
@@ -6105,24 +6110,24 @@ async function Gt({
         company: ((pt = y.job) == null ? void 0 : pt.company) || "",
         location: ((bt = y.job) == null ? void 0 : bt.location) || "",
         url: y.currentUrl || ((ge = y.job) == null ? void 0 : ge.url) || "",
-        jobDescription: ((Je = y.job) == null ? void 0 : Je.jobDescription) || ""
+        jobDescription: ((qe = y.job) == null ? void 0 : qe.jobDescription) || ""
       },
       progress: {
         current: y.stepCount || 0,
         total: Math.max(y.stepCount || 0, 1),
         filledCount: y.filledTotal || 0,
-        stepsCompleted: ((ot = y.completedSteps) == null ? void 0 : ot.length) || 0,
-        submittedCount: (Ke = y.submissionEvidence) != null && Ke.confirmed ? 1 : 0
+        stepsCompleted: ((Le = y.completedSteps) == null ? void 0 : Le.length) || 0,
+        submittedCount: (Xe = y.submissionEvidence) != null && Xe.confirmed ? 1 : 0
       },
       pauseReason: y.pauseReason || "",
       error: y.stage === T.ERROR && y.message || "",
-      allowAiAnswers: !!l,
+      allowAiAnswers: !!u,
       aiDecisions: (y.aiDecisions || []).slice(-10),
       manualItems: (y.manualItems || []).slice(-8),
       recovery: {
-        stepFingerprint: ((wn = y.clickedNextFingerprints) == null ? void 0 : wn[y.clickedNextFingerprints.length - 1]) || "",
+        stepFingerprint: ((Xt = y.clickedNextFingerprints) == null ? void 0 : Xt[y.clickedNextFingerprints.length - 1]) || "",
         entryHops: y.entryHops || 0,
-        lastUrl: y.currentUrl || ((Xt = y.job) == null ? void 0 : Xt.url) || "",
+        lastUrl: y.currentUrl || ((yt = y.job) == null ? void 0 : yt.url) || "",
         actionSignatures: (y.actionSignatures || []).slice(-40),
         clickedNextFingerprints: (y.clickedNextFingerprints || []).slice(-40),
         ...Array.isArray(y.childTabIds) ? { childTabIds: y.childTabIds.slice(-10) } : {},
@@ -6130,19 +6135,19 @@ async function Gt({
       },
       submissionEvidence: y.submissionEvidence
     });
-    const fe = Number.isInteger(y.tabId) && y.tabId > 0 ? y.tabId : null;
-    return fe && fe !== o && ((Ge = _ == null ? void 0 : _.tabs) != null && Ge.sendMessage) && Promise.resolve().then(
+    const pe = Number.isInteger(y.tabId) && y.tabId > 0 ? y.tabId : null;
+    return pe && pe !== o && ((Ar = _ == null ? void 0 : _.tabs) != null && Ar.sendMessage) && Promise.resolve().then(
       () => {
-        var yt, Qt, Pt;
-        return _.tabs.sendMessage(fe, {
-          type: U.AGENT_TAB_PROGRESS_UPDATE,
+        var Qt, je, mt;
+        return _.tabs.sendMessage(pe, {
+          type: P.AGENT_TAB_PROGRESS_UPDATE,
           payload: {
             taskId: D,
             stage: y.stage,
             message: y.message || "",
-            jobTitle: ((yt = y.job) == null ? void 0 : yt.title) || "",
-            company: ((Qt = y.job) == null ? void 0 : Qt.company) || "",
-            jobUrl: y.currentUrl || ((Pt = y.job) == null ? void 0 : Pt.url) || "",
+            jobTitle: ((Qt = y.job) == null ? void 0 : Qt.title) || "",
+            company: ((je = y.job) == null ? void 0 : je.company) || "",
+            jobUrl: y.currentUrl || ((mt = y.job) == null ? void 0 : mt.url) || "",
             filledCount: y.filledTotal || 0,
             completedSteps: y.completedSteps || [],
             submissionEvidence: y.submissionEvidence || null
@@ -6151,23 +6156,23 @@ async function Gt({
       }
     ).catch(() => {
     }), m(y), y;
-  }, ce = async (w) => {
+  }, le = async (w) => {
     await S(w, {
-      type: U.AGENT_START_CTA_WATCH,
+      type: P.AGENT_START_CTA_WATCH,
       taskId: D
     }).catch(() => null);
-  }, ie = async (w) => {
+  }, se = async (w) => {
     await S(w, {
-      type: U.AGENT_STOP_CTA_WATCH
+      type: P.AGENT_STOP_CTA_WATCH
     }).catch(() => null);
-  }, Me = async (w) => {
+  }, Fe = async (w) => {
     var te;
-    !Number.isInteger(w) || w <= 0 || w === o || !(w === y.tabId || Array.isArray(y.childTabIds) && y.childTabIds.includes(w)) || !((te = _ == null ? void 0 : _.tabs) != null && te.update) || await Rn(_, w, { active: !0 }).catch(() => null);
-  }, Fe = async (w, ee = "") => {
-    var $, Te, pt, bt, ge, Je, ot, Ke;
+    !Number.isInteger(w) || w <= 0 || w === o || !(w === y.tabId || Array.isArray(y.childTabIds) && y.childTabIds.includes(w)) || !((te = _ == null ? void 0 : _.tabs) != null && te.update) || await Ur(_, w, { active: !0 }).catch(() => null);
+  }, xe = async (w, ee = "") => {
+    var $, Te, pt, bt, ge, qe, Le, Xe;
     if (!Number.isInteger(w) || w <= 0) return;
-    const te = Array.isArray(y.childTabIds) ? y.childTabIds : [], fe = Array.from(/* @__PURE__ */ new Set([...te, w])).slice(-10);
-    await pi(D, w, { chromeApi: _ }).catch(() => null), await rc(
+    const te = Array.isArray(y.childTabIds) ? y.childTabIds : [], pe = Array.from(/* @__PURE__ */ new Set([...te, w])).slice(-10);
+    await hi(D, w, { chromeApi: _ }).catch(() => null), await lc(
       w,
       {
         title: (($ = y.job) == null ? void 0 : $.title) || "",
@@ -6175,14 +6180,14 @@ async function Gt({
         company: ((pt = y.job) == null ? void 0 : pt.company) || "",
         companyName: ((bt = y.job) == null ? void 0 : bt.company) || "",
         location: ((ge = y.job) == null ? void 0 : ge.location) || "",
-        jobDescription: ((Je = y.job) == null ? void 0 : Je.jobDescription) || "",
-        url: ee || ((ot = y.job) == null ? void 0 : ot.url) || "",
-        sourceUrl: ee || ((Ke = y.job) == null ? void 0 : Ke.url) || "",
+        jobDescription: ((qe = y.job) == null ? void 0 : qe.jobDescription) || "",
+        url: ee || ((Le = y.job) == null ? void 0 : Le.url) || "",
+        sourceUrl: ee || ((Xe = y.job) == null ? void 0 : Xe.url) || "",
         pageKind: "job_detail"
       },
       { chromeApi: _ }
-    ).catch(() => null), await O({ tabId: w, childTabIds: fe, ...ee ? { currentUrl: ee } : {} });
-  }, tt = async (w, ee = "") => {
+    ).catch(() => null), await C({ tabId: w, childTabIds: pe, ...ee ? { currentUrl: ee } : {} });
+  }, rt = async (w, ee = "") => {
     const te = {
       step: y.stepCount + 1,
       pagePurpose: (w == null ? void 0 : w.pagePurpose) || "other",
@@ -6191,42 +6196,42 @@ async function Gt({
       reason: String((w == null ? void 0 : w.reason) || "").slice(0, 240),
       stepFingerprint: ee,
       timestamp: (/* @__PURE__ */ new Date()).toISOString()
-    }, fe = [...y.aiDecisions || [], te].slice(-20);
-    return await O({ aiDecisions: fe }), te;
+    }, pe = [...y.aiDecisions || [], te].slice(-20);
+    return await C({ aiDecisions: pe }), te;
   }, z = async () => {
-    var fe;
+    var pe;
     const w = dt(D);
     if (!h() && !w) return !1;
     const ee = w === "paused" || A() === T.PAUSED ? T.PAUSED : T.STOPPED;
     await Ee(D, { chromeApi: _ }).catch(() => {
-    }), Number.isInteger(y.tabId) && y.tabId > 0 && await ie(y.tabId);
+    }), Number.isInteger(y.tabId) && y.tabId > 0 && await se(y.tabId);
     const te = y.ctaRetry ? {
       ...y.ctaRetry,
       phase: ee === T.PAUSED ? "paused" : "stopped",
       nextCheckAtMs: null
     } : null;
     if (ee === T.STOPPED) {
-      const $ = await He(D, { chromeApi: _ }).catch(() => null);
+      const $ = await ze(D, { chromeApi: _ }).catch(() => null);
       return y = {
         ...y,
         stage: T.STOPPED,
         message: "Automation stopped.",
         ...te ? { ctaRetry: te } : {}
-      }, $ ? await O({
+      }, $ ? await C({
         stage: T.STOPPED,
         pauseReason: "",
         message: "Automation stopped.",
         ...te ? { ctaRetry: te } : {}
-      }) : Number.isInteger(y.tabId) && y.tabId > 0 && ((fe = _ == null ? void 0 : _.tabs) != null && fe.sendMessage) && Promise.resolve().then(
+      }) : Number.isInteger(y.tabId) && y.tabId > 0 && ((pe = _ == null ? void 0 : _.tabs) != null && pe.sendMessage) && Promise.resolve().then(
         () => _.tabs.sendMessage(y.tabId, {
-          type: U.AGENT_TAB_PROGRESS_UPDATE,
+          type: P.AGENT_TAB_PROGRESS_UPDATE,
           hide: !0,
           payload: { taskId: D, stage: T.STOPPED }
         })
       ).catch(() => {
       }), m(y), !0;
     }
-    return await O({
+    return await C({
       stage: T.PAUSED,
       message: "Automation paused. Click Resume anytime to continue.",
       ...te ? { ctaRetry: te } : {}
@@ -6236,62 +6241,62 @@ async function Gt({
     let w = y.tabId;
     if (!w) {
       if (!y.job.url || !/^https?:\/\//i.test(y.job.url))
-        return O({
+        return C({
           stage: T.ERROR,
           message: "Job listing does not have a valid official application URL."
         });
-      if (Hn({
+      if (Wr({
         url: y.job.url,
         title: y.job.title,
         allowSearchListing: !0
       }))
-        return O({
+        return C({
           stage: T.JOB_UNAVAILABLE,
           message: "Skipped non-job page (help, career guidance, article, or bare search URL)."
         });
-      if (K === se.AUTONOMOUS && await zn(
+      if (K === ce.AUTONOMOUS && await Hr(
         e,
         { url: y.job.url, company: y.job.company, title: y.job.title },
         { chromeApi: _ }
       ))
-        return O({
+        return C({
           stage: T.SUBMITTED,
           message: "Already submitted previously (skipped duplicate application)."
         });
-      if (await O({
+      if (await C({
         stage: T.OPENING_JOB,
         message: "Opening job page..."
       }), !((J = _ == null ? void 0 : _.tabs) != null && J.create))
-        return O({
+        return C({
           stage: T.UNSUPPORTED,
           message: "Autonomous browser control requires running Autofy as a Chrome extension."
         });
-      const $ = await _i(_, {
+      const $ = await Ei(_, {
         url: y.job.url,
-        active: K === se.ASSISTED
+        active: K === ce.ASSISTED
       });
       if (w = ($ == null ? void 0 : $.id) || null, !w)
-        return O({
+        return C({
           stage: T.ERROR,
           message: "Could not open job tab in Chrome."
         });
-      await O({ tabId: w }), await x(w);
+      await C({ tabId: w }), await x(w);
     }
     if (await z()) return y;
     const ee = await v();
     let te = !!((Ne = y.job) != null && Ne.jobDescription && y.job.jobDescription.length >= 100);
-    const fe = [];
-    for (; y.stepCount < Cu; ) {
+    const pe = [];
+    for (; y.stepCount < Du; ) {
       if (await z()) return y;
       if (!te) {
-        await O({
+        await C({
           stage: T.ANALYSING_JOB,
           message: "Analysing job description..."
         });
         const W = await S(w, {
-          type: U.JOB_EXTRACT_DETAILS
+          type: P.JOB_EXTRACT_DETAILS
         });
-        W != null && W.ok && (te = !0, await O({
+        W != null && W.ok && (te = !0, await C({
           job: {
             ...y.job,
             title: W.jobTitle || y.job.title,
@@ -6302,67 +6307,67 @@ async function Gt({
         }));
       }
       if (await z()) return y;
-      await O({
+      await C({
         stage: T.CHECKING_LOGIN,
         message: "Checking login status & page structure..."
       });
       const $ = await S(w, {
-        type: U.AGENT_INSPECT_PAGE,
+        type: P.AGENT_INSPECT_PAGE,
         targetJob: y.job
       });
       if (!($ != null && $.ok))
-        return O({
+        return C({
           stage: T.WAITING_FOR_PAGE_LOAD,
           pauseReason: "access_required",
           message: ($ == null ? void 0 : $.error) || "Could not inspect this tab yet. Waiting for page access or load..."
         });
       const Te = $.url || y.currentUrl;
-      if (await O({
+      if (await C({
         currentUrl: Te,
         adapterName: $.adapterName || "",
         supportTier: $.supportTier || "generic"
       }), $.isUnsupported)
-        return await Ee(D, { chromeApi: _ }), await ie(w), O({
+        return await Ee(D, { chromeApi: _ }), await se(w), C({
           stage: T.UNSUPPORTED,
           message: $.unsupportedNote || "This platform does not support automated applications. Complete it manually."
         });
       if ($.jobUnavailable)
-        return await Ee(D, { chromeApi: _ }), await ie(w), O({
+        return await Ee(D, { chromeApi: _ }), await se(w), C({
           stage: T.JOB_UNAVAILABLE,
           pauseReason: "job_unavailable",
           ctaRetry: {
-            ...y.ctaRetry || Pr(),
+            ...y.ctaRetry || Un(),
             phase: "exhausted_unavailable",
             nextCheckAtMs: null
           },
           message: $.jobUnavailableReason ? `Job unavailable: ${$.jobUnavailableReason}` : "This job posting appears expired or no longer accepting applications."
         });
       if ($.captchaDetected)
-        return await z() ? y : (await ce(w), await Me(w), await Be(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), O({
+        return await z() ? y : (await le(w), await Fe(w), await $e(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), C({
           stage: T.WAITING_FOR_CAPTCHA,
           pauseReason: "captcha",
           message: "Waiting for CAPTCHA — complete verification on the page. Autofy will resume automatically."
         }));
       if ($.otpRequired)
-        return await z() ? y : (await ce(w), await Me(w), await Be(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), O({
+        return await z() ? y : (await le(w), await Fe(w), await $e(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), C({
           stage: T.WAITING_FOR_OTP,
           pauseReason: "otp_required",
           message: $.otpReason || "Waiting for OTP — enter the code on the page. Autofy will resume automatically."
         }));
       if ($.loginRequired)
-        return await z() ? y : (await ce(w), await Me(w), await Be(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), O({
+        return await z() ? y : (await le(w), await Fe(w), await $e(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), C({
           stage: T.WAITING_FOR_LOGIN,
           pauseReason: $.loginReason || "login_required",
           message: $.loginReason || "Waiting for login — sign in on the page. Autofy will resume automatically."
         }));
-      $.loading && !$.hasApplicationForm && !$.applyEntryLabel && (await O({
+      $.loading && !$.hasApplicationForm && !$.applyEntryLabel && (await C({
         stage: T.WAITING_FOR_PAGE_LOAD,
         message: $.loadingReason || "Waiting for page loading..."
       }), await F(1e3), await x(w));
-      const pt = ((le = (Q = $.scan) == null ? void 0 : Q.stepInfo) == null ? void 0 : le.stepFingerprint) || `step_${y.stepCount + 1}`, bt = !!($.observation && E && !k);
+      const pt = ((ue = (Q = $.scan) == null ? void 0 : Q.stepInfo) == null ? void 0 : ue.stepFingerprint) || `step_${y.stepCount + 1}`, bt = !!($.observation && E && !O);
       let ge = null;
       if (bt) {
-        await O({
+        await C({
           stage: T.REASONING,
           message: "Understanding page structure and next step..."
         });
@@ -6375,65 +6380,65 @@ async function Gt({
               location: y.job.location,
               jobDescription: String(y.job.jobDescription || "").slice(0, 3500)
             },
-            history: (y.aiDecisions || []).slice(-8).map((pe) => ({
-              step: pe.step,
-              pagePurpose: pe.pagePurpose,
-              nextAction: pe.nextAction,
-              targetLabel: pe.targetLabel,
-              stepFingerprint: pe.stepFingerprint || ""
+            history: (y.aiDecisions || []).slice(-8).map((oe) => ({
+              step: oe.step,
+              pagePurpose: oe.pagePurpose,
+              nextAction: oe.nextAction,
+              targetLabel: oe.targetLabel,
+              stepFingerprint: oe.stepFingerprint || ""
             }))
           });
-          W != null && W.ok && ((Pe = W.data) != null && Pe.decision) && (ge = W.data.decision, await tt(ge, pt));
+          W != null && W.ok && ((Re = W.data) != null && Re.decision) && (ge = W.data.decision, await rt(ge, pt));
         } catch {
         }
       }
       if ((ge == null ? void 0 : ge.nextAction) === "stop_unsupported")
-        return await Ee(D, { chromeApi: _ }), await ie(w), O({
+        return await Ee(D, { chromeApi: _ }), await se(w), C({
           stage: T.UNSUPPORTED,
           pauseReason: "unsupported",
           message: ge.reason || "This application requires manual completion."
         });
       if ((ge == null ? void 0 : ge.nextAction) === "pause_captcha")
-        return await z() ? y : (await ce(w), await Be(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), O({
+        return await z() ? y : (await le(w), await $e(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), C({
           stage: T.WAITING_FOR_CAPTCHA,
           pauseReason: "captcha",
           message: ge.reason || "Complete verification on the page — Autofy will resume automatically."
         }));
       if ((ge == null ? void 0 : ge.nextAction) === "pause_login")
-        return await z() ? y : (await ce(w), await Be(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), O({
+        return await z() ? y : (await le(w), await $e(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), C({
           stage: T.WAITING_FOR_LOGIN,
           pauseReason: "login_required",
           message: ge.reason || "Sign in on the page — Autofy will resume automatically."
         }));
       if (!$.hasApplicationForm) {
-        if (y.entryHops >= ku)
-          return await Ee(D, { chromeApi: _ }), await ie(w), O({
+        if (y.entryHops >= vu)
+          return await Ee(D, { chromeApi: _ }), await se(w), C({
             stage: T.WAITING_FOR_USER_INFO,
             pauseReason: "form_not_found",
             message: "Could not open the application form after multiple navigation steps. Open the form manually on the page, then continue."
           });
-        if (await O({
+        if (await C({
           stage: T.FINDING_FORM,
           message: "Finding application form..."
         }), $.isListingPage && !$.applyEntryLabel) {
-          await O({
+          await C({
             stage: T.LISTING_DETECTED,
             message: "Finding job listings..."
-          }), await O({
+          }), await C({
             stage: T.SELECTING_JOB,
             message: (q = y.job) != null && q.title ? `Selecting relevant job: ${y.job.title}` : "Selecting relevant job..."
           });
-          const De = await xa(_);
-          let B = await S(w, {
-            type: U.AGENT_OPEN_JOB_CARD,
+          const Ce = await Va(_);
+          let j = await S(w, {
+            type: P.AGENT_OPEN_JOB_CARD,
             targetJob: y.job
           });
-          if (!(B != null && B.ok) && (B != null && B.ambiguous) && Array.isArray(B.candidates) && E)
+          if (!(j != null && j.ok) && (j != null && j.ambiguous) && Array.isArray(j.candidates) && E)
             try {
               const Ae = await E({
                 observation: {
                   ...$.observation,
-                  visibleButtons: B.candidates.map((ne) => `${ne.title} — ${ne.company}`).slice(0, 6)
+                  visibleButtons: j.candidates.map((re) => `${re.title} — ${re.company}`).slice(0, 6)
                 },
                 jobContext: {
                   jobTitle: y.job.title,
@@ -6441,95 +6446,95 @@ async function Gt({
                   location: y.job.location
                 },
                 history: []
-              }), mt = String(((ue = (Ve = Ae == null ? void 0 : Ae.data) == null ? void 0 : Ve.decision) == null ? void 0 : ue.targetLabel) || "").toLowerCase(), Z = mt ? B.candidates.find((ne) => mt.includes(String(ne.title || "").toLowerCase())) : null;
-              Z && (B = await S(w, {
-                type: U.AGENT_OPEN_JOB_CARD,
+              }), gt = String(((de = (Ke = Ae == null ? void 0 : Ae.data) == null ? void 0 : Ke.decision) == null ? void 0 : de.targetLabel) || "").toLowerCase(), Z = gt ? j.candidates.find((re) => gt.includes(String(re.title || "").toLowerCase())) : null;
+              Z && (j = await S(w, {
+                type: P.AGENT_OPEN_JOB_CARD,
                 targetJob: y.job,
                 preferredTitle: Z.title,
                 preferredListingId: Z.listingId || ""
               }));
             } catch {
             }
-          if (B != null && B.ok) {
-            if (await O({
+          if (j != null && j.ok) {
+            if (await C({
               stage: T.OPENING_JOB_DETAILS,
-              message: `Opening job details: ${B.label || ((Oe = y.job) == null ? void 0 : Oe.title) || "listing"}`,
+              message: `Opening job details: ${j.label || ((Oe = y.job) == null ? void 0 : Oe.title) || "listing"}`,
               entryHops: y.entryHops + 1,
               job: {
                 ...y.job,
-                ...(Nt = B.job) != null && Nt.title ? { title: B.job.title } : {},
-                ...(Ot = B.job) != null && Ot.company ? { company: B.job.company } : {},
-                ...(nt = B.job) != null && nt.location ? { location: B.job.location } : {},
-                ...(Yt = B.job) != null && Yt.url ? { url: B.job.url } : {}
+                ...(Ot = j.job) != null && Ot.title ? { title: j.job.title } : {},
+                ...(Ct = j.job) != null && Ct.company ? { company: j.job.company } : {},
+                ...(nt = j.job) != null && nt.location ? { location: j.job.location } : {},
+                ...(Yt = j.job) != null && Yt.url ? { url: j.job.url } : {}
               }
-            }), te = !1, B.action === "navigate_url" && B.targetUrl && ((hn = _ == null ? void 0 : _.tabs) != null && hn.update))
-              await Rn(_, w, {
-                url: B.targetUrl,
-                active: K === se.ASSISTED
+            }), te = !1, j.action === "navigate_url" && j.targetUrl && ((_r = _ == null ? void 0 : _.tabs) != null && _r.update))
+              await Ur(_, w, {
+                url: j.targetUrl,
+                active: K === ce.ASSISTED
               }), await x(w);
             else {
-              const Ae = await Ga(De, w, _, { sleepFn: F });
-              Ae != null && Ae.id ? (w = Ae.id, await Fe(Ae.id, Ae.url || B.targetUrl || ""), await x(w)) : (await F(900), await x(w));
+              const Ae = await Ka(Ce, w, _, { sleepFn: F });
+              Ae != null && Ae.id ? (w = Ae.id, await xe(Ae.id, Ae.url || j.targetUrl || ""), await x(w)) : (await F(900), await x(w));
             }
-            await O({
+            await C({
               stage: T.INSPECTING_REQUIREMENTS,
               message: "Inspecting job requirements..."
             });
             continue;
           }
-          if ((B == null ? void 0 : B.reason) === "job_unavailable")
-            return O({
+          if ((j == null ? void 0 : j.reason) === "job_unavailable")
+            return C({
               stage: T.JOB_UNAVAILABLE,
               pauseReason: "job_unavailable",
-              message: B.message || "Job listing is unavailable."
+              message: j.message || "Job listing is unavailable."
             });
-          if ((B == null ? void 0 : B.reason) === "no_reliable_match" || (B == null ? void 0 : B.reason) === "missing_target_identity" || (B == null ? void 0 : B.reason) === "ambiguous_cards")
-            return await Ee(D, { chromeApi: _ }), O({
+          if ((j == null ? void 0 : j.reason) === "no_reliable_match" || (j == null ? void 0 : j.reason) === "missing_target_identity" || (j == null ? void 0 : j.reason) === "ambiguous_cards")
+            return await Ee(D, { chromeApi: _ }), C({
               stage: T.APPLICATION_BLOCKED,
-              pauseReason: B.reason,
-              message: B.message || "Could not reliably identify the intended job listing."
+              pauseReason: j.reason,
+              message: j.message || "Could not reliably identify the intended job listing."
             });
         }
         const W = Array.isArray(y.actionSignatures) ? y.actionSignatures : [];
-        let pe = k && y.ctaRetry ? { ...y.ctaRetry } : Pr({ jobKey: ((Vt = y.job) == null ? void 0 : Vt.url) || "" }), Y = null, We = null;
-        const je = k ? 1 : lt;
-        for (let De = 0; De < je; De += 1) {
+        let oe = O && y.ctaRetry ? { ...y.ctaRetry } : Un({ jobKey: ((Vt = y.job) == null ? void 0 : Vt.url) || "" }), Y = null, He = null;
+        const Be = O ? 1 : lt;
+        for (let Ce = 0; Ce < Be; Ce += 1) {
           if (await z()) return y;
-          const B = k ? Math.min(8, (pe.monitorChecks || 0) % 9) : De, Ae = Zl(pe, {
-            strategy: `strategy_${B + 1}`
+          const j = O ? Math.min(8, (oe.monitorChecks || 0) % 9) : Ce, Ae = ou(oe, {
+            strategy: `strategy_${j + 1}`
           });
-          pe = Ae;
-          const mt = Ae.phase === "monitoring";
-          await O({
-            stage: mt ? T.MONITORING_PAGE : T.SEARCHING_CTA,
-            ctaRetry: pe,
-            message: mt ? "Monitoring page changes for application CTA..." : `Searching for application CTA — Attempt ${Ae.attempt} of ${lt}...`
-          }), (B === 2 || B === 5) && await S(w, {
-            type: U.AGENT_SCROLL_DISCOVER,
+          oe = Ae;
+          const gt = Ae.phase === "monitoring";
+          await C({
+            stage: gt ? T.MONITORING_PAGE : T.SEARCHING_CTA,
+            ctaRetry: oe,
+            message: gt ? "Monitoring page changes for application CTA..." : `Searching for application CTA — Attempt ${Ae.attempt} of ${lt}...`
+          }), (j === 2 || j === 5) && await S(w, {
+            type: P.AGENT_SCROLL_DISCOVER,
             maxSteps: 3
           }).catch(() => null);
           const Z = await S(w, {
-            type: U.AGENT_DISCOVER_CTA,
-            strategyIndex: B,
+            type: P.AGENT_DISCOVER_CTA,
+            strategyIndex: j,
             targetJob: y.job,
             inActiveWorkflow: y.stepCount > 0,
             visitedSignatures: W
           });
           if (!Z || !Z.ok && !Z.reason) {
-            const ne = await S(w, {
-              type: U.AGENT_CLICK_APPLY
+            const re = await S(w, {
+              type: P.AGENT_CLICK_APPLY
             });
-            if (ne != null && ne.ok) {
-              We = ne;
+            if (re != null && re.ok) {
+              He = re;
               break;
             }
-            if ((ne == null ? void 0 : ne.reason) === "not_found" && De === je - 1)
+            if ((re == null ? void 0 : re.reason) === "not_found" && Ce === Be - 1)
               break;
-            if (!(ne != null && ne.ok) && (ne != null && ne.reason) && ne.reason !== "not_found")
-              return O({
+            if (!(re != null && re.ok) && (re != null && re.reason) && re.reason !== "not_found")
+              return C({
                 stage: T.PAUSED,
-                pauseReason: ne.reason,
-                message: ne.message || "Open the application form manually on the page, then click Resume."
+                pauseReason: re.reason,
+                message: re.message || "Open the application form manually on the page, then click Resume."
               });
           } else if (Z.ok) {
             if (Z.formAlreadyVisible) {
@@ -6541,65 +6546,70 @@ async function Gt({
             }
           } else {
             if (Z.reason === "job_unavailable")
-              return await Ee(D, { chromeApi: _ }), await ie(w), O({
+              return await Ee(D, { chromeApi: _ }), await se(w), C({
                 stage: T.JOB_UNAVAILABLE,
                 pauseReason: "job_unavailable",
-                ctaRetry: { ...pe, phase: "exhausted_unavailable", nextCheckAtMs: null },
+                ctaRetry: { ...oe, phase: "exhausted_unavailable", nextCheckAtMs: null },
                 message: Z.message || "This job is expired or no longer accepting applications."
               });
             if (Z.reason === "captcha")
-              return await z() ? y : (await ce(w), await Be(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), O({
+              return await z() ? y : (await le(w), await $e(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), C({
                 stage: T.WAITING_FOR_CAPTCHA,
                 pauseReason: "captcha",
                 message: Z.message || "Complete CAPTCHA verification — Autofy will resume automatically."
               }));
             if (Z.reason === "otp")
-              return await z() ? y : (await ce(w), await Be(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), O({
+              return await z() ? y : (await le(w), await $e(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), C({
                 stage: T.WAITING_FOR_OTP,
                 pauseReason: "otp_required",
                 message: Z.message || "Enter OTP verification code — Autofy will resume automatically."
               }));
             if (Z.reason === "login")
-              return await z() ? y : (await ce(w), await Be(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), O({
+              return await z() ? y : (await le(w), await $e(D, 3e4, { chromeApi: _, kind: "blocker_watch" }), C({
                 stage: T.WAITING_FOR_LOGIN,
                 pauseReason: "login_required",
                 message: Z.message || "Sign in on the page — Autofy will resume automatically."
               }));
           }
-          if (De < je - 1) {
-            const ne = nr[De] || 9;
-            await F(ne * 1e3);
+          if (Ce < Be - 1) {
+            const re = tn[Ce] || 9;
+            await F(re * 1e3);
           }
         }
         if (Y != null && Y.formAlreadyVisible) {
-          await Ee(D, { chromeApi: _ }), await ie(w), await O({
+          await Ee(D, { chromeApi: _ }), await se(w), await C({
             stage: T.FORM_DETECTED,
-            ctaRetry: { ...pe, phase: "found", nextCheckAtMs: null },
+            ctaRetry: { ...oe, phase: "found", nextCheckAtMs: null },
             message: "Application form detected."
           });
           continue;
         }
-        if (!Y && !We)
-          return await z() ? y : (await ce(w), await Be(D, 3e4, { chromeApi: _, kind: "cta_retry" }), O({
+        if (!Y && !He) {
+          if (await z()) return y;
+          await le(w);
+          const Ce = (oe.monitorChecks || 0) + 1, j = Math.min(45e3, 15e3 + Math.min(Ce, 6) * 5e3);
+          return await $e(D, j, { chromeApi: _, kind: "cta_retry" }), C({
             stage: T.MONITORING_PAGE,
             ctaRetry: {
-              ...pe,
+              ...oe,
               phase: "monitoring",
-              attempt: lt,
-              nextCheckAtMs: Date.now() + 3e4
+              attempt: oe.attempt || lt,
+              monitorChecks: Ce,
+              nextCheckAtMs: Date.now() + j
             },
-            message: "Application CTA not visible yet after 9 attempts. Monitoring page changes automatically..."
-          }));
+            message: "Looking for application form"
+          });
+        }
         await Ee(D, { chromeApi: _ });
-        let X = We;
+        let X = He;
         if (Y != null && Y.best) {
-          let De = Y.best.label, B = Y.best.signature;
+          let Ce = Y.best.label, j = Y.best.signature;
           if (Y.ambiguous && E && Array.isArray(Y.candidates))
             try {
               const Z = await E({
                 observation: {
                   ...$.observation,
-                  visibleButtons: Y.candidates.map((fr) => fr.label).slice(0, 8)
+                  visibleButtons: Y.candidates.map((pn) => pn.label).slice(0, 8)
                 },
                 jobContext: {
                   jobTitle: y.job.title,
@@ -6607,89 +6617,97 @@ async function Gt({
                   location: y.job.location
                 },
                 history: []
-              }), ne = String(((ze = (ft = Z == null ? void 0 : Z.data) == null ? void 0 : ft.decision) == null ? void 0 : ze.targetLabel) || "").trim().toLowerCase(), dr = ne ? Y.candidates.find((fr) => fr.label.toLowerCase() === ne) : null;
-              dr && (De = dr.label, B = dr.signature);
+              }), re = String(((Je = (ft = Z == null ? void 0 : Z.data) == null ? void 0 : ft.decision) == null ? void 0 : Je.targetLabel) || "").trim().toLowerCase(), fn = re ? Y.candidates.find((pn) => pn.label.toLowerCase() === re) : null;
+              fn && (Ce = fn.label, j = fn.signature);
             } catch {
             }
-          const Ae = await xa(_);
+          const Ae = await Va(_);
           if (X = await S(w, {
-            type: U.AGENT_CLICK_CTA,
+            type: P.AGENT_CLICK_CTA,
             strategyIndex: Y.strategyIndex ?? 8,
-            preferredLabel: De,
-            preferredSignature: B,
+            preferredLabel: Ce,
+            preferredSignature: j,
             targetJob: y.job,
             inActiveWorkflow: y.stepCount > 0,
             visitedSignatures: W
           }), !(X != null && X.ok))
-            return await z() ? y : O({
+            return await z() ? y : C({
               stage: T.MONITORING_PAGE,
-              ctaRetry: { ...pe, phase: "monitoring" },
+              ctaRetry: { ...oe, phase: "monitoring" },
               message: (X == null ? void 0 : X.message) || "Monitoring page changes for application CTA..."
             });
-          const mt = X.signature ? Array.from(/* @__PURE__ */ new Set([...W, X.signature])).slice(-40) : W;
-          if (await Fa(
+          const gt = X.signature ? Array.from(/* @__PURE__ */ new Set([...W, X.signature])).slice(-40) : W;
+          if (await Ya(
             {
               url: Te,
               adapterName: y.adapterName || "",
-              ctaLabel: X.label || De || "",
+              ctaLabel: X.label || Ce || "",
               success: !0
             },
             { chromeApi: _ }
-          ).catch(() => null), await O({
+          ).catch(() => null), await C({
             entryHops: y.entryHops + 1,
-            actionSignatures: mt,
-            ctaRetry: { ...pe, phase: "found", nextCheckAtMs: null },
+            actionSignatures: gt,
+            ctaRetry: { ...oe, phase: "found", nextCheckAtMs: null },
             stage: X.isExternal ? T.OPENING_PORTAL : T.OPENING_JOB_DETAILS,
             message: X.isExternal ? `Opening application portal (${X.label || "Apply"})...` : `Clicked ${X.label || "Apply"} — verifying application flow...`
           }), X.action === "navigate_url" && X.targetUrl && ((Kt = _ == null ? void 0 : _.tabs) != null && Kt.update))
-            await Rn(_, w, {
+            await Ur(_, w, {
               url: X.targetUrl,
-              active: K === se.ASSISTED
+              active: K === ce.ASSISTED
             }), await x(w);
           else {
-            const Z = await Ga(Ae, w, _, { sleepFn: F });
-            Z != null && Z.id ? (w = Z.id, await Fe(Z.id, Z.url || X.targetUrl || ""), await x(w)) : (await F(900), await x(w));
+            const Z = await Ka(Ae, w, _, { sleepFn: F });
+            Z != null && Z.id ? (w = Z.id, await xe(Z.id, Z.url || X.targetUrl || ""), await x(w)) : (await F(900), await x(w));
           }
           continue;
         }
-        await O({
+        await C({
           entryHops: y.entryHops + 1,
-          ctaRetry: { ...pe, phase: "found", nextCheckAtMs: null }
-        }), X.action === "navigate_url" && X.targetUrl && ((Sn = _ == null ? void 0 : _.tabs) != null && Sn.update) ? (await Rn(_, w, { url: X.targetUrl, active: K === se.ASSISTED }), await x(w)) : (await F(900), await x(w));
+          ctaRetry: { ...oe, phase: "found", nextCheckAtMs: null }
+        }), X.action === "navigate_url" && X.targetUrl && ((hr = _ == null ? void 0 : _.tabs) != null && hr.update) ? (await Ur(_, w, { url: X.targetUrl, active: K === ce.ASSISTED }), await x(w)) : (await F(900), await x(w));
         continue;
       }
-      await Ee(D, { chromeApi: _ }), await ie(w), await O({
+      await Ee(D, { chromeApi: _ }), await se(w), await C({
         stage: T.FORM_DETECTED,
         message: "Application form detected."
       });
-      const Je = Array.isArray((Re = $.scan) == null ? void 0 : Re.fields) ? $.scan.fields : [], ot = Je.some((W) => W.type === "file"), Ke = ((Se = (Ct = $.scan) == null ? void 0 : Ct.stepInfo) == null ? void 0 : Se.stepFingerprint) || `step_${y.stepCount + 1}`;
-      await O({
+      let qe = $;
+      const Le = await S(w, {
+        type: P.AGENT_SCROLL_DISCOVER,
+        maxSteps: 3
+      }).catch(() => null);
+      (Le != null && Le.scrolledWindow || Le != null && Le.scrolledModal || Le != null && Le.discoveredMore) && (qe = await S(w, {
+        type: P.AGENT_INSPECT_PAGE
+      }) || $);
+      const Xe = Array.isArray((ve = qe.scan) == null ? void 0 : ve.fields) ? qe.scan.fields : Array.isArray((kt = $.scan) == null ? void 0 : kt.fields) ? $.scan.fields : [], Xt = Xe.some((W) => W.type === "file"), yt = ((Lt = (Se = qe.scan) == null ? void 0 : Se.stepInfo) == null ? void 0 : Lt.stepFingerprint) || ((Pt = (qt = $.scan) == null ? void 0 : qt.stepInfo) == null ? void 0 : Pt.stepFingerprint) || `step_${y.stepCount + 1}`;
+      await C({
         stage: T.FILLING_DETAILS,
         message: "Filling details from profile, Answer Memory & library...",
-        requiresFileUpload: y.requiresFileUpload || ot
+        requiresFileUpload: y.requiresFileUpload || Xt
       });
-      const wn = await Promise.resolve().then(() => g({ userId: e || y.userId || "" })).catch(() => null), Xt = (((kt = a == null ? void 0 : a.education) == null ? void 0 : kt.length) || 0) > 0 || (((qt = a == null ? void 0 : a.experience) == null ? void 0 : qt.length) || 0) + (((Lt = a == null ? void 0 : a.internships) == null ? void 0 : Lt.length) || 0) > 0 || (((Wt = a == null ? void 0 : a.projects) == null ? void 0 : Wt.length) || 0) > 0 || (((Ht = a == null ? void 0 : a.certifications) == null ? void 0 : Ht.length) || 0) > 0;
-      let Ge = $o({
-        fields: Je,
+      const Ar = await Promise.resolve().then(() => g({ userId: e || y.userId || "" })).catch(() => null), Qt = (((Wt = a == null ? void 0 : a.education) == null ? void 0 : Wt.length) || 0) > 0 || (((Ht = a == null ? void 0 : a.experience) == null ? void 0 : Ht.length) || 0) + (((Sr = a == null ? void 0 : a.internships) == null ? void 0 : Sr.length) || 0) > 0 || (((Tr = a == null ? void 0 : a.projects) == null ? void 0 : Tr.length) || 0) > 0 || (((zt = a == null ? void 0 : a.certifications) == null ? void 0 : zt.length) || 0) > 0;
+      let je = Ho({
+        fields: Xe,
         profile: a,
         answerMemories: ee,
-        personalLibrary: wn,
+        personalLibrary: Ar,
         jobContext: {
-          jobTitle: ((Tn = y.job) == null ? void 0 : Tn.title) || "",
-          companyName: ((An = y.job) == null ? void 0 : An.company) || "",
-          jobDescription: ((zt = y.job) == null ? void 0 : zt.jobDescription) || ""
+          jobTitle: ((at = y.job) == null ? void 0 : at.title) || "",
+          companyName: ((ot = y.job) == null ? void 0 : ot.company) || "",
+          jobDescription: ((H = y.job) == null ? void 0 : H.jobDescription) || ""
         },
         hasUploadedResume: !!c,
-        deferRepeatableSections: Xt
+        deferRepeatableSections: Qt
       });
-      const yt = l ? Ho(Ge) : [];
-      if (l && yt.length > 0) {
-        await O({
+      const mt = u ? ei(je) : [];
+      if (u && mt.length > 0) {
+        await C({
           stage: T.ANSWERING_QUESTIONS,
-          message: `Completing ${yt.length} application question${yt.length === 1 ? "" : "s"}...`
+          message: `Completing ${mt.length} application question${mt.length === 1 ? "" : "s"}...`
         });
         const W = await L({
-          questions: yt,
+          questions: mt,
           jobContext: {
             jobTitle: y.job.title,
             companyName: y.job.company,
@@ -6697,19 +6715,19 @@ async function Gt({
             jobDescription: y.job.jobDescription
           }
         });
-        W != null && W.ok && Array.isArray((rt = W.data) == null ? void 0 : rt.answers) && (Ge = zo(Ge, W.data.answers));
+        W != null && W.ok && Array.isArray((fe = W.data) == null ? void 0 : fe.answers) && (je = ti(je, W.data.answers));
       }
       if (await z()) return y;
-      const Qt = Xo(Ge, { allowAiAnswers: l });
-      let Pt = 0;
-      const lr = [];
-      if (Qt.length > 0) {
-        const W = await I(w, Qt);
+      const ga = ni(je, { allowAiAnswers: u });
+      let ln = 0;
+      const un = [];
+      if (ga.length > 0) {
+        const W = await I(w, ga);
         if (W != null && W.ok) {
-          const pe = W.results || [];
-          fe.push(...pe);
-          for (const Y of pe)
-            Y.verified && Y.outcome === "filled" && (Pt += 1, lr.push({
+          const oe = W.results || [];
+          pe.push(...oe);
+          for (const Y of oe)
+            Y.verified && Y.outcome === "filled" && (ln += 1, un.push({
               fieldId: Y.fieldId,
               label: Y.label || Y.fieldId,
               verified: !0
@@ -6717,29 +6735,29 @@ async function Gt({
         }
       }
       const Ut = [];
-      if (ot && c) {
-        const W = Ko(Je);
-        if (W.resumeUploadFields.length > 0 && P) {
-          await O({
+      if (Xt && c) {
+        const W = Xo(Xe);
+        if (W.resumeUploadFields.length > 0 && U) {
+          await C({
             stage: T.UPLOADING_RESUME,
             message: "Uploading resume..."
           });
-          const pe = Yo({
+          const oe = zo({
             url: Te,
-            jobTitle: ((at = y.job) == null ? void 0 : at.title) || "",
-            companyName: ((H = y.job) == null ? void 0 : H.company) || "",
+            jobTitle: ((cn = y.job) == null ? void 0 : cn.title) || "",
+            companyName: ((Jt = y.job) == null ? void 0 : Jt.company) || "",
             tabId: w
-          }), Y = await P({
+          }), Y = await U({
             userId: e,
-            jobContextId: pe,
+            jobContextId: oe,
             originalResume: c,
             targetTabId: w,
             resumeUploadFields: W.resumeUploadFields,
-            downloadOriginal: N.downloadOriginal || mo,
-            downloadJobSpecific: N.downloadJobSpecific || go,
-            uploadFile: N.uploadFile || ii
+            downloadOriginal: N.downloadOriginal || Ao,
+            downloadJobSpecific: N.downloadJobSpecific || wo,
+            uploadFile: N.uploadFile || fi
           }).catch(() => null);
-          Y != null && Y.verified ? lr.push({
+          Y != null && Y.verified ? un.push({
             fieldId: "resume_upload",
             label: `Resume (${Y.fileName})`,
             verified: !0
@@ -6751,79 +6769,79 @@ async function Gt({
             "Attach your saved resume file manually on the page (if blocked by browser security)."
           );
       }
-      Xt && !await z() && (N.executeRepeatableSections || typeof ((de = _ == null ? void 0 : _.runtime) == null ? void 0 : de.id) == "string") && await (N.executeRepeatableSections || si)(w, a).catch(() => null), await O({
+      Qt && !await z() && (N.executeRepeatableSections || typeof ((oa = _ == null ? void 0 : _.runtime) == null ? void 0 : oa.id) == "string") && await (N.executeRepeatableSections || pi)(w, a).catch(() => null), await C({
         stage: T.VERIFYING,
         message: "Verifying application fields..."
       });
       let we = await S(w, {
-        type: U.AGENT_INSPECT_PAGE
+        type: P.AGENT_INSPECT_PAGE
       });
       const Rt = (we == null ? void 0 : we.controls) || $.controls;
       if (!(Rt != null && Rt.hasNextControl) && !(Rt != null && Rt.hasSubmitControl)) {
         const W = await S(w, {
-          type: U.AGENT_SCROLL_DISCOVER,
+          type: P.AGENT_SCROLL_DISCOVER,
           maxSteps: 4
         }).catch(() => null);
         (W != null && W.scrolledWindow || W != null && W.scrolledModal || W != null && W.discoveredMore) && (we = await S(w, {
-          type: U.AGENT_INSPECT_PAGE
+          type: P.AGENT_INSPECT_PAGE
         }) || we);
       }
-      const qe = ((cr = we == null ? void 0 : we.validation) == null ? void 0 : cr.invalidFields) || [], En = ((Jt = we == null ? void 0 : we.validation) == null ? void 0 : Jt.emptyRequired) || [];
-      En.length > 0 && Ut.push(`Required fields still empty: ${En.slice(0, 4).join(", ")}`), qe.length > 0 && Ut.push(`Check validation on: ${qe.slice(0, 3).join(", ")}`);
-      const Zt = y.filledTotal + Pt, Yi = [
+      const We = ((ia = we == null ? void 0 : we.validation) == null ? void 0 : ia.invalidFields) || [], wr = ((sa = we == null ? void 0 : we.validation) == null ? void 0 : sa.emptyRequired) || [];
+      wr.length > 0 && Ut.push(`Required fields still empty: ${wr.slice(0, 4).join(", ")}`), We.length > 0 && Ut.push(`Check validation on: ${We.slice(0, 3).join(", ")}`);
+      const Zt = y.filledTotal + ln, zi = [
         ...y.completedSteps,
         {
           stepNumber: y.stepCount + 1,
-          label: ((aa = (ra = $.scan) == null ? void 0 : ra.stepInfo) == null ? void 0 : aa.stepLabel) || `Step ${y.stepCount + 1}`,
-          filledCount: Pt
+          label: ((la = (ca = $.scan) == null ? void 0 : ca.stepInfo) == null ? void 0 : la.stepLabel) || `Step ${y.stepCount + 1}`,
+          filledCount: ln
         }
-      ], Vi = [...y.filledValues || [], ...lr].slice(-100);
-      await O({
+      ], Ji = [...y.filledValues || [], ...un].slice(-100);
+      await C({
         stepCount: y.stepCount + 1,
         filledTotal: Zt,
-        filledValues: Vi,
-        completedSteps: Yi,
+        filledValues: Ji,
+        completedSteps: zi,
         manualItems: Ut,
-        verificationStatus: qe.length > 0 ? "validation_errors" : "verified"
+        verificationStatus: We.length > 0 ? "validation_errors" : "verified"
       });
-      const xe = (we == null ? void 0 : we.controls) || $.controls;
-      if (!!(we != null && we.isFinalReviewStep) || !!(xe != null && xe.hasSubmitControl) && !(xe != null && xe.hasNextControl) || !(xe != null && xe.hasNextControl)) {
-        if (K === se.AUTONOMOUS && !!(xe != null && xe.hasSubmitControl) && !Hn({ url: Te, title: ((oa = y.job) == null ? void 0 : oa.title) || "" })) {
-          if (qe.length > 0 || En.length > 0)
-            return O({
+      const Ge = (we == null ? void 0 : we.controls) || $.controls;
+      if (!!(we != null && we.isFinalReviewStep) || !!(Ge != null && Ge.hasSubmitControl) && !(Ge != null && Ge.hasNextControl) || !(Ge != null && Ge.hasNextControl)) {
+        if (K === ce.AUTONOMOUS && !!(Ge != null && Ge.hasSubmitControl) && !Wr({ url: Te, title: ((ua = y.job) == null ? void 0 : ua.title) || "" })) {
+          if (We.length > 0 || wr.length > 0)
+            return C({
               stage: T.WAITING_FOR_USER_INFO,
-              pauseReason: qe.length > 0 ? "validation_errors" : "missing_required",
+              pauseReason: We.length > 0 ? "validation_errors" : "missing_required",
               verificationStatus: "needs_review",
               manualItems: Ut,
-              message: qe.length > 0 ? `Cannot submit yet — fix validation error(s): ${qe.slice(0, 3).join(", ")}.` : `Cannot submit yet — complete required field(s): ${En.slice(0, 4).join(", ")}.`
+              message: We.length > 0 ? `Cannot submit yet — fix validation error(s): ${We.slice(0, 3).join(", ")}.` : `Cannot submit yet — complete required field(s): ${wr.slice(0, 4).join(", ")}.`
             });
-          if (await zn(
+          if (await Hr(
             e,
-            { url: Te, company: ((ia = y.job) == null ? void 0 : ia.company) || "", title: ((sa = y.job) == null ? void 0 : sa.title) || "" },
+            { url: Te, company: ((da = y.job) == null ? void 0 : da.company) || "", title: ((fa = y.job) == null ? void 0 : fa.title) || "" },
             { chromeApi: _ }
           ))
-            return O({
+            return C({
               stage: T.SUBMITTED,
               message: "Already submitted previously (duplicate submission prevented)."
             });
-          await O({
+          await C({
             stage: T.SUBMITTING,
             message: "Submitting application..."
           });
           const Y = await S(w, {
-            type: U.AGENT_CLICK_SUBMIT,
-            mode: se.AUTONOMOUS
+            type: P.AGENT_CLICK_SUBMIT,
+            mode: ce.AUTONOMOUS
           });
           if (!(Y != null && Y.ok))
-            return (Y == null ? void 0 : Y.reason) === "captcha" ? O({
+            return (Y == null ? void 0 : Y.reason) === "captcha" ? C({
               stage: T.WAITING_FOR_CAPTCHA,
               pauseReason: "captcha",
               message: Y.message || "Complete CAPTCHA verification to finish submitting."
-            }) : (Y == null ? void 0 : Y.reason) === "otp" ? O({
+            }) : (Y == null ? void 0 : Y.reason) === "otp" ? C({
               stage: T.WAITING_FOR_OTP,
               pauseReason: "otp",
               message: Y.message || "Complete OTP verification to finish submitting."
-            }) : (Y == null ? void 0 : Y.reason) === "login" ? O({
+            }) : (Y == null ? void 0 : Y.reason) === "login" ? C({
               stage: T.WAITING_FOR_LOGIN,
               pauseReason: "login",
               message: Y.message || "Sign in to finish submitting."
@@ -6835,35 +6853,35 @@ async function Gt({
                 companyName: y.job.company,
                 jobTitle: y.job.title,
                 location: y.job.location,
-                status: Ue.READY_TO_REVIEW,
+                status: De.READY_TO_REVIEW,
                 resume: c,
-                plan: Ge,
-                fillResults: fe
+                plan: je,
+                fillResults: pe
               })
-            ), O({
+            ), C({
               stage: T.READY_FOR_REVIEW,
               pauseReason: (Y == null ? void 0 : Y.reason) || "awaiting_user_submission",
               message: (Y == null ? void 0 : Y.message) || "Could not click final Submit automatically. Review on the page."
             }));
-          let We = null;
-          for (let je = 0; je < 8; je += 1) {
-            await F(je === 0 ? 1200 : 1e3), je === 2 && await x(w).catch(() => null);
+          let He = null;
+          for (let Be = 0; Be < 8; Be += 1) {
+            await F(Be === 0 ? 1200 : 1e3), Be === 2 && await x(w).catch(() => null);
             const X = await S(w, {
-              type: U.AGENT_DETECT_SUBMISSION
+              type: P.AGENT_DETECT_SUBMISSION
             });
             if (X != null && X.confirmed) {
-              We = X;
+              He = X;
               break;
             }
           }
-          if (We != null && We.confirmed) {
-            const je = (/* @__PURE__ */ new Date()).toISOString(), X = {
+          if (He != null && He.confirmed) {
+            const Be = (/* @__PURE__ */ new Date()).toISOString(), X = {
               confirmed: !0,
-              confirmationText: String(We.confirmationText || "Application submitted").slice(0, 300),
-              confirmedAt: je,
-              url: String(We.url || Te).slice(0, 900)
+              confirmationText: String(He.confirmationText || "Application submitted").slice(0, 300),
+              confirmedAt: Be,
+              url: String(He.url || Te).slice(0, 900)
             };
-            await Fa(
+            await Ya(
               {
                 url: X.url || Te,
                 adapterName: y.adapterName || "",
@@ -6873,14 +6891,14 @@ async function Gt({
                 success: !0
               },
               { chromeApi: _ }
-            ).catch(() => null), await (N.saveAppliedJob || ((Ae) => Ou(e, Ae, { chromeApi: _, syncBackend: d })))({
+            ).catch(() => null), await (N.saveAppliedJob || ((Ae) => Ru(e, Ae, { chromeApi: _, syncBackend: d })))({
               jobTitle: y.job.title,
               companyName: y.job.company,
               portal: y.portalName || y.portalId || "",
               jobUrl: X.url || Te,
               confirmationText: X.confirmationText,
               confirmed: !0,
-              appliedAt: je
+              appliedAt: Be
             }).catch(() => {
             }), await M(
               Mt({
@@ -6890,21 +6908,21 @@ async function Gt({
                 companyName: y.job.company,
                 jobTitle: y.job.title,
                 location: y.job.location,
-                status: Ue.SUBMITTED_CONFIRMED,
+                status: De.SUBMITTED_CONFIRMED,
                 resume: c,
-                plan: Ge,
-                fillResults: fe
+                plan: je,
+                fillResults: pe
               })
             );
-            const B = await O({
+            const j = await C({
               stage: T.SUBMITTED,
               pauseReason: "",
               submissionEvidence: X,
               verificationStatus: "verified",
               message: `Application confirmed: ${X.confirmationText}`
             });
-            return b && await Wn(D, { userId: e, chromeApi: _ }).catch(() => {
-            }), B;
+            return b && await qr(D, { userId: e, chromeApi: _ }).catch(() => {
+            }), j;
           }
           return await M(
             Mt({
@@ -6914,16 +6932,16 @@ async function Gt({
               companyName: y.job.company,
               jobTitle: y.job.title,
               location: y.job.location,
-              status: Ue.SUBMISSION_UNCONFIRMED,
+              status: De.SUBMISSION_UNCONFIRMED,
               resume: c,
-              plan: Ge,
-              fillResults: fe
+              plan: je,
+              fillResults: pe
             })
-          ), O({
+          ), C({
             stage: T.SUBMISSION_UNCONFIRMED,
-            pauseReason: "submission_unconfirmed",
-            verificationStatus: "needs_review",
-            message: "Submit was clicked, but confirmation was not detected yet. Check the tab before retrying."
+            pauseReason: "submission_pending_confirmation",
+            verificationStatus: "submission_pending_confirmation",
+            message: "Awaiting submission confirmation."
           });
         }
         return await M(
@@ -6934,51 +6952,51 @@ async function Gt({
             companyName: y.job.company,
             jobTitle: y.job.title,
             location: y.job.location,
-            status: Ue.READY_TO_REVIEW,
+            status: De.READY_TO_REVIEW,
             resume: c,
-            plan: Ge,
-            fillResults: fe
+            plan: je,
+            fillResults: pe
           })
-        ), O({
+        ), C({
           stage: T.READY_FOR_REVIEW,
           pauseReason: "awaiting_user_submission",
-          verificationStatus: qe.length > 0 ? "needs_review" : "verified",
+          verificationStatus: We.length > 0 ? "needs_review" : "verified",
           message: Zt > 0 ? `Ready for final review — ${Zt} field${Zt === 1 ? "" : "s"} verified. Review on the page and click Submit manually.` : "Ready for final review. Complete any remaining items on the page and click Submit manually."
         });
       }
-      const fa = `${Te}|${Ke}|click_next`;
-      if (y.clickedNextFingerprints.includes(Ke) || (y.actionSignatures || []).includes(fa))
-        return O({
+      const _a = `${Te}|${yt}|click_next`;
+      if (y.clickedNextFingerprints.includes(yt) || (y.actionSignatures || []).includes(_a))
+        return C({
           stage: T.READY_FOR_REVIEW,
           pauseReason: "awaiting_user_submission",
           message: "Stopped to avoid repeating the same step. Review the page and continue manually."
         });
-      if (qe.length > 0)
-        return O({
+      if (We.length > 0)
+        return C({
           stage: T.WAITING_FOR_USER_INFO,
           pauseReason: "validation_errors",
           verificationStatus: "validation_errors",
-          message: `Waiting for review — fix validation error(s) before continuing: ${qe.slice(0, 3).join(", ")}.`
+          message: `Waiting for review — fix validation error(s) before continuing: ${We.slice(0, 3).join(", ")}.`
         });
-      await O({
+      await C({
         stage: T.NEXT_STEP,
         message: "Processing next step...",
-        clickedNextFingerprints: [...y.clickedNextFingerprints, Ke],
-        actionSignatures: [...y.actionSignatures || [], fa].slice(-40)
+        clickedNextFingerprints: [...y.clickedNextFingerprints, yt],
+        actionSignatures: [...y.actionSignatures || [], _a].slice(-40)
       });
       const Dt = await S(w, {
-        type: U.AGENT_CLICK_NEXT
+        type: P.AGENT_CLICK_NEXT
       });
       if (!(Dt != null && Dt.ok))
-        return O({
+        return C({
           stage: T.READY_FOR_REVIEW,
           pauseReason: "awaiting_user_submission",
           message: (Dt == null ? void 0 : Dt.message) || "Review this step and click Next manually."
         });
-      const ur = await C(w, Ke, { timeoutMs: 4500 });
-      ur != null && ur.changed || await F(700);
+      const dn = await k(w, yt, { timeoutMs: 4500 });
+      dn != null && dn.changed || await F(700);
     }
-    return O({
+    return C({
       stage: T.READY_FOR_REVIEW,
       pauseReason: "awaiting_user_submission",
       message: `Completed ${y.stepCount} steps (${y.filledTotal} fields verified). Review and submit manually.`
@@ -6988,65 +7006,133 @@ async function Gt({
       Mt({
         userId: e,
         workflow: me.AUTO_APPLY,
-        url: y.currentUrl || ((ca = y.job) == null ? void 0 : ca.url) || "",
-        companyName: ((la = y.job) == null ? void 0 : la.company) || "",
-        jobTitle: ((ua = y.job) == null ? void 0 : ua.title) || "",
-        location: ((da = y.job) == null ? void 0 : da.location) || "",
-        status: Ue.NEEDS_ATTENTION,
+        url: y.currentUrl || ((pa = y.job) == null ? void 0 : pa.url) || "",
+        companyName: ((ba = y.job) == null ? void 0 : ba.company) || "",
+        jobTitle: ((ya = y.job) == null ? void 0 : ya.title) || "",
+        location: ((ma = y.job) == null ? void 0 : ma.location) || "",
+        status: De.NEEDS_ATTENTION,
         resume: c,
         plan: [],
         fillResults: []
       })
     ).catch(() => {
-    }), O({
+    }), C({
       stage: T.ERROR,
       message: (w == null ? void 0 : w.message) || "An unexpected error occurred during automation."
     });
   } finally {
-    Jr(D);
+    Qn(D);
   }
 }
-function Ru(e, { query: t = "software developer", location: n = "India" } = {}) {
-  const r = String(t || "software developer").trim(), o = String(n || "India").trim(), i = r.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "software-developer", u = o.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+function Gu(e, { query: t = "software developer", location: r = "India" } = {}) {
+  const n = String(t || "software developer").trim(), o = String(r || "India").trim(), i = n.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "software-developer", l = o.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   switch (e) {
     case "unstop":
-      return `https://unstop.com/jobs?searchTerm=${encodeURIComponent(r)}`;
+      return `https://unstop.com/jobs?searchTerm=${encodeURIComponent(n)}`;
     case "internshala":
       return `https://internshala.com/internships/keywords-${encodeURIComponent(i)}/`;
     case "naukri":
-      return u && u !== "india" ? `https://www.naukri.com/${i}-jobs-in-${u}` : `https://www.naukri.com/${i}-jobs`;
+      return l && l !== "india" ? `https://www.naukri.com/${i}-jobs-in-${l}` : `https://www.naukri.com/${i}-jobs`;
     case "indeed":
-      return `https://in.indeed.com/jobs?q=${encodeURIComponent(r)}&l=${encodeURIComponent(o)}`;
+      return `https://in.indeed.com/jobs?q=${encodeURIComponent(n)}&l=${encodeURIComponent(o)}`;
     case "apna":
-      return `https://apna.co/jobs?text=${encodeURIComponent(r)}`;
+      return `https://apna.co/jobs?text=${encodeURIComponent(n)}`;
     case "linkedin":
-      return `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(r)}&location=${encodeURIComponent(o)}`;
+      return `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(n)}&location=${encodeURIComponent(o)}`;
     default:
       return null;
   }
 }
-function Ni(e = null, t = null) {
-  var u, f, s, p, a, c, l, d;
-  const n = ((f = (u = e == null ? void 0 : e.experience) == null ? void 0 : u[0]) == null ? void 0 : f.jobTitle) || ((p = (s = e == null ? void 0 : e.internships) == null ? void 0 : s[0]) == null ? void 0 : p.jobTitle) || "", r = [];
-  for (const b of lo)
-    for (const m of ((a = e == null ? void 0 : e.skills) == null ? void 0 : a[b]) || []) {
-      const h = String(m || "").trim();
-      h && !r.includes(h) && r.push(h);
-    }
-  for (const b of ((c = t == null ? void 0 : t.parsedData) == null ? void 0 : c.skills) || []) {
-    const m = String(b || "").trim();
-    m && !r.includes(m) && r.push(m);
+const ju = Object.freeze([
+  {
+    re: /\b(?:react(?:\.?js)?|front[\s-]?end|ui)\b/i,
+    titles: [
+      "React Developer",
+      "Junior React Developer",
+      "Jr. React Developer",
+      "React.js Developer",
+      "Frontend Developer",
+      "Junior Frontend Developer",
+      "UI Developer",
+      "React Developer Intern",
+      "React Trainee",
+      "Associate Frontend Engineer",
+      "Senior React Developer"
+    ]
+  },
+  {
+    re: /\b(?:node(?:\.?js)?|express(?:\.?js)?|back[\s-]?end)\b/i,
+    titles: [
+      "Node.js Developer",
+      "Junior Node.js Developer",
+      "Backend Developer",
+      "Backend Engineer",
+      "Node.js Trainee",
+      "Associate Backend Developer",
+      "Express.js Developer"
+    ]
+  },
+  {
+    re: /\bjava\b(?!script)/i,
+    titles: [
+      "Java Developer",
+      "Junior Java Developer",
+      "Java Backend Developer",
+      "Java Software Engineer",
+      "Java Trainee",
+      "Associate Java Developer"
+    ]
+  },
+  {
+    re: /\b(?:full[\s-]?stack|mern|mean|software\s+(?:developer|engineer))\b/i,
+    titles: [
+      "Full Stack Developer",
+      "MERN Stack Developer",
+      "Software Developer",
+      "Software Engineer",
+      "Associate Software Engineer",
+      "Junior Software Developer",
+      "Software Engineer Intern"
+    ]
   }
-  const o = String(n || r.slice(0, 2).join(" ") || "software developer").trim(), i = String(
-    ((l = e == null ? void 0 : e.personal) == null ? void 0 : l.city) || ((d = e == null ? void 0 : e.personal) == null ? void 0 : d.location) || "India"
-  ).split(",")[0].trim() || "India";
-  return { query: o, location: i };
+]);
+function Bu({ skills: e = [], roles: t = [], customKeywords: r = [] } = {}) {
+  const n = [...t, ...e, ...r].join(" "), o = /* @__PURE__ */ new Set();
+  for (const i of r || []) {
+    const l = String(i || "").trim();
+    l && o.add(l);
+  }
+  for (const i of ju)
+    if (i.re.test(n))
+      for (const l of i.titles) o.add(l);
+  if (o.size === 0)
+    for (const i of ["Software Developer", "Software Engineer", "Full Stack Developer", "Junior Software Developer"])
+      o.add(i);
+  return Array.from(o).slice(0, 40);
 }
-const Du = "autofy_custom_portals:", Oi = "autofy_portal_status:", vu = /* @__PURE__ */ new Map(), Ci = /* @__PURE__ */ new Map();
-function ir(e) {
+function Ui(e = null, t = null, { globalSearch: r = !0, customKeywords: n = [] } = {}) {
+  var p, a, c, u, d, b, m, h;
+  const o = [
+    ((a = (p = e == null ? void 0 : e.experience) == null ? void 0 : p[0]) == null ? void 0 : a.jobTitle) || "",
+    ((u = (c = e == null ? void 0 : e.internships) == null ? void 0 : c[0]) == null ? void 0 : u.jobTitle) || ""
+  ].filter(Boolean), i = [];
+  for (const A of mo)
+    for (const O of ((d = e == null ? void 0 : e.skills) == null ? void 0 : d[A]) || []) {
+      const N = String(O || "").trim();
+      N && !i.includes(N) && i.push(N);
+    }
+  for (const A of ((b = t == null ? void 0 : t.parsedData) == null ? void 0 : b.skills) || []) {
+    const O = String(A || "").trim();
+    O && !i.includes(O) && i.push(O);
+  }
+  const l = Bu({ skills: i, roles: o, customKeywords: n }), f = String(o[0] || i.slice(0, 2).join(" ") || l[0] || "software developer").trim(), s = r ? "Worldwide" : String(((m = e == null ? void 0 : e.personal) == null ? void 0 : m.city) || ((h = e == null ? void 0 : e.personal) == null ? void 0 : h.location) || "Worldwide").split(",")[0].trim() || "Worldwide";
+  return { query: f, location: s, roleVariations: l };
+}
+const $u = "autofy_custom_portals:", Ri = "autofy_portal_status:", Yu = /* @__PURE__ */ new Map(), Di = /* @__PURE__ */ new Map();
+function on(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-const vr = Object.freeze([
+const Mn = Object.freeze([
   {
     id: "naukri",
     name: "Naukri",
@@ -7211,68 +7297,68 @@ const vr = Object.freeze([
     note: "Direct ATS forms supported with verified autofill."
   }
 ]);
-async function Mu(e, { chromeApi: t = ir() } = {}) {
-  var r;
-  const n = `${Du}${String(e || "default")}`;
-  if (!((r = t == null ? void 0 : t.storage) != null && r.local)) return [...vu.get(n) || []];
+async function Vu(e, { chromeApi: t = on() } = {}) {
+  var n;
+  const r = `${$u}${String(e || "default")}`;
+  if (!((n = t == null ? void 0 : t.storage) != null && n.local)) return [...Yu.get(r) || []];
   try {
-    const o = await t.storage.local.get(n);
-    return Array.isArray(o == null ? void 0 : o[n]) ? o[n] : [];
+    const o = await t.storage.local.get(r);
+    return Array.isArray(o == null ? void 0 : o[r]) ? o[r] : [];
   } catch {
     return [];
   }
 }
-async function ki(e, { chromeApi: t = ir() } = {}) {
-  const n = await Mu(e, { chromeApi: t });
-  return [...vr, ...n];
+async function vi(e, { chromeApi: t = on() } = {}) {
+  const r = await Vu(e, { chromeApi: t });
+  return [...Mn, ...r];
 }
-function Li(e, t = vr) {
-  return t.find((n) => n.id === e) || vr.find((n) => n.id === e) || null;
+function Mi(e, t = Mn) {
+  return t.find((r) => r.id === e) || Mn.find((r) => r.id === e) || null;
 }
-async function Fu(e, { chromeApi: t = ir() } = {}) {
-  var r;
-  const n = `${Oi}${String(e || "default")}`;
-  if (!((r = t == null ? void 0 : t.storage) != null && r.local)) return { ...Ci.get(n) || {} };
+async function Ku(e, { chromeApi: t = on() } = {}) {
+  var n;
+  const r = `${Ri}${String(e || "default")}`;
+  if (!((n = t == null ? void 0 : t.storage) != null && n.local)) return { ...Di.get(r) || {} };
   try {
-    const o = await t.storage.local.get(n);
-    return o != null && o[n] && typeof o[n] == "object" ? o[n] : {};
+    const o = await t.storage.local.get(r);
+    return o != null && o[r] && typeof o[r] == "object" ? o[r] : {};
   } catch {
     return {};
   }
 }
-async function yr(e, t, n = {}, { chromeApi: r = ir() } = {}) {
+async function mn(e, t, r = {}, { chromeApi: n = on() } = {}) {
   var f;
   if (!t) return {};
-  const o = await Fu(e, { chromeApi: r }), i = {
+  const o = await Ku(e, { chromeApi: n }), i = {
     ...o,
     [t]: {
       ...o[t] || {},
-      ...n,
+      ...r,
       updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     }
-  }, u = `${Oi}${String(e || "default")}`;
-  if (Ci.set(u, i), (f = r == null ? void 0 : r.storage) != null && f.local)
+  }, l = `${Ri}${String(e || "default")}`;
+  if (Di.set(l, i), (f = n == null ? void 0 : n.storage) != null && f.local)
     try {
-      await r.storage.local.set({ [u]: i });
+      await n.storage.local.set({ [l]: i });
     } catch {
     }
   return i;
 }
-const Pi = 3, xu = 18e3;
-function sr(e) {
+const Fi = 3, qu = 18e3;
+function sn(e) {
   return new Promise((t) => setTimeout(t, e));
 }
-function Zr(e) {
+function ta(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function Gu(e = "", t = "", n = "") {
-  return or({ url: e, company: t, title: n });
+function Wu(e = "", t = "", r = "") {
+  return an({ url: e, company: t, title: r });
 }
-async function ju(e, t, n = xu) {
+async function Hu(e, t, r = qu) {
   var o;
   if (!((o = t == null ? void 0 : t.tabs) != null && o.get)) return null;
-  const r = Date.now() + n;
-  for (; Date.now() < r; ) {
+  const n = Date.now() + r;
+  for (; Date.now() < n; ) {
     try {
       const i = await t.tabs.get(e);
       if ((i == null ? void 0 : i.status) === "complete" && /^https?:\/\//i.test(i.url || ""))
@@ -7280,97 +7366,97 @@ async function ju(e, t, n = xu) {
     } catch {
       return null;
     }
-    await sr(350);
+    await sn(350);
   }
   return null;
 }
-async function Ui({
+async function xi({
   parentTaskId: e,
   portal: t,
-  userId: n,
-  query: r,
+  userId: r,
+  query: n,
   location: o,
   applicationLimit: i,
   // number or null (Unlimited)
-  unlimited: u,
+  unlimited: l,
   profile: f,
   resume: s,
   allowAiAnswers: p,
   seenJobUrls: a,
   sessionStartMs: c,
-  syncBackend: l,
+  syncBackend: u,
   existingPortalTask: d = null,
   slotAllocator: b = null
 }, m = {}) {
   var M, x, F, G;
-  const h = Zr(m.chromeApi), A = m.runApplication || Gt, k = m.waitForTabLoad || ((P) => ju(P, h)), N = m.sleepFn || sr, _ = m.upsertTask || ((P) => Et(P, { chromeApi: h, syncBackend: l })), S = m.countConfirmed || (() => yi(n, { chromeApi: h, sinceMs: c, parentTaskId: e })), I = m.ingestJobs || is, C = m.extractPortal || (async (P, j) => {
-    const D = await Ze(P, { chromeApi: h });
+  const h = ta(m.chromeApi), A = m.runApplication || Gt, O = m.waitForTabLoad || ((U) => Hu(U, h)), N = m.sleepFn || sn, _ = m.upsertTask || ((U) => It(U, { chromeApi: h, syncBackend: u })), S = m.countConfirmed || (() => Ti(r, { chromeApi: h, sinceMs: c, parentTaskId: e })), I = m.ingestJobs || fs, k = m.extractPortal || (async (U, B) => {
+    const D = await et(U, { chromeApi: h });
     if (!D.ok)
       return { ok: !1, status: "manual_access_required", reason: D.error || "Grant site access first." };
     try {
-      return await h.tabs.sendMessage(P, {
-        type: U.DISCOVERY_EXTRACT_PORTAL,
-        portalId: j
+      return await h.tabs.sendMessage(U, {
+        type: P.DISCOVERY_EXTRACT_PORTAL,
+        portalId: B
       }) || { ok: !1, status: "temporarily_unavailable", reason: "No response from portal." };
     } catch {
       return { ok: !1, status: "temporarily_unavailable", reason: "Lost connection to portal tab." };
     }
-  }), v = (d == null ? void 0 : d.taskId) || ar(`portal_${t.id}`);
-  if (!zr(v))
+  }), v = (d == null ? void 0 : d.taskId) || nn(`portal_${t.id}`);
+  if (!Xn(v))
     return { portalId: t.id, status: "already_running", processed: 0 };
   const L = new Set(
     Array.isArray((M = d == null ? void 0 : d.recovery) == null ? void 0 : M.processedJobUrls) ? d.recovery.processedJobUrls : []
-  ), g = () => dt(v) || dt(e), E = (P) => _({
-    ...P,
+  ), g = () => dt(v) || dt(e), E = (U) => _({
+    ...U,
     taskId: v,
     parentTaskId: e,
-    userId: n,
+    userId: r,
     workflow: _e.AUTO_APPLY,
-    mode: se.AUTONOMOUS,
+    mode: ce.AUTONOMOUS,
     portalId: t.id,
     portalName: t.name,
     allowAiAnswers: !!p,
     progress: {
-      targetLimit: u ? null : i,
-      unlimited: !!u,
-      ...P.progress || {}
+      targetLimit: l ? null : i,
+      unlimited: !!l,
+      ...U.progress || {}
     },
     recovery: {
       ...(d == null ? void 0 : d.recovery) || {},
-      ...P.recovery || {},
+      ...U.recovery || {},
       processedJobUrls: Array.from(L).slice(-100)
     }
   });
   try {
-    const P = Ru(t.id, { query: r, location: o }) || t.homeUrl;
-    if (!P || !((x = h == null ? void 0 : h.tabs) != null && x.create))
+    const U = Gu(t.id, { query: n, location: o }) || t.homeUrl;
+    if (!U || !((x = h == null ? void 0 : h.tabs) != null && x.create))
       return await E({
         status: R.FAILED,
         stage: T.UNSUPPORTED,
         message: "Portal requires Chrome extension browser control."
       }), { portalId: t.id, status: "failed", processed: 0 };
-    let j = Number.isInteger(d == null ? void 0 : d.tabId) ? d.tabId : null;
-    if (j && ((F = h == null ? void 0 : h.tabs) != null && F.get))
+    let B = Number.isInteger(d == null ? void 0 : d.tabId) ? d.tabId : null;
+    if (B && ((F = h == null ? void 0 : h.tabs) != null && F.get))
       try {
-        await h.tabs.get(j);
+        await h.tabs.get(B);
       } catch {
-        j = null;
+        B = null;
       }
-    if (!j) {
+    if (!B) {
       await E({
         status: R.RUNNING,
         stage: T.SEARCHING_JOBS,
         message: `Searching jobs on ${t.name}...`,
-        jobContext: { url: P, title: `${t.name} search`, company: t.name, location: o }
+        jobContext: { url: U, title: `${t.name} search`, company: t.name, location: o }
       });
-      const J = await _i(h, { url: P, active: !1 });
-      if (j = (J == null ? void 0 : J.id) || null, !j)
+      const J = await Ei(h, { url: U, active: !1 });
+      if (B = (J == null ? void 0 : J.id) || null, !B)
         return await E({
           status: R.FAILED,
           stage: T.ERROR,
           message: `Could not open ${t.name} tab.`
         }), { portalId: t.id, status: "failed", processed: 0 };
-      await E({ tabId: j }), await k(j), await N(800);
+      await E({ tabId: B }), await O(B), await N(800);
     }
     const D = g();
     if (D)
@@ -7379,9 +7465,9 @@ async function Ui({
         stage: D,
         message: D === "paused" ? "Paused by user." : "Stopped by user."
       }), { portalId: t.id, status: D, processed: 0 };
-    let K = await C(j, t.id);
+    let K = await k(B, t.id);
     if ((K == null ? void 0 : K.status) === "login_required" || (K == null ? void 0 : K.status) === "manual_access_required")
-      return await yr(n, t.id, {
+      return await mn(r, t.id, {
         connectionStatus: K.status === "login_required" ? "login_required" : "attention",
         message: K.reason || "Sign in required."
       }, { chromeApi: h }), await E({
@@ -7390,23 +7476,23 @@ async function Ui({
         pauseReason: K.status,
         message: K.reason || `Sign in on ${t.name}, then click Resume.`
       }), { portalId: t.id, status: "waiting", processed: 0 };
-    (K == null ? void 0 : K.status) === "temporarily_unavailable" ? await yr(n, t.id, {
+    (K == null ? void 0 : K.status) === "temporarily_unavailable" ? await mn(r, t.id, {
       connectionStatus: "attention",
       message: K.reason || "Portal did not return accessible listings."
-    }, { chromeApi: h }) : await yr(n, t.id, {
+    }, { chromeApi: h }) : await mn(r, t.id, {
       connectionStatus: "connected",
       message: "Accessible in Chrome."
     }, { chromeApi: h });
-    const y = Array.isArray(K == null ? void 0 : K.jobs) ? K.jobs : [], O = [];
+    const y = Array.isArray(K == null ? void 0 : K.jobs) ? K.jobs : [], C = [];
     for (const J of y) {
       const Ne = J.applyUrl || J.url || "";
-      if (!/^https?:\/\//i.test(Ne) || Hn({ url: Ne, title: J.title || "" })) continue;
-      const Q = Gu(Ne, J.company || "", J.title || "");
-      a.has(Q) || L.has(Q) || await zn(
-        n,
+      if (!/^https?:\/\//i.test(Ne) || Wr({ url: Ne, title: J.title || "" })) continue;
+      const Q = Wu(Ne, J.company || "", J.title || "");
+      a.has(Q) || L.has(Q) || await Hr(
+        r,
         { url: Ne, company: J.company || "", title: J.title || "" },
         { chromeApi: h }
-      ) || (a.add(Q), O.push({
+      ) || (a.add(Q), C.push({
         id: J.externalId || Ne,
         key: Q,
         title: J.title || "",
@@ -7418,16 +7504,16 @@ async function Ui({
       }));
     }
     if (y.length > 0 && typeof I == "function" && Promise.resolve().then(() => I(y)).catch(() => {
-    }), O.length === 0)
+    }), C.length === 0)
       return await E({
         status: R.COMPLETED,
         stage: T.IDLE,
         message: `No new accessible jobs found on ${t.name} right now.`
       }), { portalId: t.id, status: "completed", processed: 0 };
-    const ce = t.supportsParallel ? Math.max(1, Math.min(t.maxConcurrency || 1, Pi)) : 1;
-    let ie = Number((G = d == null ? void 0 : d.progress) == null ? void 0 : G.current) || 0, Me = 0, Fe = !1;
-    const tt = async () => {
-      for (; Me < O.length; ) {
+    const le = t.supportsParallel ? Math.max(1, Math.min(t.maxConcurrency || 1, Fi)) : 1;
+    let se = Number((G = d == null ? void 0 : d.progress) == null ? void 0 : G.current) || 0, Fe = 0, xe = !1;
+    const rt = async () => {
+      for (; Fe < C.length; ) {
         const J = g();
         if (J) {
           await E({
@@ -7437,98 +7523,98 @@ async function Ui({
           });
           return;
         }
-        if (!u && Number.isInteger(i) && i > 0 && !(b ? b.tryReserve() : ie < i)) {
-          Fe = !0;
-          const Pe = await S();
+        if (!l && Number.isInteger(i) && i > 0 && !(b ? b.tryReserve() : se < i)) {
+          xe = !0;
+          const Re = await S();
           await E({
             status: R.WAITING,
             stage: T.READY_FOR_REVIEW,
             pauseReason: "limit_reached",
-            message: `Application limit reached (${i} started, ${Pe} confirmed).`,
-            progress: { submittedCount: Pe, current: ie, total: O.length }
+            message: `Application limit reached (${i} started, ${Re} confirmed).`,
+            progress: { submittedCount: Re, current: se, total: C.length }
           });
           return;
         }
-        const Ne = Me;
-        Me += 1;
-        const Q = O[Ne];
-        L.add(Q.key), ie += 1, await E({
+        const Ne = Fe;
+        Fe += 1;
+        const Q = C[Ne];
+        L.add(Q.key), se += 1, await E({
           status: R.RUNNING,
           stage: T.OPENING_JOB,
-          message: `Preparing ${Q.title || "application"} (${Ne + 1}/${O.length}) on ${t.name}...`,
-          progress: { current: ie, total: O.length }
+          message: `Preparing ${Q.title || "application"} (${Ne + 1}/${C.length}) on ${t.name}...`,
+          progress: { current: se, total: C.length }
         }), await A({
-          userId: n,
+          userId: r,
           job: Q,
           parentTaskId: e,
-          originListingTabId: j,
-          mode: se.AUTONOMOUS,
+          originListingTabId: B,
+          mode: ce.AUTONOMOUS,
           portalId: t.id,
           portalName: t.name,
           profile: f,
           resume: s,
           allowAiAnswers: !!p,
-          syncBackend: l,
+          syncBackend: u,
           removeCompletedOnSubmit: !0,
           shouldStop: () => !!g(),
           getStopReason: () => g() === "paused" ? T.PAUSED : T.STOPPED
         });
       }
     }, z = [];
-    for (let J = 0; J < ce; J += 1)
-      z.push(tt());
+    for (let J = 0; J < le; J += 1)
+      z.push(rt());
     await Promise.all(z);
     const Ie = await S();
-    return !g() && !Fe && await E({
+    return !g() && !xe && await E({
       status: Ie > 0 ? R.COMPLETED : R.WAITING,
       stage: Ie > 0 ? T.SUBMITTED : T.MONITORING_PAGE,
-      message: `Processed ${ie} job${ie === 1 ? "" : "s"} on ${t.name} (${Ie} confirmed submission${Ie === 1 ? "" : "s"}).`,
+      message: `Processed ${se} job${se === 1 ? "" : "s"} on ${t.name} (${Ie} confirmed submission${Ie === 1 ? "" : "s"}).`,
       progress: {
-        current: ie,
-        total: O.length,
+        current: se,
+        total: C.length,
         submittedCount: Ie
       }
-    }), { portalId: t.id, status: Fe ? "limit_reached" : "done", processed: ie };
-  } catch (P) {
+    }), { portalId: t.id, status: xe ? "limit_reached" : "done", processed: se };
+  } catch (U) {
     return await E({
       status: R.FAILED,
       stage: T.ERROR,
-      error: (P == null ? void 0 : P.message) || "Portal worker error.",
-      message: (P == null ? void 0 : P.message) || `Error running ${t.name}.`
+      error: (U == null ? void 0 : U.message) || "Portal worker error.",
+      message: (U == null ? void 0 : U.message) || `Error running ${t.name}.`
     }), { portalId: t.id, status: "failed", processed: 0 };
   } finally {
-    Jr(v);
+    Qn(v);
   }
 }
-async function ja({
+async function qa({
   userId: e,
   selectedPortalIds: t = [],
-  applicationLimit: n = null,
+  applicationLimit: r = null,
   // null = Unlimited
-  unlimited: r = !0,
+  unlimited: n = !0,
   profile: o = null,
   resume: i = null,
-  allowAiAnswers: u = !1,
+  allowAiAnswers: l = !1,
   syncBackend: f = !1,
   existingParentTask: s = null
 }, p = {}) {
   var E, M, x;
-  const a = Zr(p.chromeApi), c = p.portals || await ki(e, { chromeApi: a }), d = (t.length > 0 ? t : (s == null ? void 0 : s.selectedPortalIds) || []).map((F) => Li(F, c)).filter(Boolean);
+  const a = ta(p.chromeApi), c = p.portals || await vi(e, { chromeApi: a }), d = (t.length > 0 ? t : (s == null ? void 0 : s.selectedPortalIds) || []).map((F) => Mi(F, c)).filter(Boolean);
   if (d.length === 0)
     return { ok: !1, error: "Select at least one portal to start Autonomous Apply." };
-  const b = ((E = s == null ? void 0 : s.progress) == null ? void 0 : E.unlimited) !== void 0 && t.length === 0 ? !!s.progress.unlimited : !!r || n === null || n === "", m = n ?? ((M = s == null ? void 0 : s.progress) == null ? void 0 : M.targetLimit), h = b ? null : Math.max(1, Math.min(500, Math.floor(Number(m) || 10))), A = (s == null ? void 0 : s.taskId) || ar("auto_run"), k = s != null && s.createdAt && Date.parse(s.createdAt) || Date.now(), N = /* @__PURE__ */ new Set(), { query: _, location: S } = Ni(o, i), I = p.upsertTask || ((F) => Et(F, { chromeApi: a, syncBackend: f }));
-  if (!zr(A))
+  const b = ((E = s == null ? void 0 : s.progress) == null ? void 0 : E.unlimited) !== void 0 && t.length === 0 ? !!s.progress.unlimited : !!n || r === null || r === "", m = r ?? ((M = s == null ? void 0 : s.progress) == null ? void 0 : M.targetLimit), h = b ? null : Math.max(1, Math.min(500, Math.floor(Number(m) || 10))), A = (s == null ? void 0 : s.taskId) || nn("auto_run"), O = s != null && s.createdAt && Date.parse(s.createdAt) || Date.now(), N = /* @__PURE__ */ new Set(), { query: _, location: S } = Ui(o, i), I = p.upsertTask || ((F) => It(F, { chromeApi: a, syncBackend: f }));
+  if (!Xn(A))
     return { ok: !1, alreadyRunning: !0, parentTaskId: A };
-  const C = s ? (await qn({ userId: e, workflow: _e.AUTO_APPLY }, { chromeApi: a })).filter(
+  const k = s ? (await Kr({ userId: e, workflow: _e.AUTO_APPLY }, { chromeApi: a })).filter(
     (F) => F.parentTaskId === A && F.portalId && F.taskId.startsWith("portal_")
-  ) : [], v = new Map(C.map((F) => [F.portalId, F]));
-  for (const F of C)
+  ) : [], v = new Map(k.map((F) => [F.portalId, F]));
+  for (const F of k)
     for (const G of ((x = F.recovery) == null ? void 0 : x.processedJobUrls) || [])
       N.add(G);
-  let L = C.reduce(
+  let L = k.reduce(
     (F, G) => {
-      var P;
-      return F + (Number((P = G.progress) == null ? void 0 : P.current) || 0);
+      var U;
+      return F + (Number((U = G.progress) == null ? void 0 : U.current) || 0);
     },
     0
   );
@@ -7544,9 +7630,9 @@ async function ja({
     taskId: A,
     userId: e,
     workflow: _e.AUTO_APPLY,
-    mode: se.AUTONOMOUS,
+    mode: ce.AUTONOMOUS,
     selectedPortalIds: d.map((F) => F.id),
-    allowAiAnswers: !!u,
+    allowAiAnswers: !!l,
     portalName: d.map((F) => F.name).join(", "),
     status: R.RUNNING,
     stage: T.SEARCHING_JOBS,
@@ -7560,11 +7646,11 @@ async function ja({
     }
   });
   try {
-    const F = p.sleepFn || sr, G = d.map(
-      (O, ce) => (async () => (ce > 0 && await F(ce * 250), Ui(
+    const F = p.sleepFn || sn, G = d.map(
+      (C, le) => (async () => (le > 0 && await F(le * 250), xi(
         {
           parentTaskId: A,
-          portal: O,
+          portal: C,
           userId: e,
           query: _,
           location: S,
@@ -7572,54 +7658,54 @@ async function ja({
           unlimited: b,
           profile: o,
           resume: i,
-          allowAiAnswers: !!u,
+          allowAiAnswers: !!l,
           seenJobUrls: N,
-          sessionStartMs: k,
+          sessionStartMs: O,
           syncBackend: f,
-          existingPortalTask: v.get(O.id) || null,
+          existingPortalTask: v.get(C.id) || null,
           slotAllocator: g
         },
         p
       )))()
-    ), P = await Promise.all(G), j = P.reduce((O, ce) => O + (ce.processed || 0), 0), D = await (p.countConfirmed ? p.countConfirmed() : yi(e, { chromeApi: a, sinceMs: k, parentTaskId: A })), K = dt(A), y = K === "stopped" ? R.STOPPED : K === "paused" ? R.PAUSED : D > 0 ? R.COMPLETED : R.WAITING;
+    ), U = await Promise.all(G), B = U.reduce((C, le) => C + (le.processed || 0), 0), D = await (p.countConfirmed ? p.countConfirmed() : Ti(e, { chromeApi: a, sinceMs: O, parentTaskId: A })), K = dt(A), y = K === "stopped" ? R.STOPPED : K === "paused" ? R.PAUSED : D > 0 ? R.COMPLETED : R.WAITING;
     return await I({
       taskId: A,
       userId: e,
       workflow: _e.AUTO_APPLY,
-      mode: se.AUTONOMOUS,
-      selectedPortalIds: d.map((O) => O.id),
-      allowAiAnswers: !!u,
+      mode: ce.AUTONOMOUS,
+      selectedPortalIds: d.map((C) => C.id),
+      allowAiAnswers: !!l,
       status: y,
       stage: K === "stopped" ? T.STOPPED : K === "paused" ? T.PAUSED : D > 0 ? T.SUBMITTED : T.READY_FOR_REVIEW,
-      message: K === "stopped" ? `Stopped (${j} processed, ${D} confirmed).` : `Processed ${j} application${j === 1 ? "" : "s"} across ${d.length} portal${d.length === 1 ? "" : "s"} (${D} confirmed).`,
+      message: K === "stopped" ? `Stopped (${B} processed, ${D} confirmed).` : `Processed ${B} application${B === 1 ? "" : "s"} across ${d.length} portal${d.length === 1 ? "" : "s"} (${D} confirmed).`,
       progress: {
-        current: j,
-        total: j,
+        current: B,
+        total: B,
         submittedCount: D,
         targetLimit: h,
         unlimited: b
       }
-    }), { ok: !0, parentTaskId: A, totalProcessed: j, confirmed: D, results: P };
+    }), { ok: !0, parentTaskId: A, totalProcessed: B, confirmed: D, results: U };
   } finally {
-    Jr(A);
+    Qn(A);
   }
 }
-async function Bu({
+async function zu({
   userId: e,
   listingTabId: t,
-  listingUrl: n = "",
-  applicationLimit: r = null,
+  listingUrl: r = "",
+  applicationLimit: n = null,
   unlimited: o = !0,
   profile: i = null,
-  resume: u = null,
+  resume: l = null,
   allowAiAnswers: f = !1,
   syncBackend: s = !1
 }, p = {}) {
-  const a = Zr(p.chromeApi), c = p.runApplication || Gt, l = p.sleepFn || sr, b = await (p.discoverListing || (async (g) => {
-    if (!(await Ze(g, { chromeApi: a })).ok) return { ok: !1, cards: [] };
+  const a = ta(p.chromeApi), c = p.runApplication || Gt, u = p.sleepFn || sn, b = await (p.discoverListing || (async (g) => {
+    if (!(await et(g, { chromeApi: a })).ok) return { ok: !1, cards: [] };
     try {
       return await a.tabs.sendMessage(g, {
-        type: U.AGENT_DISCOVER_LISTING
+        type: P.AGENT_DISCOVER_LISTING
       }) || { ok: !1, cards: [] };
     } catch {
       return { ok: !1, cards: [] };
@@ -7627,9 +7713,9 @@ async function Bu({
   }))(t), m = Array.isArray(b == null ? void 0 : b.cards) ? b.cards : [], h = /* @__PURE__ */ new Set(), A = [];
   for (const g of m) {
     const E = (g == null ? void 0 : g.url) || "";
-    if (!/^https?:\/\//i.test(E) || Hn({ url: E, title: g.title || "" })) continue;
-    const M = or({ url: E, company: g.company || "", title: g.title || "" });
-    h.has(M) || await zn(e, { url: E, company: g.company || "", title: g.title || "" }, { chromeApi: a }) || (h.add(M), A.push({
+    if (!/^https?:\/\//i.test(E) || Wr({ url: E, title: g.title || "" })) continue;
+    const M = an({ url: E, company: g.company || "", title: g.title || "" });
+    h.has(M) || await Hr(e, { url: E, company: g.company || "", title: g.title || "" }, { chromeApi: a }) || (h.add(M), A.push({
       id: g.listingId || E,
       key: M,
       title: g.title || "",
@@ -7639,11 +7725,11 @@ async function Bu({
       descriptionExcerpt: g.descriptionExcerpt || ""
     }));
   }
-  const N = !!o || r === null || r === "" ? A.length : Math.max(1, Math.min(A.length, Math.floor(Number(r) || 10))), _ = A.slice(0, N);
+  const N = !!o || n === null || n === "" ? A.length : Math.max(1, Math.min(A.length, Math.floor(Number(n) || 10))), _ = A.slice(0, N);
   if (_.length === 0)
     return { ok: !1, totalFound: m.length, started: 0, error: "No eligible job cards found on this listing page." };
-  const S = ar("listing_batch"), I = [..._], C = [], v = async (g) => {
-    for (g > 0 && await l(g * 250); I.length > 0 && !dt(S); ) {
+  const S = nn("listing_batch"), I = [..._], k = [], v = async (g) => {
+    for (g > 0 && await u(g * 250); I.length > 0 && !dt(S); ) {
       const E = I.shift();
       if (!E) break;
       try {
@@ -7652,121 +7738,137 @@ async function Bu({
           job: E,
           parentTaskId: S,
           originListingTabId: t,
-          mode: se.AUTONOMOUS,
+          mode: ce.AUTONOMOUS,
           profile: i,
-          resume: u,
+          resume: l,
           allowAiAnswers: !!f,
           syncBackend: s,
           removeCompletedOnSubmit: !0,
           shouldStop: () => !!dt(S)
         });
-        C.push(M);
+        k.push(M);
       } catch (M) {
-        C.push({ stage: T.ERROR, error: (M == null ? void 0 : M.message) || "Task error" });
+        k.push({ stage: T.ERROR, error: (M == null ? void 0 : M.message) || "Task error" });
       } finally {
       }
     }
-  }, L = Math.max(1, Math.min(Pi, _.length));
-  return await Promise.all(Array.from({ length: L }, (g, E) => v(E))), await Wn(S, { userId: e, chromeApi: a }).catch(() => {
+  }, L = Math.max(1, Math.min(Fi, _.length));
+  return await Promise.all(Array.from({ length: L }, (g, E) => v(E))), await qr(S, { userId: e, chromeApi: a }).catch(() => {
   }), {
     ok: !0,
     batchTaskId: S,
-    listingUrl: n,
+    listingUrl: r,
     totalFound: m.length,
     started: _.length,
-    results: C
+    results: k
   };
 }
-const St = "autofy_ui_preferences", $u = "autofy_ui_preferences:", Yu = new Set(Object.values($e)), un = Object.freeze({
+const Tt = "autofy_ui_preferences", Ju = "autofy_ui_preferences:", Xu = new Set(Object.values(Ye)), Fn = Object.freeze({
+  globalSearch: !0,
+  availability: "Immediate",
+  noticePeriodDays: 0,
+  willingToRelocate: !0,
+  flexibleExperience: !0,
+  roleKeywords: []
+}), lr = Object.freeze({
   confirmBeforeOverwrite: !0,
   showCompletionHints: !0,
-  autofillMode: $e.AUTO_WITH_AI_ANSWERS,
+  autofillMode: Ye.AUTO_WITH_AI_ANSWERS,
   autofillConsentGranted: !1,
-  aiAnswersOptIn: !1
-}), Ba = /* @__PURE__ */ new Map();
-function Vu(e) {
+  aiAnswersOptIn: !1,
+  autoApplyPrefs: Fn
+}), Wa = /* @__PURE__ */ new Map();
+function Qu(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function Ku(e) {
+function Zu(e) {
   return !!(e != null && e.storage && e.storage.local);
 }
-function qu(e = "") {
+function ed(e = "") {
   const t = String(e || "").trim();
-  return t ? `${$u}${t}` : St;
+  return t ? `${Ju}${t}` : Tt;
 }
-function $a(e = {}) {
-  const t = !!e.aiAnswersOptIn, n = Yu.has(e.autofillMode) ? e.autofillMode : $e.AUTO_HIGH_CONFIDENCE, r = n === $e.AUTO_WITH_AI_ANSWERS && !t ? $e.AUTO_HIGH_CONFIDENCE : n;
+function Ha(e = {}) {
+  const t = !!e.aiAnswersOptIn, r = Xu.has(e.autofillMode) ? e.autofillMode : Ye.AUTO_HIGH_CONFIDENCE, n = r === Ye.AUTO_WITH_AI_ANSWERS && !t ? Ye.AUTO_HIGH_CONFIDENCE : r, o = e.autoApplyPrefs && typeof e.autoApplyPrefs == "object" ? e.autoApplyPrefs : {}, i = {
+    globalSearch: o.globalSearch !== void 0 ? !!o.globalSearch : Fn.globalSearch,
+    availability: String(o.availability || Fn.availability).trim().slice(0, 60) || "Immediate",
+    noticePeriodDays: Number.isFinite(Number(o.noticePeriodDays)) ? Math.max(0, Math.min(180, Math.floor(Number(o.noticePeriodDays)))) : 0,
+    willingToRelocate: o.willingToRelocate !== void 0 ? !!o.willingToRelocate : !0,
+    flexibleExperience: o.flexibleExperience !== void 0 ? !!o.flexibleExperience : !0,
+    roleKeywords: Array.isArray(o.roleKeywords) ? Array.from(new Set(o.roleKeywords.map((l) => String(l || "").trim()).filter(Boolean))).slice(0, 40) : []
+  };
   return {
-    confirmBeforeOverwrite: !!(e.confirmBeforeOverwrite ?? un.confirmBeforeOverwrite),
-    showCompletionHints: !!(e.showCompletionHints ?? un.showCompletionHints),
-    autofillMode: r,
+    confirmBeforeOverwrite: !!(e.confirmBeforeOverwrite ?? lr.confirmBeforeOverwrite),
+    showCompletionHints: !!(e.showCompletionHints ?? lr.showCompletionHints),
+    autofillMode: n,
     autofillConsentGranted: !!e.autofillConsentGranted,
-    aiAnswersOptIn: t
+    aiAnswersOptIn: t,
+    autoApplyPrefs: i
   };
 }
-async function jn({ userId: e = "", chromeApi: t = Vu() } = {}) {
-  const n = qu(e);
-  if (!Ku(t)) {
-    const r = Ba.get(n) || (e ? Ba.get(St) : null) || un;
-    return $a(r);
+async function Gr({ userId: e = "", chromeApi: t = Qu() } = {}) {
+  const r = ed(e);
+  if (!Zu(t)) {
+    const n = Wa.get(r) || (e ? Wa.get(Tt) : null) || lr;
+    return Ha(n);
   }
   try {
-    const r = e ? [n, St] : [St], o = await t.storage.local.get(r), i = (o == null ? void 0 : o[n]) || (e ? o == null ? void 0 : o[St] : null);
-    return e && !(o != null && o[n]) && (o != null && o[St]) && t.storage.local.set({ [n]: o[St] }).catch(() => {
-    }), $a({
-      ...un,
+    const n = e ? [r, Tt] : [Tt], o = await t.storage.local.get(n), i = (o == null ? void 0 : o[r]) || (e ? o == null ? void 0 : o[Tt] : null);
+    return e && !(o != null && o[r]) && (o != null && o[Tt]) && t.storage.local.set({ [r]: o[Tt] }).catch(() => {
+    }), Ha({
+      ...lr,
       ...i || {}
     });
   } catch {
-    return { ...un };
+    return { ...lr };
   }
 }
-const Wu = /^[^\s@]+@[^\s@]+\.[^\s@]+$/, mr = 10, Hu = 25, Ri = 250, Ya = "autofy_auto_email_state_v2", ye = Object.freeze({
+const td = /^[^\s@]+@[^\s@]+\.[^\s@]+$/, gn = 100, rd = 100, Gi = 250, za = "autofy_auto_email_state_v2", ye = Object.freeze({
   PENDING: "pending",
   SENDING: "sending",
   SENT: "sent",
   FAILED: "failed",
   UNCERTAIN: "uncertain"
 });
-function Va(e = "") {
-  return Wu.test(String(e || "").trim());
+function Ja(e = "") {
+  return td.test(String(e || "").trim());
 }
-function zu(e = "") {
+function nd(e = "") {
   const t = String(e || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12);
   return `send_${Date.now()}_${Math.random().toString(36).slice(2, 10)}_${t || "mail"}`;
 }
-function Ju(e = []) {
-  const t = [], n = [], r = [], o = [], i = [];
-  for (const u of Array.isArray(e) ? e : [])
-    if (u)
-      switch (u.status) {
+function ad(e = []) {
+  const t = [], r = [], n = [], o = [], i = [];
+  for (const l of Array.isArray(e) ? e : [])
+    if (l)
+      switch (l.status) {
         case ye.SENDING:
-          n.push(u);
+          r.push(l);
           break;
         case ye.SENT:
-          r.push(u);
+          n.push(l);
           break;
         case ye.FAILED:
-          o.push(u);
+          o.push(l);
           break;
         case ye.UNCERTAIN:
-          i.push(u);
+          i.push(l);
           break;
         default:
-          t.push(u);
+          t.push(l);
           break;
       }
-  return { pending: t, sending: n, sent: r, failed: o, uncertain: i };
+  return { pending: t, sending: r, sent: n, failed: o, uncertain: i };
 }
-function Xu(e) {
-  var n, r, o, i, u;
+function od(e) {
+  var r, n, o, i, l;
   if ((e == null ? void 0 : e.ok) === !0)
-    return ((n = e.data) == null ? void 0 : n.sent) === !0 && ((r = e.data) != null && r.messageId) ? {
+    return ((r = e.data) == null ? void 0 : r.sent) === !0 && ((n = e.data) != null && n.messageId) ? {
       status: ye.SENT,
       messageId: String(e.data.messageId),
       attachedResume: !!((o = e.data) != null && o.attachedResume),
       fileName: ((i = e.data) == null ? void 0 : i.fileName) || null,
-      sentAt: ((u = e.data) == null ? void 0 : u.sentAt) || (/* @__PURE__ */ new Date()).toISOString(),
+      sentAt: ((l = e.data) == null ? void 0 : l.sentAt) || (/* @__PURE__ */ new Date()).toISOString(),
       error: "",
       errorCode: ""
     } : {
@@ -7785,49 +7887,49 @@ function Xu(e) {
     errorCode: t
   };
 }
-async function Qu({
+async function id({
   queue: e = [],
   targetIds: t = [],
-  sentKeyHistory: n = [],
-  sendOne: r,
-  delayMs: o = Ri,
+  sentKeyHistory: r = [],
+  sendOne: n,
+  delayMs: o = Gi,
   sleep: i = (s) => new Promise((p) => setTimeout(p, s)),
-  onProgress: u = () => {
+  onProgress: l = () => {
   },
   onItemUpdate: f = () => {
   }
 } = {}) {
-  const s = new Set(Array.isArray(n) ? n : []), p = new Set(Array.isArray(t) ? t : []);
+  const s = new Set(Array.isArray(r) ? r : []), p = new Set(Array.isArray(t) ? t : []);
   let a = (Array.isArray(e) ? e : []).map((I) => ({ ...I }));
   const c = a.filter(
     (I) => p.has(I.id) && I.status !== ye.SENT && !s.has(I.idempotencyKey)
-  ), l = [], d = [];
-  let b = !1, m = "", h = !1, A = "", k = !1, N = "", _ = 0;
-  const S = (I, C) => {
-    a = a.map((v) => v.id === I ? { ...v, ...C } : v), f(a, I, C);
+  ), u = [], d = [];
+  let b = !1, m = "", h = !1, A = "", O = !1, N = "", _ = 0;
+  const S = (I, k) => {
+    a = a.map((v) => v.id === I ? { ...v, ...k } : v), f(a, I, k);
   };
   for (let I = 0; I < c.length; I += 1) {
-    const C = c[I], v = String(C.recipientEmail || "").trim().toLowerCase();
-    u({
+    const k = c[I], v = String(k.recipientEmail || "").trim().toLowerCase();
+    l({
       current: I + 1,
       total: c.length,
       email: v,
-      id: C.id
-    }), I > 0 && o > 0 && await i(o), S(C.id, {
+      id: k.id
+    }), I > 0 && o > 0 && await i(o), S(k.id, {
       status: ye.SENDING,
       error: "",
       errorCode: ""
     }), _ += 1;
     let L;
     try {
-      L = await r({
-        ...C,
+      L = await n({
+        ...k,
         recipientEmail: v,
-        subject: String(C.subject || "").trim(),
-        body: String(C.body || "").trim()
+        subject: String(k.subject || "").trim(),
+        body: String(k.body || "").trim()
       });
     } catch {
-      S(C.id, {
+      S(k.id, {
         status: ye.UNCERTAIN,
         error: "Network interrupted. Check your Sent folder before retrying.",
         errorCode: "NETWORK_ERROR"
@@ -7835,30 +7937,30 @@ async function Qu({
       continue;
     }
     if (!(L != null && L.ok) && (L == null ? void 0 : L.status) === 401) {
-      S(C.id, {
+      S(k.id, {
         status: ye.FAILED,
         error: L.error || "Session expired. Please sign in again.",
         errorCode: "SESSION_EXPIRED"
       }), b = !0, m = L.error || "Session expired. Please sign in again.";
       break;
     }
-    const g = Xu(L);
+    const g = od(L);
     if (g.status === ye.SENT) {
-      s.add(C.idempotencyKey), l.push(C.id), d.push(C.idempotencyKey), S(C.id, g);
+      s.add(k.idempotencyKey), u.push(k.id), d.push(k.idempotencyKey), S(k.id, g);
       continue;
     }
-    if (S(C.id, g), g.errorCode === "GMAIL_AUTH_FAILED" || g.errorCode === "GMAIL_TOKEN_EXPIRED" || g.errorCode === "MISSING_GMAIL_SEND_SCOPE" || L != null && L.needsReauth) {
+    if (S(k.id, g), g.errorCode === "GMAIL_AUTH_FAILED" || g.errorCode === "GMAIL_TOKEN_EXPIRED" || g.errorCode === "MISSING_GMAIL_SEND_SCOPE" || L != null && L.needsReauth) {
       h = !0, A = g.error;
       break;
     }
     if (g.errorCode === "GMAIL_RATE_LIMITED") {
-      k = !0, N = g.error;
+      O = !0, N = g.error;
       break;
     }
   }
   return {
     queue: a,
-    newlySentIds: l,
+    newlySentIds: u,
     newlySentKeys: d,
     targetedCount: c.length,
     attemptedCount: _,
@@ -7866,17 +7968,17 @@ async function Qu({
     unauthorizedError: m,
     gmailAuthFailed: h,
     gmailAuthError: A,
-    rateLimited: k,
+    rateLimited: O,
     rateLimitError: N
   };
 }
-function Di(e = "") {
+function ji(e = "") {
   const t = String(e || "").trim();
-  return t ? `${Ya}:${t}` : Ya;
+  return t ? `${za}:${t}` : za;
 }
-function Zu(e, { preserveSending: t = !1 } = {}) {
+function sd(e, { preserveSending: t = !1 } = {}) {
   if (!e || typeof e != "object" || !e.id) return null;
-  const n = String(e.status || ye.PENDING), r = n === ye.SENDING && !t ? ye.UNCERTAIN : Object.values(ye).includes(n) ? n : ye.PENDING, o = r === ye.SENT && !e.messageId ? ye.UNCERTAIN : r;
+  const r = String(e.status || ye.PENDING), n = r === ye.SENDING && !t ? ye.UNCERTAIN : Object.values(ye).includes(r) ? r : ye.PENDING, o = n === ye.SENT && !e.messageId ? ye.UNCERTAIN : n;
   return {
     id: String(e.id).slice(0, 120),
     recipientEmail: String(e.recipientEmail || "").slice(0, 254),
@@ -7886,8 +7988,8 @@ function Zu(e, { preserveSending: t = !1 } = {}) {
     body: String(e.body || "").slice(0, 12e3),
     attachResume: !!e.attachResume,
     status: o,
-    idempotencyKey: typeof e.idempotencyKey == "string" && e.idempotencyKey.trim() ? e.idempotencyKey.trim().slice(0, 160) : zu(e.recipientEmail),
-    error: n === ye.SENDING && !t ? "Interrupted while sending. Check your Sent folder before retrying." : String(e.error || "").slice(0, 500),
+    idempotencyKey: typeof e.idempotencyKey == "string" && e.idempotencyKey.trim() ? e.idempotencyKey.trim().slice(0, 160) : nd(e.recipientEmail),
+    error: r === ye.SENDING && !t ? "Interrupted while sending. Check your Sent folder before retrying." : String(e.error || "").slice(0, 500),
     errorCode: String(e.errorCode || "").slice(0, 80),
     messageId: e.messageId ? String(e.messageId).slice(0, 160) : null,
     attachedResume: !!e.attachedResume,
@@ -7896,135 +7998,135 @@ function Zu(e, { preserveSending: t = !1 } = {}) {
     warnings: Array.isArray(e.warnings) ? e.warnings.map((i) => String(i || "").slice(0, 240)).filter(Boolean).slice(0, 2) : []
   };
 }
-function vi(e = {}, t = {}) {
-  const n = e && typeof e == "object" ? e : {}, r = Array.isArray(n.emailInputs) && n.emailInputs.length > 0 ? n.emailInputs.slice(0, mr).map((s) => String(s || "")) : [""], o = Array.isArray(n.queue) ? n.queue.map((s) => Zu(s, t)).filter(Boolean).slice(0, Hu) : [], i = Array.isArray(n.sentKeyHistory) ? Array.from(
+function Bi(e = {}, t = {}) {
+  const r = e && typeof e == "object" ? e : {}, n = Array.isArray(r.emailInputs) && r.emailInputs.length > 0 ? r.emailInputs.slice(0, gn).map((s) => String(s || "")) : [""], o = Array.isArray(r.queue) ? r.queue.map((s) => sd(s, t)).filter(Boolean).slice(0, rd) : [], i = Array.isArray(r.sentKeyHistory) ? Array.from(
     new Set(
-      n.sentKeyHistory.filter((s) => typeof s == "string" && s.trim().length > 0).map((s) => s.trim().slice(0, 160))
+      r.sentKeyHistory.filter((s) => typeof s == "string" && s.trim().length > 0).map((s) => s.trim().slice(0, 160))
     )
-  ).slice(-100) : [], u = Number.isInteger(n.batchSentCount) && n.batchSentCount >= 0 ? n.batchSentCount : 0, f = n.lastBatchSuccess && typeof n.lastBatchSuccess == "object" && Number.isInteger(n.lastBatchSuccess.count) && n.lastBatchSuccess.count > 0 ? {
-    count: n.lastBatchSuccess.count,
-    sentAt: Number(n.lastBatchSuccess.sentAt) || Date.now()
+  ).slice(-250) : [], l = Number.isInteger(r.batchSentCount) && r.batchSentCount >= 0 ? r.batchSentCount : 0, f = r.lastBatchSuccess && typeof r.lastBatchSuccess == "object" && Number.isInteger(r.lastBatchSuccess.count) && r.lastBatchSuccess.count > 0 ? {
+    count: r.lastBatchSuccess.count,
+    sentAt: Number(r.lastBatchSuccess.sentAt) || Date.now()
   } : null;
   return {
-    emailInputs: r,
-    jobData: String(n.jobData || ""),
-    extraNotes: String(n.extraNotes || ""),
-    selectedDetectedEmails: Array.isArray(n.selectedDetectedEmails) ? n.selectedDetectedEmails.map((s) => String(s || "").trim().toLowerCase()).filter(Va).slice(0, mr) : [],
-    serverDetectedEmails: Array.isArray(n.serverDetectedEmails) ? n.serverDetectedEmails.map((s) => String(s || "").trim().toLowerCase()).filter(Va).slice(0, mr) : [],
-    defaultAttachResume: n.defaultAttachResume !== void 0 ? !!n.defaultAttachResume : void 0,
+    emailInputs: n,
+    jobData: String(r.jobData || ""),
+    extraNotes: String(r.extraNotes || ""),
+    selectedDetectedEmails: Array.isArray(r.selectedDetectedEmails) ? r.selectedDetectedEmails.map((s) => String(s || "").trim().toLowerCase()).filter(Ja).slice(0, gn) : [],
+    serverDetectedEmails: Array.isArray(r.serverDetectedEmails) ? r.serverDetectedEmails.map((s) => String(s || "").trim().toLowerCase()).filter(Ja).slice(0, gn) : [],
+    defaultAttachResume: r.defaultAttachResume !== void 0 ? !!r.defaultAttachResume : void 0,
     queue: o,
-    batchSentCount: u,
+    batchSentCount: l,
     sentKeyHistory: i,
     lastBatchSuccess: f,
     updatedAt: Date.now()
   };
 }
-function Mi() {
+function $i() {
   return typeof chrome > "u" || !chrome.storage ? null : chrome.storage.local && typeof chrome.storage.local.get == "function" ? chrome.storage.local : chrome.storage.session && typeof chrome.storage.session.get == "function" ? chrome.storage.session : null;
 }
-async function Ka(e = "", t = Mi(), n = {}) {
+async function Xa(e = "", t = $i(), r = {}) {
   if (!t || typeof t.get != "function") return null;
-  const r = Di(e);
+  const n = ji(e);
   try {
-    const o = await t.get(r);
-    return !o || !o[r] ? null : vi(o[r], n);
+    const o = await t.get(n);
+    return !o || !o[n] ? null : Bi(o[n], r);
   } catch {
     return null;
   }
 }
-async function ed(e = "", t = {}, n = Mi()) {
-  if (!n || typeof n.set != "function") return !1;
-  const r = Di(e);
+async function cd(e = "", t = {}, r = $i()) {
+  if (!r || typeof r.set != "function") return !1;
+  const n = ji(e);
   try {
-    return await n.set({ [r]: vi(t) }), !0;
+    return await r.set({ [n]: Bi(t) }), !0;
   } catch {
     return !1;
   }
 }
-const Mr = "autofy_fill_sessions_v1", td = 720 * 60 * 1e3, nd = 12, Fi = 12, rd = 650, At = /* @__PURE__ */ new Set(), st = /* @__PURE__ */ new Set();
-let xi = {};
-function Ye(e) {
+const xn = "autofy_fill_sessions_v1", ld = 720 * 60 * 1e3, ud = 12, Yi = 12, dd = 650, wt = /* @__PURE__ */ new Set(), st = /* @__PURE__ */ new Set();
+let Vi = {};
+function Ve(e) {
   return e || (typeof globalThis.chrome < "u" ? globalThis.chrome : void 0);
 }
-function ad(e) {
+function fd(e) {
   return `fs_${e}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
-function Fr(e = {}, t = Date.now()) {
-  const n = Object.entries(e || {}).filter(([, o]) => {
+function Gn(e = {}, t = Date.now()) {
+  const r = Object.entries(e || {}).filter(([, o]) => {
     if (!o || typeof o != "object" || !Number.isInteger(o.tabId)) return !1;
     const i = Number(o.updatedAtMs || Date.parse(o.updatedAt || ""));
-    return Number.isNaN(i) ? !1 : t - i <= td;
+    return Number.isNaN(i) ? !1 : t - i <= ld;
   });
-  n.sort(
+  r.sort(
     (o, i) => Number(i[1].updatedAtMs || Date.parse(i[1].updatedAt || 0)) - Number(o[1].updatedAtMs || Date.parse(o[1].updatedAt || 0))
   );
-  const r = {};
-  for (const [o, i] of n.slice(0, nd))
-    r[o] = i;
-  return r;
+  const n = {};
+  for (const [o, i] of r.slice(0, ud))
+    n[o] = i;
+  return n;
 }
-async function _n(e = Ye()) {
-  var n;
-  const t = (n = e == null ? void 0 : e.storage) == null ? void 0 : n.local;
+async function gr(e = Ve()) {
+  var r;
+  const t = (r = e == null ? void 0 : e.storage) == null ? void 0 : r.local;
   if (!t || typeof t.get != "function")
-    return Fr(xi);
+    return Gn(Vi);
   try {
-    const r = await t.get(Mr);
-    return Fr((r == null ? void 0 : r[Mr]) || {});
+    const n = await t.get(xn);
+    return Gn((n == null ? void 0 : n[xn]) || {});
   } catch {
     return {};
   }
 }
-async function ea(e, t = Ye()) {
+async function ra(e, t = Ve()) {
   var o;
-  const n = Fr(e);
-  xi = n;
-  const r = (o = t == null ? void 0 : t.storage) == null ? void 0 : o.local;
-  if (r && typeof r.set == "function")
+  const r = Gn(e);
+  Vi = r;
+  const n = (o = t == null ? void 0 : t.storage) == null ? void 0 : o.local;
+  if (n && typeof n.set == "function")
     try {
-      await r.set({ [Mr]: n });
+      await n.set({ [xn]: r });
     } catch {
     }
-  return n;
+  return r;
 }
-function od(e, t = Ye()) {
-  var n;
-  if (!(!e || !((n = t == null ? void 0 : t.runtime) != null && n.sendMessage)))
+function pd(e, t = Ve()) {
+  var r;
+  if (!(!e || !((r = t == null ? void 0 : t.runtime) != null && r.sendMessage)))
     try {
-      const r = t.runtime.sendMessage({
-        type: U.FILL_SESSION_UPDATED,
+      const n = t.runtime.sendMessage({
+        type: P.FILL_SESSION_UPDATED,
         tabId: e.tabId,
         session: e
       });
-      r && typeof r.catch == "function" && r.catch(() => {
+      n && typeof n.catch == "function" && n.catch(() => {
       });
     } catch {
     }
 }
-async function Bt(e, { expectedUrl: t = "", userId: n = "", chromeApi: r = Ye() } = {}) {
+async function Bt(e, { expectedUrl: t = "", userId: r = "", chromeApi: n = Ve() } = {}) {
   if (!Number.isInteger(e) || e <= 0) return null;
-  const i = (await _n(r))[String(e)] || null;
-  if (!i || n && i.userId && i.userId !== String(n))
+  const i = (await gr(n))[String(e)] || null;
+  if (!i || r && i.userId && i.userId !== String(r))
     return null;
   if (t) {
-    const u = Zn(t);
-    if (u && i.origin && i.origin !== u)
+    const l = Qr(t);
+    if (l && i.origin && i.origin !== l)
       return null;
   }
   return i;
 }
-async function id({ userId: e = "", chromeApi: t = Ye() } = {}) {
-  const n = await _n(t);
-  return Object.values(n).filter((r) => !e || !r.userId || r.userId === String(e)).sort((r, o) => Number(o.updatedAtMs || 0) - Number(r.updatedAtMs || 0));
+async function bd({ userId: e = "", chromeApi: t = Ve() } = {}) {
+  const r = await gr(t);
+  return Object.values(r).filter((n) => !e || !n.userId || n.userId === String(e)).sort((n, o) => Number(o.updatedAtMs || 0) - Number(n.updatedAtMs || 0));
 }
-async function ve(e, t = {}, { chromeApi: n = Ye(), nowMs: r = Date.now(), broadcast: o = !0 } = {}) {
+async function Me(e, t = {}, { chromeApi: r = Ve(), nowMs: n = Date.now(), broadcast: o = !0 } = {}) {
   if (!Number.isInteger(e) || e <= 0) return null;
-  const i = await _n(n), u = String(e), f = i[u] || null, s = t.url !== void 0 ? t.url : (f == null ? void 0 : f.url) || "", p = t.origin !== void 0 ? t.origin : Zn(s) || (f == null ? void 0 : f.origin) || null, c = !!(f != null && f.origin && p && f.origin !== p) || !f ? {
-    sessionId: ad(e),
+  const i = await gr(r), l = String(e), f = i[l] || null, s = t.url !== void 0 ? t.url : (f == null ? void 0 : f.url) || "", p = t.origin !== void 0 ? t.origin : Qr(s) || (f == null ? void 0 : f.origin) || null, c = !!(f != null && f.origin && p && f.origin !== p) || !f ? {
+    sessionId: fd(e),
     tabId: e,
     url: s,
     origin: p,
-    lifecycleState: re.READY_TO_FILL,
+    lifecycleState: ne.READY_TO_FILL,
     autoContinue: !1,
     userId: t.userId || "",
     allowAiAnswers: !1,
@@ -8043,8 +8145,8 @@ async function ve(e, t = {}, { chromeApi: n = Ye(), nowMs: r = Date.now(), broad
     docNotices: [],
     error: "",
     retryCount: 0,
-    startedAt: new Date(r).toISOString()
-  } : f, l = Array.isArray(t.processedStepFingerprints) ? Array.from(
+    startedAt: new Date(n).toISOString()
+  } : f, u = Array.isArray(t.processedStepFingerprints) ? Array.from(
     /* @__PURE__ */ new Set([
       ...Array.isArray(c.processedStepFingerprints) ? c.processedStepFingerprints : [],
       ...t.processedStepFingerprints
@@ -8052,171 +8154,171 @@ async function ve(e, t = {}, { chromeApi: n = Ye(), nowMs: r = Date.now(), broad
   ).slice(-30) : Array.isArray(c.processedStepFingerprints) ? c.processedStepFingerprints : [], d = {
     ...c,
     ...t,
-    processedStepFingerprints: l,
-    stepCount: t.stepCount !== void 0 ? Math.max(Number(c.stepCount) || 0, Number(t.stepCount) || 0, l.length) : Math.max(Number(c.stepCount) || 0, l.length),
+    processedStepFingerprints: u,
+    stepCount: t.stepCount !== void 0 ? Math.max(Number(c.stepCount) || 0, Number(t.stepCount) || 0, u.length) : Math.max(Number(c.stepCount) || 0, u.length),
     tabId: e,
     url: s,
     origin: p,
-    updatedAtMs: r,
-    updatedAt: new Date(r).toISOString()
+    updatedAtMs: n,
+    updatedAt: new Date(n).toISOString()
   };
-  return i[u] = d, await ea(i, n), o && od(d, n), d;
+  return i[l] = d, await ra(i, r), o && pd(d, r), d;
 }
-async function Gi(e, { chromeApi: t = Ye() } = {}) {
+async function Ki(e, { chromeApi: t = Ve() } = {}) {
   if (!Number.isInteger(e) || e <= 0) return;
-  st.add(e), At.delete(e);
-  const n = await _n(t);
-  Object.prototype.hasOwnProperty.call(n, String(e)) && (delete n[String(e)], await ea(n, t));
+  st.add(e), wt.delete(e);
+  const r = await gr(t);
+  Object.prototype.hasOwnProperty.call(r, String(e)) && (delete r[String(e)], await ra(r, t));
 }
-async function sd({ chromeApi: e = Ye() } = {}) {
-  const t = await _n(e), n = /* @__PURE__ */ new Set([
-    re.FILLING,
-    re.CONTINUING,
-    re.DETECTING_NEXT
+async function yd({ chromeApi: e = Ve() } = {}) {
+  const t = await gr(e), r = /* @__PURE__ */ new Set([
+    ne.FILLING,
+    ne.CONTINUING,
+    ne.DETECTING_NEXT
   ]);
-  let r = 0;
+  let n = 0;
   const o = Date.now();
   for (const i of Object.values(t))
-    n.has(i.lifecycleState) && !At.has(i.tabId) && (i.lifecycleState = i.autoContinue ? re.WAITING_TRANSITION : re.PAUSED, i.updatedAtMs = o, i.updatedAt = new Date(o).toISOString(), r += 1);
-  return r > 0 && await ea(t, e), { recovered: r };
+    r.has(i.lifecycleState) && !wt.has(i.tabId) && (i.lifecycleState = i.autoContinue ? ne.WAITING_TRANSITION : ne.PAUSED, i.updatedAtMs = o, i.updatedAt = new Date(o).toISOString(), n += 1);
+  return n > 0 && await ra(t, e), { recovered: n };
 }
-async function cd(e, { userId: t = "", chromeApi: n = Ye() } = {}) {
+async function md(e, { userId: t = "", chromeApi: r = Ve() } = {}) {
   if (!Number.isInteger(e) || e <= 0) return null;
-  const r = await Bt(e, { userId: t, chromeApi: n });
-  return t && !r || (st.add(e), await Hl(e).catch(() => {
-  }), !r) ? null : ve(
+  const n = await Bt(e, { userId: t, chromeApi: r });
+  return t && !n || (st.add(e), await eu(e).catch(() => {
+  }), !n) ? null : Me(
     e,
     {
-      lifecycleState: re.PAUSED,
+      lifecycleState: ne.PAUSED,
       autoContinue: !1
     },
-    { chromeApi: n }
+    { chromeApi: r }
   );
 }
-async function ji({
+async function qi({
   tabId: e,
   userId: t = "",
-  url: n = "",
-  jobContext: r = null,
+  url: r = "",
+  jobContext: n = null,
   jobContextId: o = null,
   allowAiAnswers: i = !1,
-  isContinuation: u = !1,
+  isContinuation: l = !1,
   profile: f = null,
   resume: s = null,
   savedMemories: p = null,
   aiAnswersOverride: a = null
 }, c = {}) {
-  var C, v, L, g, E, M, x, F, G, P, j, D, K, y, O, ce, ie, Me, Fe, tt;
-  const l = Ye(c.chromeApi);
+  var k, v, L, g, E, M, x, F, G, U, B, D, K, y, C, le, se, Fe, xe, rt;
+  const u = Ve(c.chromeApi);
   if (!Number.isInteger(e) || e <= 0)
     return { ok: !1, error: "Invalid browser tab identifier." };
-  if (At.has(e))
+  if (wt.has(e))
     return { ok: !1, busy: !0, error: "Automation is already running on this tab." };
-  At.add(e), st.delete(e);
-  const d = c.prepareFormScanOnTab || Wl, b = c.executeAutofillOnTab || oi, m = c.executeRepeatableSectionsOnTab || si, h = c.fetchProfile || ln, A = c.fetchCurrentResume || cn, k = c.fetchAnswerMemories || ho, N = c.loadPersonalLibrarySafe || ai, _ = c.getLocalSavedAnswers || Do, S = c.generateApplicationAnswers || _o, I = c.runContextResumeUpload || qo;
+  wt.add(e), st.delete(e);
+  const d = c.prepareFormScanOnTab || Zl, b = c.executeAutofillOnTab || di, m = c.executeRepeatableSectionsOnTab || pi, h = c.fetchProfile || cr, A = c.fetchCurrentResume || sr, O = c.fetchAnswerMemories || Io, N = c.loadPersonalLibrarySafe || ui, _ = c.getLocalSavedAnswers || jo, S = c.generateApplicationAnswers || Eo, I = c.runContextResumeUpload || Qo;
   try {
-    const z = await Bt(e, { chromeApi: l }), Ie = n || (z == null ? void 0 : z.url) || "", J = t || (z == null ? void 0 : z.userId) || "", Ne = i !== void 0 ? !!i : !!(z != null && z.allowAiAnswers), Q = r || (z == null ? void 0 : z.jobContext) || null;
-    let le = await ve(
+    const z = await Bt(e, { chromeApi: u }), Ie = r || (z == null ? void 0 : z.url) || "", J = t || (z == null ? void 0 : z.userId) || "", Ne = i !== void 0 ? !!i : !!(z != null && z.allowAiAnswers), Q = n || (z == null ? void 0 : z.jobContext) || null;
+    let ue = await Me(
       e,
       {
         userId: J,
         url: Ie,
         allowAiAnswers: Ne,
         jobContext: Q,
-        lifecycleState: u ? re.CONTINUING : re.FILLING,
+        lifecycleState: l ? ne.CONTINUING : ne.FILLING,
         autoContinue: !0,
         error: ""
       },
-      { chromeApi: l }
+      { chromeApi: u }
     );
-    const Pe = await d(e);
-    if (!(Pe != null && Pe.ok) || !((C = Pe.result) != null && C.ok))
-      return le = await ve(
+    const Re = await d(e);
+    if (!(Re != null && Re.ok) || !((k = Re.result) != null && k.ok))
+      return ue = await Me(
         e,
         {
-          lifecycleState: re.FAILED,
+          lifecycleState: ne.FAILED,
           autoContinue: !1,
-          error: (Pe == null ? void 0 : Pe.error) || "Could not scan this application tab."
+          error: (Re == null ? void 0 : Re.error) || "Could not scan this application tab."
         },
-        { chromeApi: l }
-      ), { ok: !1, session: le, error: le.error };
-    const q = Pe.result, Ve = ((v = q == null ? void 0 : q.stepInfo) == null ? void 0 : v.stepFingerprint) || null;
+        { chromeApi: u }
+      ), { ok: !1, session: ue, error: ue.error };
+    const q = Re.result, Ke = ((v = q == null ? void 0 : q.stepInfo) == null ? void 0 : v.stepFingerprint) || null;
     if (st.has(e))
-      return le = await ve(
+      return ue = await Me(
         e,
         {
           detection: q,
           fieldsCount: ((L = q == null ? void 0 : q.fields) == null ? void 0 : L.length) || 0,
-          currentStepKey: Ve,
-          lifecycleState: re.PAUSED,
+          currentStepKey: Ke,
+          lifecycleState: ne.PAUSED,
           autoContinue: !1
         },
-        { chromeApi: l }
-      ), { ok: !0, session: le, stoppedEarly: !0 };
+        { chromeApi: u }
+      ), { ok: !0, session: ue, stoppedEarly: !0 };
     if ((g = q == null ? void 0 : q.stepInfo) != null && g.captchaDetected)
-      return le = await ve(
+      return ue = await Me(
         e,
         {
           detection: q,
           fieldsCount: ((E = q == null ? void 0 : q.fields) == null ? void 0 : E.length) || 0,
-          currentStepKey: Ve,
-          lifecycleState: re.WAITING_USER_INPUT,
+          currentStepKey: Ke,
+          lifecycleState: ne.WAITING_USER_INPUT,
           autoContinue: !0,
           error: ""
         },
-        { chromeApi: l }
-      ), { ok: !0, session: le, pausedForCaptcha: !0 };
+        { chromeApi: u }
+      ), { ok: !0, session: ue, pausedForCaptcha: !0 };
     if (!((M = q == null ? void 0 : q.fields) != null && M.length))
-      return le = await ve(
+      return ue = await Me(
         e,
         {
           detection: q,
           fieldsCount: 0,
-          currentStepKey: Ve,
-          lifecycleState: re.WAITING_TRANSITION,
-          autoContinue: !!u
+          currentStepKey: Ke,
+          lifecycleState: ne.WAITING_TRANSITION,
+          autoContinue: !!l
         },
-        { chromeApi: l }
-      ), { ok: !0, session: le, noFields: !0 };
-    let ue = f, Oe = s, Nt = p, Ot = null;
+        { chromeApi: u }
+      ), { ok: !0, session: ue, noFields: !0 };
+    let de = f, Oe = s, Ot = p, Ct = null;
     const nt = [];
     nt.push(
       Promise.resolve().then(() => N({ userId: J })).then((H) => {
-        Ot = H || null;
+        Ct = H || null;
       }).catch(() => {
-        Ot = null;
+        Ct = null;
       })
-    ), ue || nt.push(
+    ), de || nt.push(
       h().then((H) => {
-        var de;
-        H != null && H.ok && (ue = ((de = H.data) == null ? void 0 : de.profile) || null);
+        var fe;
+        H != null && H.ok && (de = ((fe = H.data) == null ? void 0 : fe.profile) || null);
       })
     ), Oe || nt.push(
       A().then((H) => {
-        var de;
-        H != null && H.ok && (Oe = ((de = H.data) == null ? void 0 : de.resume) || null);
+        var fe;
+        H != null && H.ok && (Oe = ((fe = H.data) == null ? void 0 : fe.resume) || null);
       })
-    ), Nt || nt.push(
+    ), Ot || nt.push(
       Promise.all([
-        J ? _(J, { chromeApi: l }) : Promise.resolve([]),
-        k(100)
-      ]).then(([H, de]) => {
+        J ? _(J, { chromeApi: u }) : Promise.resolve([]),
+        O(100)
+      ]).then(([H, fe]) => {
         var Jt;
-        Nt = [...de != null && de.ok && Array.isArray((Jt = de.data) == null ? void 0 : Jt.items) ? de.data.items : [], ...H];
+        Ot = [...fe != null && fe.ok && Array.isArray((Jt = fe.data) == null ? void 0 : Jt.items) ? fe.data.items : [], ...H];
       })
     ), await Promise.all(nt);
-    const Yt = !!Oe, hn = (Oe == null ? void 0 : Oe.resumeVersion) || (Oe == null ? void 0 : Oe.updatedAt) || null, Vt = (((x = ue == null ? void 0 : ue.education) == null ? void 0 : x.length) || 0) > 0 || (((F = ue == null ? void 0 : ue.experience) == null ? void 0 : F.length) || 0) + (((G = ue == null ? void 0 : ue.internships) == null ? void 0 : G.length) || 0) > 0 || (((P = ue == null ? void 0 : ue.projects) == null ? void 0 : P.length) || 0) > 0 || (((j = ue == null ? void 0 : ue.certifications) == null ? void 0 : j.length) || 0) > 0;
-    let ft = $o({
+    const Yt = !!Oe, _r = (Oe == null ? void 0 : Oe.resumeVersion) || (Oe == null ? void 0 : Oe.updatedAt) || null, Vt = (((x = de == null ? void 0 : de.education) == null ? void 0 : x.length) || 0) > 0 || (((F = de == null ? void 0 : de.experience) == null ? void 0 : F.length) || 0) + (((G = de == null ? void 0 : de.internships) == null ? void 0 : G.length) || 0) > 0 || (((U = de == null ? void 0 : de.projects) == null ? void 0 : U.length) || 0) > 0 || (((B = de == null ? void 0 : de.certifications) == null ? void 0 : B.length) || 0) > 0;
+    let ft = Ho({
       fields: q.fields || [],
-      profile: ue,
-      answerMemories: Nt || [],
-      personalLibrary: Ot,
+      profile: de,
+      answerMemories: Ot || [],
+      personalLibrary: Ct,
       jobContext: Q || {},
       hasUploadedResume: Yt,
       deferRepeatableSections: Vt
-    }), ze = Array.isArray(a) ? a : [];
-    const Kt = Ho(ft);
-    if (Ne && Kt.length > 0 && ze.length === 0)
+    }), Je = Array.isArray(a) ? a : [];
+    const Kt = ei(ft);
+    if (Ne && Kt.length > 0 && Je.length === 0)
       try {
         const H = await S({
           questions: Kt,
@@ -8227,156 +8329,156 @@ async function ji({
             jobDescription: (Q == null ? void 0 : Q.jobDescription) || ""
           }
         });
-        H != null && H.ok && Array.isArray((D = H.data) == null ? void 0 : D.answers) && (ze = H.data.answers);
+        H != null && H.ok && Array.isArray((D = H.data) == null ? void 0 : D.answers) && (Je = H.data.answers);
       } catch {
       }
-    ze.length > 0 && (ft = zo(ft, ze));
-    const Sn = Xo(ft, {
+    Je.length > 0 && (ft = ti(ft, Je));
+    const hr = ni(ft, {
       allowAiAnswers: Ne
     });
-    le = await ve(
+    ue = await Me(
       e,
       {
         detection: q,
         fieldsCount: q.fields.length,
-        currentStepKey: Ve,
-        resumeVersion: hn,
+        currentStepKey: Ke,
+        resumeVersion: _r,
         resumeFileName: (Oe == null ? void 0 : Oe.originalFileName) || "",
-        aiAnswers: ze,
-        lifecycleState: re.FILLING
+        aiAnswers: Je,
+        lifecycleState: ne.FILLING
       },
-      { chromeApi: l }
+      { chromeApi: u }
     );
-    const Re = await b(e, Sn);
-    if (!(Re != null && Re.ok))
-      return le = await ve(
+    const ve = await b(e, hr);
+    if (!(ve != null && ve.ok))
+      return ue = await Me(
         e,
         {
-          lifecycleState: re.FAILED,
+          lifecycleState: ne.FAILED,
           autoContinue: !1,
-          error: (Re == null ? void 0 : Re.error) || "Autofill execution failed.",
-          retryCount: (Number(le.retryCount) || 0) + 1
+          error: (ve == null ? void 0 : ve.error) || "Autofill execution failed.",
+          retryCount: (Number(ue.retryCount) || 0) + 1
         },
-        { chromeApi: l }
-      ), { ok: !1, session: le, error: le.error };
-    const Ct = Array.isArray(Re.results) ? Re.results : [];
-    let Se = Re.summary ? { ...Re.summary } : null;
-    const kt = [], qt = Ko(q.fields || []);
+        { chromeApi: u }
+      ), { ok: !1, session: ue, error: ue.error };
+    const kt = Array.isArray(ve.results) ? ve.results : [];
+    let Se = ve.summary ? { ...ve.summary } : null;
+    const Lt = [], qt = Xo(q.fields || []);
     if (!(Se != null && Se.stoppedEarly) && !st.has(e) && qt.resumeUploadFields.length > 0 && Yt) {
-      const H = o || Yo({
+      const H = o || zo({
         url: Ie || ((K = q == null ? void 0 : q.stepInfo) == null ? void 0 : K.sanitizedUrl) || "",
         jobTitle: (Q == null ? void 0 : Q.jobTitle) || (q == null ? void 0 : q.jobTitle) || "",
         companyName: (Q == null ? void 0 : Q.companyName) || (q == null ? void 0 : q.companyName) || "",
         tabId: e
-      }), de = await I({
+      }), fe = await I({
         userId: J,
         jobContextId: H,
         originalResume: Oe,
         targetTabId: e,
         resumeUploadFields: qt.resumeUploadFields,
-        downloadOriginal: mo,
-        downloadJobSpecific: go,
-        uploadFile: ii
+        downloadOriginal: Ao,
+        downloadJobSpecific: wo,
+        uploadFile: fi
       }).catch(() => null);
-      de != null && de.attempted && (de.verified ? kt.push(`Resume attached (${de.fileName}).`) : de.manualFallback && kt.push(`Resume needs manual upload (${de.fileName}).`));
+      fe != null && fe.attempted && (fe.verified ? Lt.push(`Resume attached (${fe.fileName}).`) : fe.manualFallback && Lt.push(`Resume needs manual upload (${fe.fileName}).`));
     }
-    let Lt = null;
+    let Pt = null;
     if (!(Se != null && Se.stoppedEarly) && !st.has(e) && Vt) {
-      const H = await m(e, ue).catch(() => null);
-      H != null && H.ok && ((y = H.sections) == null ? void 0 : y.length) > 0 && (Lt = H, Se = {
+      const H = await m(e, de).catch(() => null);
+      H != null && H.ok && ((y = H.sections) == null ? void 0 : y.length) > 0 && (Pt = H, Se = {
         ...Se,
-        stoppedEarly: !!(Se != null && Se.stoppedEarly || (O = H.summary) != null && O.stoppedEarly),
-        repeatableEntriesAdded: Number(((ce = H.summary) == null ? void 0 : ce.entriesAdded) || 0),
-        repeatableEntriesFilled: Number(((ie = H.summary) == null ? void 0 : ie.entriesFilled) || 0),
-        repeatableEntriesFailed: Number(((Me = H.summary) == null ? void 0 : Me.entriesFailed) || 0)
+        stoppedEarly: !!(Se != null && Se.stoppedEarly || (C = H.summary) != null && C.stoppedEarly),
+        repeatableEntriesAdded: Number(((le = H.summary) == null ? void 0 : le.entriesAdded) || 0),
+        repeatableEntriesFilled: Number(((se = H.summary) == null ? void 0 : se.entriesFilled) || 0),
+        repeatableEntriesFailed: Number(((Fe = H.summary) == null ? void 0 : Fe.entriesFailed) || 0)
       });
     }
     const Wt = Array.from(
-      /* @__PURE__ */ new Set([...le.processedStepFingerprints || [], ...Ve ? [Ve] : []])
-    ).slice(-30), Ht = Wt.length, Tn = !!(Se != null && Se.stoppedEarly || st.has(e)), An = !!((Fe = q == null ? void 0 : q.stepInfo) != null && Fe.hasSubmitControl) && !((tt = q == null ? void 0 : q.stepInfo) != null && tt.hasNextControl), zt = Ct.some(
+      /* @__PURE__ */ new Set([...ue.processedStepFingerprints || [], ...Ke ? [Ke] : []])
+    ).slice(-30), Ht = Wt.length, Sr = !!(Se != null && Se.stoppedEarly || st.has(e)), Tr = !!((xe = q == null ? void 0 : q.stepInfo) != null && xe.hasSubmitControl) && !((rt = q == null ? void 0 : q.stepInfo) != null && rt.hasNextControl), zt = kt.some(
       (H) => (H == null ? void 0 : H.outcome) === "failed_verification" || (H == null ? void 0 : H.outcome) === "manual_action_required"
     );
-    let rt = re.WAITING_TRANSITION, at = !0;
-    return Tn ? (rt = re.PAUSED, at = !1) : An ? (rt = zt ? re.WAITING_USER_INPUT : re.COMPLETED, at = !1) : zt ? (rt = re.WAITING_USER_INPUT, at = !0) : Ht >= Fi && (rt = re.WAITING_USER_INPUT, at = !1), le = await ve(
+    let at = ne.WAITING_TRANSITION, ot = !0;
+    return Sr ? (at = ne.PAUSED, ot = !1) : Tr ? (at = zt ? ne.WAITING_USER_INPUT : ne.COMPLETED, ot = !1) : zt ? (at = ne.WAITING_USER_INPUT, ot = !0) : Ht >= Yi && (at = ne.WAITING_USER_INPUT, ot = !1), ue = await Me(
       e,
       {
         detection: q,
         fieldsCount: q.fields.length,
-        currentStepKey: Ve,
+        currentStepKey: Ke,
         processedStepFingerprints: Wt,
         stepCount: Ht,
-        fillResults: Ct,
-        aiAnswers: ze,
+        fillResults: kt,
+        aiAnswers: Je,
         lastSummary: Se,
-        repeatableSummary: Lt,
-        docNotices: kt,
-        lifecycleState: rt,
-        autoContinue: at,
+        repeatableSummary: Pt,
+        docNotices: Lt,
+        lifecycleState: at,
+        autoContinue: ot,
         error: ""
       },
-      { chromeApi: l }
-    ), { ok: !0, session: le, results: Ct, summary: Se, repeatableSummary: Lt };
+      { chromeApi: u }
+    ), { ok: !0, session: ue, results: kt, summary: Se, repeatableSummary: Pt };
   } catch (z) {
     const Ie = String((z == null ? void 0 : z.message) || "Unexpected error during autofill.");
-    return { ok: !1, session: await ve(
+    return { ok: !1, session: await Me(
       e,
       {
-        lifecycleState: re.FAILED,
+        lifecycleState: ne.FAILED,
         autoContinue: !1,
         error: Ie
       },
-      { chromeApi: l }
+      { chromeApi: u }
     ), error: Ie };
   } finally {
-    At.delete(e), st.delete(e);
+    wt.delete(e), st.delete(e);
   }
 }
-async function Bi({ tabId: e, url: t = "", detection: n = null }, r = {}) {
-  var c, l, d;
-  const o = Ye(r.chromeApi);
-  if (!Number.isInteger(e) || e <= 0 || At.has(e))
+async function Wi({ tabId: e, url: t = "", detection: r = null }, n = {}) {
+  var c, u, d;
+  const o = Ve(n.chromeApi);
+  if (!Number.isInteger(e) || e <= 0 || wt.has(e))
     return { continued: !1, reason: "locked_or_invalid" };
   const i = await Bt(e, { expectedUrl: t, chromeApi: o });
   if (!i || !i.autoContinue)
     return { continued: !1, reason: "no_active_session" };
   if (!(/* @__PURE__ */ new Set([
-    re.WAITING_TRANSITION,
-    re.WAITING_USER_INPUT
+    ne.WAITING_TRANSITION,
+    ne.WAITING_USER_INPUT
   ])).has(i.lifecycleState))
     return { continued: !1, reason: "state_not_continuable" };
-  const f = ((c = n == null ? void 0 : n.stepInfo) == null ? void 0 : c.stepFingerprint) || "";
+  const f = ((c = r == null ? void 0 : r.stepInfo) == null ? void 0 : c.stepFingerprint) || "";
   if (!f)
     return { continued: !1, reason: "missing_fingerprint" };
   if ((i.processedStepFingerprints || []).includes(f))
     return { continued: !1, reason: "already_processed_step" };
-  if ((i.stepCount || 0) >= Fi)
+  if ((i.stepCount || 0) >= Yi)
     return { continued: !1, reason: "max_steps_reached" };
-  if ((l = n == null ? void 0 : n.stepInfo) != null && l.captchaDetected)
-    return await ve(
+  if ((u = r == null ? void 0 : r.stepInfo) != null && u.captchaDetected)
+    return await Me(
       e,
       {
-        detection: n,
+        detection: r,
         currentStepKey: f,
-        lifecycleState: re.WAITING_USER_INPUT
+        lifecycleState: ne.WAITING_USER_INPUT
       },
       { chromeApi: o }
     ), { continued: !1, reason: "captcha_detected" };
-  if (!((d = n == null ? void 0 : n.fields) != null && d.length))
+  if (!((d = r == null ? void 0 : r.fields) != null && d.length))
     return { continued: !1, reason: "no_fields_yet" };
-  await ve(
+  await Me(
     e,
     {
-      lifecycleState: re.DETECTING_NEXT,
+      lifecycleState: ne.DETECTING_NEXT,
       currentStepKey: f,
-      detection: n,
+      detection: r,
       url: t || i.url
     },
     { chromeApi: o }
-  ), await (r.waitFn || ((b) => new Promise((m) => setTimeout(m, b))))(rd);
+  ), await (n.waitFn || ((b) => new Promise((m) => setTimeout(m, b))))(dd);
   const p = await Bt(e, { expectedUrl: t, chromeApi: o });
-  if (!p || !p.autoContinue || At.has(e))
+  if (!p || !p.autoContinue || wt.has(e))
     return { continued: !1, reason: "cancelled_during_wait" };
-  const a = await ji(
+  const a = await qi(
     {
       tabId: e,
       userId: p.userId,
@@ -8385,139 +8487,139 @@ async function Bi({ tabId: e, url: t = "", detection: n = null }, r = {}) {
       allowAiAnswers: p.allowAiAnswers,
       isContinuation: !0
     },
-    r
+    n
   );
   return { continued: !!(a != null && a.ok), result: a };
 }
-async function ta({ taskId: e, kind: t = "cta_retry", targetTabId: n = null } = {}) {
-  var c, l, d, b, m, h, A, k, N, _, S, I, C, v, L;
-  if (!e || iu(e)) return;
-  const r = await He(e).catch(() => null);
-  if (!r || r.workflow !== _e.AUTO_APPLY || r.status === R.STOPPED || r.status === R.PAUSED || r.status === R.SUBMITTED || r.status === R.COMPLETED || r.status === R.FAILED) {
+async function na({ taskId: e, kind: t = "cta_retry", targetTabId: r = null } = {}) {
+  var c, u, d, b, m, h, A, O, N, _, S, I, k, v, L;
+  if (!e || fu(e)) return;
+  const n = await ze(e).catch(() => null);
+  if (!n || n.workflow !== _e.AUTO_APPLY || n.status === R.STOPPED || n.status === R.PAUSED || n.status === R.SUBMITTED || n.status === R.COMPLETED || n.status === R.FAILED) {
     await Ee(e).catch(() => {
     });
-    const g = Number.isInteger(n) ? n : r == null ? void 0 : r.tabId;
-    Number.isInteger(g) && g > 0 && chrome.tabs.sendMessage(g, { type: U.AGENT_STOP_CTA_WATCH }).catch(() => {
+    const g = Number.isInteger(r) ? r : n == null ? void 0 : n.tabId;
+    Number.isInteger(g) && g > 0 && chrome.tabs.sendMessage(g, { type: P.AGENT_STOP_CTA_WATCH }).catch(() => {
     });
     return;
   }
-  const o = Number.isInteger(n) && n > 0 ? n : r.tabId;
+  const o = Number.isInteger(r) && r > 0 ? r : n.tabId;
   if (!Number.isInteger(o) || o <= 0) return;
-  const i = r.stage === T.WAITING_FOR_LOGIN || r.stage === T.WAITING_FOR_OTP || r.stage === T.WAITING_FOR_CAPTCHA, u = r.stage === T.MONITORING_PAGE || r.stage === T.SEARCHING_CTA || ((l = (c = r.recovery) == null ? void 0 : c.ctaRetry) == null ? void 0 : l.phase) === "monitoring" || ((b = (d = r.recovery) == null ? void 0 : d.ctaRetry) == null ? void 0 : b.phase) === "retrying";
+  const i = n.stage === T.WAITING_FOR_LOGIN || n.stage === T.WAITING_FOR_OTP || n.stage === T.WAITING_FOR_CAPTCHA, l = n.stage === T.MONITORING_PAGE || n.stage === T.SEARCHING_CTA || ((u = (c = n.recovery) == null ? void 0 : c.ctaRetry) == null ? void 0 : u.phase) === "monitoring" || ((b = (d = n.recovery) == null ? void 0 : d.ctaRetry) == null ? void 0 : b.phase) === "retrying";
   if (t === "blocker_watch" || i) {
-    const g = await chrome.tabs.sendMessage(o, { type: U.AGENT_INSPECT_PAGE, targetJob: r.jobContext }).catch(() => null);
+    const g = await chrome.tabs.sendMessage(o, { type: P.AGENT_INSPECT_PAGE, targetJob: n.jobContext }).catch(() => null);
     if (!(g != null && g.ok)) {
-      await Be(e, 3e4, { kind: "blocker_watch" }).catch(() => {
+      await $e(e, 3e4, { kind: "blocker_watch" }).catch(() => {
       });
       return;
     }
     if (g.captchaDetected || g.otpRequired || g.loginRequired) {
-      await Be(e, 3e4, { kind: "blocker_watch" }).catch(() => {
+      await $e(e, 3e4, { kind: "blocker_watch" }).catch(() => {
       });
       return;
     }
-  } else if (!u)
+  } else if (!l)
     return;
   const [f, s, p] = await Promise.all([
-    ln().catch(() => null),
-    cn().catch(() => null),
-    jn({ userId: r.userId }).catch(() => ({}))
-  ]), a = !!r.allowAiAnswers && Fn(p);
+    cr().catch(() => null),
+    sr().catch(() => null),
+    Gr({ userId: n.userId }).catch(() => ({}))
+  ]), a = !!n.allowAiAnswers && Mr(p);
   await Ee(e).catch(() => {
   }), Gt({
-    userId: r.userId,
-    taskId: r.taskId,
-    parentTaskId: r.parentTaskId || null,
-    mode: r.mode || se.AUTONOMOUS,
-    portalId: r.portalId || "",
-    portalName: r.portalName || "",
+    userId: n.userId,
+    taskId: n.taskId,
+    parentTaskId: n.parentTaskId || null,
+    mode: n.mode || ce.AUTONOMOUS,
+    portalId: n.portalId || "",
+    portalName: n.portalName || "",
     existingTabId: o,
     existingSession: {
-      id: r.taskId,
-      taskId: r.taskId,
-      userId: r.userId,
+      id: n.taskId,
+      taskId: n.taskId,
+      userId: n.userId,
       tabId: o,
-      childTabIds: ((m = r.recovery) == null ? void 0 : m.childTabIds) || [],
-      mode: r.mode || se.AUTONOMOUS,
-      portalId: r.portalId || "",
-      portalName: r.portalName || "",
-      job: r.jobContext || {},
-      currentUrl: ((h = r.recovery) == null ? void 0 : h.lastUrl) || ((A = r.jobContext) == null ? void 0 : A.url) || "",
-      stepCount: ((k = r.progress) == null ? void 0 : k.stepsCompleted) || 0,
-      entryHops: ((N = r.recovery) == null ? void 0 : N.entryHops) || 0,
-      filledTotal: ((_ = r.progress) == null ? void 0 : _.filledCount) || 0,
-      clickedNextFingerprints: ((S = r.recovery) == null ? void 0 : S.clickedNextFingerprints) || [],
-      actionSignatures: ((I = r.recovery) == null ? void 0 : I.actionSignatures) || [],
-      ctaRetry: ((C = r.recovery) == null ? void 0 : C.ctaRetry) || null,
+      childTabIds: ((m = n.recovery) == null ? void 0 : m.childTabIds) || [],
+      mode: n.mode || ce.AUTONOMOUS,
+      portalId: n.portalId || "",
+      portalName: n.portalName || "",
+      job: n.jobContext || {},
+      currentUrl: ((h = n.recovery) == null ? void 0 : h.lastUrl) || ((A = n.jobContext) == null ? void 0 : A.url) || "",
+      stepCount: ((O = n.progress) == null ? void 0 : O.stepsCompleted) || 0,
+      entryHops: ((N = n.recovery) == null ? void 0 : N.entryHops) || 0,
+      filledTotal: ((_ = n.progress) == null ? void 0 : _.filledCount) || 0,
+      clickedNextFingerprints: ((S = n.recovery) == null ? void 0 : S.clickedNextFingerprints) || [],
+      actionSignatures: ((I = n.recovery) == null ? void 0 : I.actionSignatures) || [],
+      ctaRetry: ((k = n.recovery) == null ? void 0 : k.ctaRetry) || null,
       completedSteps: [],
       filledValues: [],
-      aiDecisions: r.aiDecisions || [],
-      manualItems: r.manualItems || []
+      aiDecisions: n.aiDecisions || [],
+      manualItems: n.manualItems || []
     },
     profile: f != null && f.ok && ((v = f.data) == null ? void 0 : v.profile) || null,
     resume: s != null && s.ok && ((L = s.data) == null ? void 0 : L.resume) || null,
     allowAiAnswers: a,
     syncBackend: !0,
-    startFromMonitor: u && !i
+    startFromMonitor: l && !i
   }).catch(() => {
   });
 }
-var qa, Wa;
-(Wa = (qa = chrome.alarms) == null ? void 0 : qa.onAlarm) != null && Wa.addListener && chrome.alarms.onAlarm.addListener((e) => {
-  const t = Ql((e == null ? void 0 : e.name) || "");
-  t != null && t.taskId && ta({ taskId: t.taskId, kind: t.kind }).catch(() => {
+var Qa, Za;
+(Za = (Qa = chrome.alarms) == null ? void 0 : Qa.onAlarm) != null && Za.addListener && chrome.alarms.onAlarm.addListener((e) => {
+  const t = au((e == null ? void 0 : e.name) || "");
+  t != null && t.taskId && na({ taskId: t.taskId, kind: t.kind }).catch(() => {
   });
 });
-const Dn = /* @__PURE__ */ new Map();
-function na() {
-  zi(), vs(), sd().catch(() => {
-  }), du().catch(() => {
+const Rr = /* @__PURE__ */ new Map();
+function aa() {
+  ts(), Bs(), yd().catch(() => {
+  }), gu().catch(() => {
   });
 }
-async function $i(e, t) {
-  var n;
-  if (!(!Number.isInteger(e) || e <= 0 || !/^https?:\/\//i.test(t || "")) && !xl(t).skipFormScan)
+async function Hi(e, t) {
+  var r;
+  if (!(!Number.isInteger(e) || e <= 0 || !/^https?:\/\//i.test(t || "")) && !Vl(t).skipFormScan)
     try {
-      let r = "";
+      let n = "";
       try {
-        r = `${new URL(t).origin}/*`;
+        n = `${new URL(t).origin}/*`;
       } catch {
         return;
       }
-      if ((n = chrome.permissions) != null && n.contains && !await chrome.permissions.contains({ origins: [r] }))
+      if ((r = chrome.permissions) != null && r.contains && !await chrome.permissions.contains({ origins: [n] }))
         return;
-      const o = await Ze(e);
+      const o = await et(e);
       if (!(o != null && o.ok)) return;
       const i = await chrome.tabs.sendMessage(e, {
-        type: U.DETECTION_SCAN
+        type: P.DETECTION_SCAN
       });
-      i != null && i.ok && (await Vn(e, {
+      i != null && i.ok && (await Yr(e, {
         url: t,
         detection: i
       }).catch(() => {
-      }), await Bi({ tabId: e, url: t, detection: i }).catch(() => {
+      }), await Wi({ tabId: e, url: t, detection: i }).catch(() => {
       }));
     } catch {
     }
 }
-na();
+aa();
 chrome.runtime.onInstalled.addListener((e) => {
-  na(), console.info(`[${Ki}] Service worker installed (reason: ${e.reason}).`);
+  aa(), console.info(`[${Xi}] Service worker installed (reason: ${e.reason}).`);
 });
-var Ha;
-(Ha = chrome.runtime.onStartup) != null && Ha.addListener && chrome.runtime.onStartup.addListener(() => {
-  na();
+var eo;
+(eo = chrome.runtime.onStartup) != null && eo.addListener && chrome.runtime.onStartup.addListener(() => {
+  aa();
 });
-function on(e) {
+function or(e) {
   if ((e == null ? void 0 : e.id) !== chrome.runtime.id) return !1;
   if (!(e != null && e.tab)) return !0;
-  const t = chrome.runtime.getURL(""), n = String(e.url || ""), r = String(e.tab.url || n);
-  return n.startsWith(t) && r.startsWith(t);
+  const t = chrome.runtime.getURL(""), r = String(e.url || ""), n = String(e.tab.url || r);
+  return r.startsWith(t) && n.startsWith(t);
 }
-function It(e) {
+function Nt(e) {
   try {
     const t = chrome.runtime.sendMessage({
-      type: U.TAB_CONTEXT_CHANGED,
+      type: P.TAB_CONTEXT_CHANGED,
       ...e
     });
     t && typeof t.catch == "function" && t.catch(() => {
@@ -8525,29 +8627,29 @@ function It(e) {
   } catch {
   }
 }
-var za, Ja;
-(Ja = (za = chrome.tabs) == null ? void 0 : za.onActivated) != null && Ja.addListener && chrome.tabs.onActivated.addListener((e) => {
+var to, ro;
+(ro = (to = chrome.tabs) == null ? void 0 : to.onActivated) != null && ro.addListener && chrome.tabs.onActivated.addListener((e) => {
   var t;
-  Number.isInteger(e == null ? void 0 : e.tabId) && ((t = chrome.tabs) != null && t.get && chrome.tabs.get(e.tabId).then((n) => {
-    (n == null ? void 0 : n.status) === "complete" && /^https?:\/\//i.test(n.url || "") && $i(n.id, n.url).catch(() => {
+  Number.isInteger(e == null ? void 0 : e.tabId) && ((t = chrome.tabs) != null && t.get && chrome.tabs.get(e.tabId).then((r) => {
+    (r == null ? void 0 : r.status) === "complete" && /^https?:\/\//i.test(r.url || "") && Hi(r.id, r.url).catch(() => {
     });
   }).catch(() => {
-  }), It({
+  }), Nt({
     changeKind: "activated",
     tabId: e.tabId,
     windowId: e.windowId ?? null
   }));
 });
-var Xa, Qa;
-(Qa = (Xa = chrome.tabs) == null ? void 0 : Xa.onUpdated) != null && Qa.addListener && chrome.tabs.onUpdated.addListener((e, t, n) => {
+var no, ao;
+(ao = (no = chrome.tabs) == null ? void 0 : no.onUpdated) != null && ao.addListener && chrome.tabs.onUpdated.addListener((e, t, r) => {
   if (Number.isInteger(e) && (t.url || t.status === "complete")) {
-    const r = t.url || (n == null ? void 0 : n.url) || "";
-    t.url && Vn(e, { url: r }).catch(() => {
-    }), t.status === "complete" && /^https?:\/\//i.test(r) && ($i(e, r).catch(() => {
-    }), Qr(e).then((o) => {
+    const n = t.url || (r == null ? void 0 : r.url) || "";
+    t.url && Yr(e, { url: n }).catch(() => {
+    }), t.status === "complete" && /^https?:\/\//i.test(n) && (Hi(e, n).catch(() => {
+    }), ea(e).then((o) => {
       if (!(!o || o.workflow !== _e.AUTO_APPLY)) {
         if (o.status === R.WAITING && o.pauseReason === "awaiting_user_submission") {
-          Ii({
+          Pi({
             taskId: o.taskId,
             tabId: e,
             userId: o.userId
@@ -8555,7 +8657,7 @@ var Xa, Qa;
           });
           return;
         }
-        o.status === R.WAITING && (o.stage === T.WAITING_FOR_LOGIN || o.stage === T.WAITING_FOR_OTP || o.stage === T.WAITING_FOR_CAPTCHA) && ta({
+        o.status === R.WAITING && (o.stage === T.WAITING_FOR_LOGIN || o.stage === T.WAITING_FOR_OTP || o.stage === T.WAITING_FOR_CAPTCHA) && na({
           taskId: o.taskId,
           kind: "blocker_watch",
           targetTabId: e
@@ -8563,211 +8665,211 @@ var Xa, Qa;
         });
       }
     }).catch(() => {
-    })), It({
+    })), Nt({
       changeKind: t.url ? "url_changed" : "reloaded",
       tabId: e,
-      windowId: (n == null ? void 0 : n.windowId) ?? null,
-      url: r || void 0,
+      windowId: (r == null ? void 0 : r.windowId) ?? null,
+      url: n || void 0,
       status: t.status || void 0
     });
   }
 });
-var Za, eo;
-(eo = (Za = chrome.tabs) == null ? void 0 : Za.onCreated) != null && eo.addListener && chrome.tabs.onCreated.addListener((e) => {
-  Number.isInteger(e == null ? void 0 : e.id) && Number.isInteger(e == null ? void 0 : e.openerTabId) && (ac(e.id, e.openerTabId).catch(() => {
-  }), Qr(e.openerTabId).then((t) => {
-    t && t.workflow === _e.AUTO_APPLY && (t.status === R.RUNNING || t.status === R.WAITING) && pi(t.taskId, e.id).catch(() => {
+var oo, io;
+(io = (oo = chrome.tabs) == null ? void 0 : oo.onCreated) != null && io.addListener && chrome.tabs.onCreated.addListener((e) => {
+  Number.isInteger(e == null ? void 0 : e.id) && Number.isInteger(e == null ? void 0 : e.openerTabId) && (uc(e.id, e.openerTabId).catch(() => {
+  }), ea(e.openerTabId).then((t) => {
+    t && t.workflow === _e.AUTO_APPLY && (t.status === R.RUNNING || t.status === R.WAITING) && hi(t.taskId, e.id).catch(() => {
     });
   }).catch(() => {
   }));
 });
-var to, no;
-(no = (to = chrome.tabs) == null ? void 0 : to.onRemoved) != null && no.addListener && chrome.tabs.onRemoved.addListener((e) => {
-  Ws(e).catch(() => {
-  }), oc(e).catch(() => {
-  }), Gi(e).catch(() => {
-  }), Qr(e).then((t) => {
+var so, co;
+(co = (so = chrome.tabs) == null ? void 0 : so.onRemoved) != null && co.addListener && chrome.tabs.onRemoved.addListener((e) => {
+  Zs(e).catch(() => {
+  }), dc(e).catch(() => {
+  }), Ki(e).catch(() => {
+  }), ea(e).then((t) => {
     t && (t.status === R.RUNNING || t.status === R.WAITING) && (Ee(t.taskId).catch(() => {
-    }), bi(t.taskId, {
+    }), Si(t.taskId, {
       reason: "Application tab was closed. Click Open or Resume to continue this job.",
       syncBackend: !0
     }).catch(() => {
     }));
   }).catch(() => {
-  }), It({
+  }), Nt({
     changeKind: "removed",
     tabId: e
   });
 });
-var ro, ao;
-(ao = (ro = chrome.windows) == null ? void 0 : ro.onFocusChanged) != null && ao.addListener && chrome.windows.onFocusChanged.addListener((e) => {
-  !Number.isInteger(e) || e < 0 || It({
+var lo, uo;
+(uo = (lo = chrome.windows) == null ? void 0 : lo.onFocusChanged) != null && uo.addListener && chrome.windows.onFocusChanged.addListener((e) => {
+  !Number.isInteger(e) || e < 0 || Nt({
     changeKind: "activated",
     tabId: null,
     windowId: e
   });
 });
-var oo, io;
-(io = (oo = chrome.permissions) == null ? void 0 : oo.onAdded) != null && io.addListener && chrome.permissions.onAdded.addListener(() => {
-  It({
+var fo, po;
+(po = (fo = chrome.permissions) == null ? void 0 : fo.onAdded) != null && po.addListener && chrome.permissions.onAdded.addListener(() => {
+  Nt({
     changeKind: "permission_granted",
     tabId: null
   });
 });
-var so, co;
-(co = (so = chrome.permissions) == null ? void 0 : so.onRemoved) != null && co.addListener && chrome.permissions.onRemoved.addListener(() => {
-  It({
+var bo, yo;
+(yo = (bo = chrome.permissions) == null ? void 0 : bo.onRemoved) != null && yo.addListener && chrome.permissions.onRemoved.addListener(() => {
+  Nt({
     changeKind: "permission_revoked",
     tabId: null
   });
 });
-chrome.runtime.onMessage.addListener((e, t, n) => {
-  var r, o, i, u, f, s, p;
-  if ((e == null ? void 0 : e.type) === U.GOOGLE_SIGN_IN)
-    return on(t) ? (Ns().then((a) => {
-      n(a);
+chrome.runtime.onMessage.addListener((e, t, r) => {
+  var n, o, i, l, f, s, p;
+  if ((e == null ? void 0 : e.type) === P.GOOGLE_SIGN_IN)
+    return or(t) ? (Us().then((a) => {
+      r(a);
     }).catch((a) => {
       const c = String((a == null ? void 0 : a.message) || "").trim();
-      n({
+      r({
         ok: !1,
         error: c ? `Unexpected error during Google sign-in: ${c}` : "An unexpected error occurred during Google sign-in."
       });
-    }), !0) : (n({
+    }), !0) : (r({
       ok: !1,
       error: "Google Sign-In request was rejected (untrusted extension context)."
     }), !1);
-  if ((e == null ? void 0 : e.type) === U.AGENT_DOM_SIGNAL && (t == null ? void 0 : t.id) === chrome.runtime.id && Number.isInteger((r = t == null ? void 0 : t.tab) == null ? void 0 : r.id) && (e != null && e.taskId))
-    return ta({
+  if ((e == null ? void 0 : e.type) === P.AGENT_DOM_SIGNAL && (t == null ? void 0 : t.id) === chrome.runtime.id && Number.isInteger((n = t == null ? void 0 : t.tab) == null ? void 0 : n.id) && (e != null && e.taskId))
+    return na({
       taskId: String(e.taskId),
       targetTabId: t.tab.id
     }).catch(() => {
-    }), n({ ok: !0 }), !1;
-  if ((e == null ? void 0 : e.type) === U.CONTENT_NAV_CHANGED && (t == null ? void 0 : t.id) === chrome.runtime.id && Number.isInteger((o = t == null ? void 0 : t.tab) == null ? void 0 : o.id)) {
+    }), r({ ok: !0 }), !1;
+  if ((e == null ? void 0 : e.type) === P.CONTENT_NAV_CHANGED && (t == null ? void 0 : t.id) === chrome.runtime.id && Number.isInteger((o = t == null ? void 0 : t.tab) == null ? void 0 : o.id)) {
     const a = t.tab.id, c = typeof e.url == "string" ? e.url : t.tab.url || "";
-    return Vn(a, { url: c }).catch(() => {
-    }), It({
+    return Yr(a, { url: c }).catch(() => {
+    }), Nt({
       changeKind: "spa_nav",
       tabId: a,
       windowId: t.tab.windowId ?? null,
       url: c || void 0
-    }), n({ ok: !0 }), !1;
+    }), r({ ok: !0 }), !1;
   }
-  if ((e == null ? void 0 : e.type) === U.DETECTION_UPDATED && (t == null ? void 0 : t.id) === chrome.runtime.id && Number.isInteger((i = t == null ? void 0 : t.tab) == null ? void 0 : i.id)) {
+  if ((e == null ? void 0 : e.type) === P.DETECTION_UPDATED && (t == null ? void 0 : t.id) === chrome.runtime.id && Number.isInteger((i = t == null ? void 0 : t.tab) == null ? void 0 : i.id)) {
     const a = t.tab.id, c = typeof e.tabUrl == "string" ? e.tabUrl : t.tab.url || "";
-    return (u = e.result) != null && u.ok && (Vn(a, {
+    return (l = e.result) != null && l.ok && (Yr(a, {
       url: c,
       detection: e.result,
       ...e.transitionDetected ? { fillResults: [], aiAnswers: [], lastSummary: null } : {}
     }).catch(() => {
-    }), Bi({
+    }), Wi({
       tabId: a,
       url: c,
       detection: e.result
     }).catch(() => {
     })), !1;
   }
-  if (!on(t))
+  if (!or(t))
     return !1;
-  if ((e == null ? void 0 : e.type) === U.FILL_SESSION_START) {
+  if ((e == null ? void 0 : e.type) === P.FILL_SESSION_START) {
     const a = e == null ? void 0 : e.tabId;
-    return !Number.isInteger(a) || a <= 0 ? (n({ ok: !1, error: "Valid tabId is required." }), !1) : (ae().then((c) => {
+    return !Number.isInteger(a) || a <= 0 ? (r({ ok: !1, error: "Valid tabId is required." }), !1) : (ae().then((c) => {
       var d, b;
-      const l = ((d = c == null ? void 0 : c.user) == null ? void 0 : d.id) || ((b = c == null ? void 0 : c.user) == null ? void 0 : b._id) || "";
-      return l ? ji({
+      const u = ((d = c == null ? void 0 : c.user) == null ? void 0 : d.id) || ((b = c == null ? void 0 : c.user) == null ? void 0 : b._id) || "";
+      return u ? qi({
         tabId: a,
-        userId: l,
+        userId: u,
         url: e.url || "",
         jobContext: e.jobContext || null,
         jobContextId: e.jobContextId || null,
         allowAiAnswers: !!e.allowAiAnswers,
         isContinuation: !!e.isContinuation
-      }) : (n({ ok: !1, status: 401, error: "Please sign in to continue." }), null);
+      }) : (r({ ok: !1, status: 401, error: "Please sign in to continue." }), null);
     }).then((c) => {
-      c !== null && n(c);
-    }).catch(() => n({ ok: !1, error: "Background fill session failed." })), !0);
+      c !== null && r(c);
+    }).catch(() => r({ ok: !1, error: "Background fill session failed." })), !0);
   }
-  if ((e == null ? void 0 : e.type) === U.FILL_SESSION_GET)
+  if ((e == null ? void 0 : e.type) === P.FILL_SESSION_GET)
     return ae().then((a) => {
-      var l, d;
-      const c = ((l = a == null ? void 0 : a.user) == null ? void 0 : l.id) || ((d = a == null ? void 0 : a.user) == null ? void 0 : d._id) || "";
+      var u, d;
+      const c = ((u = a == null ? void 0 : a.user) == null ? void 0 : u.id) || ((d = a == null ? void 0 : a.user) == null ? void 0 : d._id) || "";
       return Bt(e == null ? void 0 : e.tabId, { expectedUrl: (e == null ? void 0 : e.url) || "", userId: c });
-    }).then((a) => n({ ok: !0, session: a })).catch(() => n({ ok: !1, session: null })), !0;
-  if ((e == null ? void 0 : e.type) === U.FILL_SESSION_LIST)
+    }).then((a) => r({ ok: !0, session: a })).catch(() => r({ ok: !1, session: null })), !0;
+  if ((e == null ? void 0 : e.type) === P.FILL_SESSION_LIST)
     return ae().then((a) => {
-      var l, d;
-      const c = ((l = a == null ? void 0 : a.user) == null ? void 0 : l.id) || ((d = a == null ? void 0 : a.user) == null ? void 0 : d._id) || "";
-      return id({ userId: c });
-    }).then((a) => n({ ok: !0, sessions: a })).catch(() => n({ ok: !0, sessions: [] })), !0;
-  if ((e == null ? void 0 : e.type) === U.FILL_SESSION_STOP)
+      var u, d;
+      const c = ((u = a == null ? void 0 : a.user) == null ? void 0 : u.id) || ((d = a == null ? void 0 : a.user) == null ? void 0 : d._id) || "";
+      return bd({ userId: c });
+    }).then((a) => r({ ok: !0, sessions: a })).catch(() => r({ ok: !0, sessions: [] })), !0;
+  if ((e == null ? void 0 : e.type) === P.FILL_SESSION_STOP)
     return ae().then((a) => {
-      var l, d;
-      const c = ((l = a == null ? void 0 : a.user) == null ? void 0 : l.id) || ((d = a == null ? void 0 : a.user) == null ? void 0 : d._id) || "";
-      return cd(e == null ? void 0 : e.tabId, { userId: c });
-    }).then((a) => n({ ok: !0, session: a })).catch(() => n({ ok: !1 })), !0;
-  if ((e == null ? void 0 : e.type) === U.FILL_SESSION_UPDATE)
+      var u, d;
+      const c = ((u = a == null ? void 0 : a.user) == null ? void 0 : u.id) || ((d = a == null ? void 0 : a.user) == null ? void 0 : d._id) || "";
+      return md(e == null ? void 0 : e.tabId, { userId: c });
+    }).then((a) => r({ ok: !0, session: a })).catch(() => r({ ok: !1 })), !0;
+  if ((e == null ? void 0 : e.type) === P.FILL_SESSION_UPDATE)
     return ae().then((a) => {
-      var l, d;
-      const c = ((l = a == null ? void 0 : a.user) == null ? void 0 : l.id) || ((d = a == null ? void 0 : a.user) == null ? void 0 : d._id) || "";
-      return c ? ve(e == null ? void 0 : e.tabId, { ...(e == null ? void 0 : e.patch) || {}, userId: c }) : (n({ ok: !1, status: 401 }), null);
+      var u, d;
+      const c = ((u = a == null ? void 0 : a.user) == null ? void 0 : u.id) || ((d = a == null ? void 0 : a.user) == null ? void 0 : d._id) || "";
+      return c ? Me(e == null ? void 0 : e.tabId, { ...(e == null ? void 0 : e.patch) || {}, userId: c }) : (r({ ok: !1, status: 401 }), null);
     }).then((a) => {
-      a !== null && n({ ok: !0, session: a });
-    }).catch(() => n({ ok: !1 })), !0;
-  if ((e == null ? void 0 : e.type) === U.FILL_SESSION_CLEAR)
+      a !== null && r({ ok: !0, session: a });
+    }).catch(() => r({ ok: !1 })), !0;
+  if ((e == null ? void 0 : e.type) === P.FILL_SESSION_CLEAR)
     return ae().then(async (a) => {
       var d, b;
       const c = ((d = a == null ? void 0 : a.user) == null ? void 0 : d.id) || ((b = a == null ? void 0 : a.user) == null ? void 0 : b._id) || "";
       if (!c) {
-        n({ ok: !1, status: 401 });
+        r({ ok: !1, status: 401 });
         return;
       }
-      await Bt(e == null ? void 0 : e.tabId, { userId: c }) && await Gi(e == null ? void 0 : e.tabId), n({ ok: !0 });
-    }).catch(() => n({ ok: !1 })), !0;
-  if ((e == null ? void 0 : e.type) === U.TASK_LIST)
+      await Bt(e == null ? void 0 : e.tabId, { userId: c }) && await Ki(e == null ? void 0 : e.tabId), r({ ok: !0 });
+    }).catch(() => r({ ok: !1 })), !0;
+  if ((e == null ? void 0 : e.type) === P.TASK_LIST)
     return ae().then(async (a) => {
       var b, m;
       const c = ((b = a == null ? void 0 : a.user) == null ? void 0 : b.id) || ((m = a == null ? void 0 : a.user) == null ? void 0 : m._id) || "";
       if (!c) {
-        n({ ok: !1, status: 401, error: "Please sign in to continue.", tasks: [] });
+        r({ ok: !1, status: 401, error: "Please sign in to continue.", tasks: [] });
         return;
       }
-      const l = (e == null ? void 0 : e.activeOnly) !== !1;
-      l && await lu({ userId: c, workflow: _e.AUTO_APPLY });
-      const d = await qn({
+      const u = (e == null ? void 0 : e.activeOnly) !== !1;
+      u && await yu({ userId: c, workflow: _e.AUTO_APPLY });
+      const d = await Kr({
         userId: c,
         workflow: _e.AUTO_APPLY,
         status: e.status || "",
-        activeOnly: l
+        activeOnly: u
       });
-      n({ ok: !0, tasks: d });
-    }).catch(() => n({ ok: !0, tasks: [] })), !0;
-  if ((e == null ? void 0 : e.type) === U.TASK_START_ASSISTED)
+      r({ ok: !0, tasks: d });
+    }).catch(() => r({ ok: !0, tasks: [] })), !0;
+  if ((e == null ? void 0 : e.type) === P.TASK_START_ASSISTED)
     return ae().then(async (a) => {
-      var k, N, _, S, I;
-      const c = ((k = a == null ? void 0 : a.user) == null ? void 0 : k.id) || ((N = a == null ? void 0 : a.user) == null ? void 0 : N._id) || "";
+      var O, N, _, S, I;
+      const c = ((O = a == null ? void 0 : a.user) == null ? void 0 : O.id) || ((N = a == null ? void 0 : a.user) == null ? void 0 : N._id) || "";
       if (!c) {
-        n({ ok: !1, status: 401, error: "Please sign in to continue." });
+        r({ ok: !1, status: 401, error: "Please sign in to continue." });
         return;
       }
-      const l = Number.isInteger(e.tabId) ? e.tabId : null;
-      if (!l && !((_ = e.job) != null && _.url)) {
-        n({ ok: !1, error: "Open a job page tab first." });
+      const u = Number.isInteger(e.tabId) ? e.tabId : null;
+      if (!u && !((_ = e.job) != null && _.url)) {
+        r({ ok: !1, error: "Open a job page tab first." });
         return;
       }
       const [d, b, m] = await Promise.all([
-        e.profile ? Promise.resolve({ ok: !0, data: { profile: e.profile } }) : ln(),
-        e.resume ? Promise.resolve({ ok: !0, data: { resume: e.resume } }) : cn(),
-        jn({ userId: c })
+        e.profile ? Promise.resolve({ ok: !0, data: { profile: e.profile } }) : cr(),
+        e.resume ? Promise.resolve({ ok: !0, data: { resume: e.resume } }) : sr(),
+        Gr({ userId: c })
       ]);
       if ((d == null ? void 0 : d.status) === 401 || (b == null ? void 0 : b.status) === 401) {
-        n({ ok: !1, status: 401, error: "Your session expired. Please sign in again." });
+        r({ ok: !1, status: 401, error: "Your session expired. Please sign in again." });
         return;
       }
-      const h = !!e.allowAiAnswers && Fn(m), A = e.taskId || `assisted_${l || "tab"}_${Date.now()}`;
-      n({ ok: !0, taskId: A, started: !0 }), Gt({
+      const h = !!e.allowAiAnswers && Mr(m), A = e.taskId || `assisted_${u || "tab"}_${Date.now()}`;
+      r({ ok: !0, taskId: A, started: !0 }), Gt({
         userId: c,
         taskId: A,
-        mode: se.ASSISTED,
-        existingTabId: l,
+        mode: ce.ASSISTED,
+        existingTabId: u,
         job: e.job || {},
         profile: d != null && d.ok && ((S = d.data) == null ? void 0 : S.profile) || null,
         resume: b != null && b.ok && ((I = b.data) == null ? void 0 : I.resume) || null,
@@ -8775,32 +8877,32 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
         syncBackend: !0
       }).catch(() => {
       });
-    }).catch(() => n({ ok: !1, error: "Could not start Assisted Apply." })), !0;
-  if ((e == null ? void 0 : e.type) === U.TASK_START_AUTONOMOUS)
+    }).catch(() => r({ ok: !1, error: "Could not start Assisted Apply." })), !0;
+  if ((e == null ? void 0 : e.type) === P.TASK_START_AUTONOMOUS)
     return ae().then(async (a) => {
-      var N, _, S, I, C, v;
+      var N, _, S, I, k, v;
       const c = ((N = a == null ? void 0 : a.user) == null ? void 0 : N.id) || ((_ = a == null ? void 0 : a.user) == null ? void 0 : _._id) || "";
       if (!c) {
-        n({ ok: !1, status: 401, error: "Please sign in to continue." });
+        r({ ok: !1, status: 401, error: "Please sign in to continue." });
         return;
       }
-      const l = Array.isArray(e.selectedPortalIds) ? e.selectedPortalIds : [];
-      if (l.length === 0 && !((S = e.job) != null && S.url) && !Number.isInteger(e.listingTabId)) {
-        n({ ok: !1, error: "Select at least one portal." });
+      const u = Array.isArray(e.selectedPortalIds) ? e.selectedPortalIds : [];
+      if (u.length === 0 && !((S = e.job) != null && S.url) && !Number.isInteger(e.listingTabId)) {
+        r({ ok: !1, error: "Select at least one portal." });
         return;
       }
       const [d, b, m] = await Promise.all([
-        e.profile ? Promise.resolve({ ok: !0, data: { profile: e.profile } }) : ln(),
-        e.resume ? Promise.resolve({ ok: !0, data: { resume: e.resume } }) : cn(),
-        jn({ userId: c })
+        e.profile ? Promise.resolve({ ok: !0, data: { profile: e.profile } }) : cr(),
+        e.resume ? Promise.resolve({ ok: !0, data: { resume: e.resume } }) : sr(),
+        Gr({ userId: c })
       ]);
       if ((d == null ? void 0 : d.status) === 401 || (b == null ? void 0 : b.status) === 401) {
-        n({ ok: !1, status: 401, error: "Your session expired. Please sign in again." });
+        r({ ok: !1, status: 401, error: "Your session expired. Please sign in again." });
         return;
       }
-      const h = d != null && d.ok && ((I = d.data) == null ? void 0 : I.profile) || null, A = b != null && b.ok && ((C = b.data) == null ? void 0 : C.resume) || null, k = !!e.allowAiAnswers && Fn(m);
+      const h = d != null && d.ok && ((I = d.data) == null ? void 0 : I.profile) || null, A = b != null && b.ok && ((k = b.data) == null ? void 0 : k.resume) || null, O = !!e.allowAiAnswers && Mr(m);
       if (Number.isInteger(e.listingTabId) && e.listingTabId > 0) {
-        n({ ok: !0, started: !0, multiJob: !0 }), Bu({
+        r({ ok: !0, started: !0, multiJob: !0 }), zu({
           userId: c,
           listingTabId: e.listingTabId,
           listingUrl: e.listingUrl || "",
@@ -8808,158 +8910,158 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
           unlimited: !!e.unlimited,
           profile: h,
           resume: A,
-          allowAiAnswers: k,
+          allowAiAnswers: O,
           syncBackend: !0
         }).catch(() => {
         });
         return;
       }
-      if ((v = e.job) != null && v.url && l.length === 0) {
+      if ((v = e.job) != null && v.url && u.length === 0) {
         const L = e.taskId || `auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        n({ ok: !0, taskId: L, started: !0 }), Gt({
+        r({ ok: !0, taskId: L, started: !0 }), Gt({
           userId: c,
           taskId: L,
-          mode: se.AUTONOMOUS,
+          mode: ce.AUTONOMOUS,
           job: e.job,
           profile: h,
           resume: A,
-          allowAiAnswers: k,
+          allowAiAnswers: O,
           syncBackend: !0,
           removeCompletedOnSubmit: !0
         }).catch(() => {
         });
         return;
       }
-      n({ ok: !0, started: !0 }), ja({
+      r({ ok: !0, started: !0 }), qa({
         userId: c,
-        selectedPortalIds: l,
+        selectedPortalIds: u,
         applicationLimit: e.unlimited ? null : e.applicationLimit,
         unlimited: !!e.unlimited,
         profile: h,
         resume: A,
-        allowAiAnswers: k,
+        allowAiAnswers: O,
         syncBackend: !0
       }).catch(() => {
       });
-    }).catch(() => n({ ok: !1, error: "Could not start Autonomous Apply." })), !0;
-  if ((e == null ? void 0 : e.type) === U.TASK_PAUSE)
+    }).catch(() => r({ ok: !1, error: "Could not start Autonomous Apply." })), !0;
+  if ((e == null ? void 0 : e.type) === P.TASK_PAUSE)
     return ae().then(async (a) => {
       var b, m;
       const c = ((b = a == null ? void 0 : a.user) == null ? void 0 : b.id) || ((m = a == null ? void 0 : a.user) == null ? void 0 : m._id) || "";
       if (!c) {
-        n({ ok: !1, status: 401, error: "Please sign in to continue." });
+        r({ ok: !1, status: 401, error: "Please sign in to continue." });
         return;
       }
-      const l = await He(e == null ? void 0 : e.taskId, { userId: c });
-      if (!l || l.workflow !== _e.AUTO_APPLY) {
-        n({ ok: !1, error: "Auto Apply task not found." });
+      const u = await ze(e == null ? void 0 : e.taskId, { userId: c });
+      if (!u || u.workflow !== _e.AUTO_APPLY) {
+        r({ ok: !1, error: "Auto Apply task not found." });
         return;
       }
-      const d = await bi(e.taskId, {
+      const d = await Si(e.taskId, {
         userId: c,
         reason: (e == null ? void 0 : e.reason) || "Paused by user.",
         syncBackend: !0
       });
-      n({ ok: !!d, task: d });
-    }).catch(() => n({ ok: !1 })), !0;
-  if ((e == null ? void 0 : e.type) === U.TASK_STOP)
+      r({ ok: !!d, task: d });
+    }).catch(() => r({ ok: !1 })), !0;
+  if ((e == null ? void 0 : e.type) === P.TASK_STOP)
     return ae().then(async (a) => {
       var m, h;
       const c = ((m = a == null ? void 0 : a.user) == null ? void 0 : m.id) || ((h = a == null ? void 0 : a.user) == null ? void 0 : h._id) || "";
       if (!c) {
-        n({ ok: !1, status: 401, error: "Please sign in to continue." });
+        r({ ok: !1, status: 401, error: "Please sign in to continue." });
         return;
       }
-      const l = await He(e == null ? void 0 : e.taskId, { userId: c });
-      if (!l || l.workflow !== _e.AUTO_APPLY) {
-        n({ ok: !1, error: "Auto Apply task not found." });
+      const u = await ze(e == null ? void 0 : e.taskId, { userId: c });
+      if (!u || u.workflow !== _e.AUTO_APPLY) {
+        r({ ok: !1, error: "Auto Apply task not found." });
         return;
       }
-      const d = await br(e.taskId, {
+      const d = await yn(e.taskId, {
         userId: c,
         reason: (e == null ? void 0 : e.reason) || "Stopped by user.",
         syncBackend: !0,
         removeOnStop: !0
-      }), b = await qn({ userId: c, workflow: _e.AUTO_APPLY });
+      }), b = await Kr({ userId: c, workflow: _e.AUTO_APPLY });
       for (const A of b)
-        A.parentTaskId === e.taskId && await br(A.taskId, {
+        A.parentTaskId === e.taskId && await yn(A.taskId, {
           userId: c,
           reason: "Stopped with parent task.",
           syncBackend: !0,
           removeOnStop: !0
         }).catch(() => {
         });
-      n({ ok: !!d, task: d });
-    }).catch(() => n({ ok: !1 })), !0;
-  if ((e == null ? void 0 : e.type) === U.TASK_DELETE)
+      r({ ok: !!d, task: d });
+    }).catch(() => r({ ok: !1 })), !0;
+  if ((e == null ? void 0 : e.type) === P.TASK_DELETE)
     return ae().then(async (a) => {
       var d, b;
       const c = ((d = a == null ? void 0 : a.user) == null ? void 0 : d.id) || ((b = a == null ? void 0 : a.user) == null ? void 0 : b._id) || "";
       if (!c) {
-        n({ ok: !1, status: 401, error: "Please sign in to continue." });
+        r({ ok: !1, status: 401, error: "Please sign in to continue." });
         return;
       }
-      const l = await He(e == null ? void 0 : e.taskId, { userId: c });
-      if (!l || l.workflow !== _e.AUTO_APPLY) {
-        n({ ok: !1, error: "Auto Apply task not found." });
+      const u = await ze(e == null ? void 0 : e.taskId, { userId: c });
+      if (!u || u.workflow !== _e.AUTO_APPLY) {
+        r({ ok: !1, error: "Auto Apply task not found." });
         return;
       }
-      await br(e.taskId, {
+      await yn(e.taskId, {
         userId: c,
         reason: "Removed by user.",
         syncBackend: !0,
         removeOnStop: !0
-      }), n({ ok: !0 });
-    }).catch(() => n({ ok: !1 })), !0;
-  if ((e == null ? void 0 : e.type) === U.TASK_STOP_ALL)
+      }), r({ ok: !0 });
+    }).catch(() => r({ ok: !1 })), !0;
+  if ((e == null ? void 0 : e.type) === P.TASK_STOP_ALL)
     return ae().then(async (a) => {
       var d, b;
       const c = ((d = a == null ? void 0 : a.user) == null ? void 0 : d.id) || ((b = a == null ? void 0 : a.user) == null ? void 0 : b._id) || "";
       if (!c) {
-        n({ ok: !1, status: 401, error: "Please sign in to continue." });
+        r({ ok: !1, status: 401, error: "Please sign in to continue." });
         return;
       }
-      const l = await uu({
+      const u = await mu({
         userId: c,
         workflow: _e.AUTO_APPLY,
         syncBackend: !0,
         removeOnStop: !0
       });
-      n({ ok: !0, stoppedCount: l.stoppedCount });
-    }).catch(() => n({ ok: !1 })), !0;
-  if ((e == null ? void 0 : e.type) === U.TASK_RESUME) {
+      r({ ok: !0, stoppedCount: u.stoppedCount });
+    }).catch(() => r({ ok: !1 })), !0;
+  if ((e == null ? void 0 : e.type) === P.TASK_RESUME) {
     const a = e == null ? void 0 : e.taskId;
     return ae().then(async (c) => {
-      var _, S, I, C, v, L, g, E, M, x, F, G, P, j, D, K, y, O, ce, ie;
-      const l = ((_ = c == null ? void 0 : c.user) == null ? void 0 : _.id) || ((S = c == null ? void 0 : c.user) == null ? void 0 : S._id) || "";
-      if (!l) {
-        n({ ok: !1, status: 401, error: "Please sign in to continue." });
+      var _, S, I, k, v, L, g, E, M, x, F, G, U, B, D, K, y, C, le, se;
+      const u = ((_ = c == null ? void 0 : c.user) == null ? void 0 : _.id) || ((S = c == null ? void 0 : c.user) == null ? void 0 : S._id) || "";
+      if (!u) {
+        r({ ok: !1, status: 401, error: "Please sign in to continue." });
         return;
       }
-      const d = await He(a, { userId: l });
+      const d = await ze(a, { userId: u });
       if (!d || d.workflow !== _e.AUTO_APPLY) {
-        n({ ok: !1, error: "Task not found." });
+        r({ ok: !1, error: "Task not found." });
         return;
       }
-      cu(a);
+      bu(a);
       const [b, m, h] = await Promise.all([
-        ln(),
-        cn(),
-        jn({ userId: l })
+        cr(),
+        sr(),
+        Gr({ userId: u })
       ]);
       if ((b == null ? void 0 : b.status) === 401 || (m == null ? void 0 : m.status) === 401) {
-        n({ ok: !1, status: 401, error: "Your session expired. Please sign in again." });
+        r({ ok: !1, status: 401, error: "Your session expired. Please sign in again." });
         return;
       }
-      const A = b != null && b.ok && ((I = b.data) == null ? void 0 : I.profile) || null, k = m != null && m.ok && ((C = m.data) == null ? void 0 : C.resume) || null, N = !!d.allowAiAnswers && Fn(h);
+      const A = b != null && b.ok && ((I = b.data) == null ? void 0 : I.profile) || null, O = m != null && m.ok && ((k = m.data) == null ? void 0 : k.resume) || null, N = !!d.allowAiAnswers && Mr(h);
       if (d.taskId.startsWith("auto_run_")) {
-        n({ ok: !0, resumed: !0, taskId: a, kind: "multi_portal" }), ja({
-          userId: l,
+        r({ ok: !0, resumed: !0, taskId: a, kind: "multi_portal" }), qa({
+          userId: u,
           selectedPortalIds: d.selectedPortalIds || [],
           applicationLimit: (v = d.progress) != null && v.unlimited ? null : (L = d.progress) == null ? void 0 : L.targetLimit,
           unlimited: !!((g = d.progress) != null && g.unlimited),
           profile: A,
-          resume: k,
+          resume: O,
           allowAiAnswers: N,
           syncBackend: !0,
           existingParentTask: d
@@ -8968,22 +9070,22 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
         return;
       }
       if (d.taskId.startsWith("portal_") && d.portalId) {
-        const Me = await ki(l), Fe = Li(d.portalId, Me);
-        if (!Fe) {
-          n({ ok: !1, error: "Portal configuration not found." });
+        const Fe = await vi(u), xe = Mi(d.portalId, Fe);
+        if (!xe) {
+          r({ ok: !1, error: "Portal configuration not found." });
           return;
         }
-        const { query: tt, location: z } = Ni(A, k), Ie = new Set(((E = d.recovery) == null ? void 0 : E.processedJobUrls) || []);
-        n({ ok: !0, resumed: !0, taskId: a, kind: "portal_worker" }), Ui({
+        const { query: rt, location: z } = Ui(A, O), Ie = new Set(((E = d.recovery) == null ? void 0 : E.processedJobUrls) || []);
+        r({ ok: !0, resumed: !0, taskId: a, kind: "portal_worker" }), xi({
           parentTaskId: d.parentTaskId || d.taskId,
-          portal: Fe,
-          userId: l,
-          query: tt,
+          portal: xe,
+          userId: u,
+          query: rt,
           location: z,
           applicationLimit: (M = d.progress) != null && M.unlimited ? null : (x = d.progress) == null ? void 0 : x.targetLimit,
           unlimited: !!((F = d.progress) != null && F.unlimited),
           profile: A,
-          resume: k,
+          resume: O,
           allowAiAnswers: N,
           seenJobUrls: Ie,
           sessionStartMs: Date.parse(d.createdAt || "") || Date.now(),
@@ -8993,123 +9095,123 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
         });
         return;
       }
-      n({ ok: !0, resumed: !0, taskId: a, kind: "single_job" }), Gt({
-        userId: l,
+      r({ ok: !0, resumed: !0, taskId: a, kind: "single_job" }), Gt({
+        userId: u,
         taskId: d.taskId,
         parentTaskId: d.parentTaskId || null,
-        mode: d.mode || se.AUTONOMOUS,
+        mode: d.mode || ce.AUTONOMOUS,
         portalId: d.portalId || "",
         portalName: d.portalName || "",
         existingTabId: d.tabId,
         existingSession: {
           id: d.taskId,
           taskId: d.taskId,
-          userId: l,
+          userId: u,
           tabId: d.tabId,
-          mode: d.mode || se.AUTONOMOUS,
+          mode: d.mode || ce.AUTONOMOUS,
           portalId: d.portalId || "",
           portalName: d.portalName || "",
           job: d.jobContext || {},
-          currentUrl: ((G = d.recovery) == null ? void 0 : G.lastUrl) || ((P = d.jobContext) == null ? void 0 : P.url) || "",
-          stepCount: ((j = d.progress) == null ? void 0 : j.stepsCompleted) || 0,
+          currentUrl: ((G = d.recovery) == null ? void 0 : G.lastUrl) || ((U = d.jobContext) == null ? void 0 : U.url) || "",
+          stepCount: ((B = d.progress) == null ? void 0 : B.stepsCompleted) || 0,
           entryHops: ((D = d.recovery) == null ? void 0 : D.entryHops) || 0,
           filledTotal: ((K = d.progress) == null ? void 0 : K.filledCount) || 0,
           clickedNextFingerprints: ((y = d.recovery) == null ? void 0 : y.clickedNextFingerprints) || [],
-          actionSignatures: ((O = d.recovery) == null ? void 0 : O.actionSignatures) || [],
-          childTabIds: ((ce = d.recovery) == null ? void 0 : ce.childTabIds) || [],
-          ctaRetry: ((ie = d.recovery) == null ? void 0 : ie.ctaRetry) || null,
+          actionSignatures: ((C = d.recovery) == null ? void 0 : C.actionSignatures) || [],
+          childTabIds: ((le = d.recovery) == null ? void 0 : le.childTabIds) || [],
+          ctaRetry: ((se = d.recovery) == null ? void 0 : se.ctaRetry) || null,
           completedSteps: [],
           filledValues: [],
           aiDecisions: d.aiDecisions || [],
           manualItems: d.manualItems || []
         },
         profile: A,
-        resume: k,
+        resume: O,
         allowAiAnswers: N,
         syncBackend: !0
       }).catch(() => {
       });
-    }).catch(() => n({ ok: !1, error: "Could not resume task." })), !0;
+    }).catch(() => r({ ok: !1, error: "Could not resume task." })), !0;
   }
-  if ((e == null ? void 0 : e.type) === U.TASK_CHECK_SUBMISSION)
+  if ((e == null ? void 0 : e.type) === P.TASK_CHECK_SUBMISSION)
     return ae().then(async (a) => {
       var b, m;
       const c = ((b = a == null ? void 0 : a.user) == null ? void 0 : b.id) || ((m = a == null ? void 0 : a.user) == null ? void 0 : m._id) || "";
       if (!c) {
-        n({ ok: !1, status: 401, confirmed: !1 });
+        r({ ok: !1, status: 401, confirmed: !1 });
         return;
       }
-      const l = await He(e == null ? void 0 : e.taskId, { userId: c });
-      if (!l || l.workflow !== _e.AUTO_APPLY) {
-        n({ ok: !1, confirmed: !1 });
+      const u = await ze(e == null ? void 0 : e.taskId, { userId: c });
+      if (!u || u.workflow !== _e.AUTO_APPLY) {
+        r({ ok: !1, confirmed: !1 });
         return;
       }
-      const d = await Ii(
-        { taskId: l.taskId, tabId: (e == null ? void 0 : e.tabId) ?? l.tabId, userId: c },
+      const d = await Pi(
+        { taskId: u.taskId, tabId: (e == null ? void 0 : e.tabId) ?? u.tabId, userId: c },
         { syncBackend: !0 }
       );
-      n(d);
-    }).catch(() => n({ ok: !1, confirmed: !1 })), !0;
-  if ((e == null ? void 0 : e.type) === U.TASK_REGISTER || (e == null ? void 0 : e.type) === U.TASK_UPDATE)
+      r(d);
+    }).catch(() => r({ ok: !1, confirmed: !1 })), !0;
+  if ((e == null ? void 0 : e.type) === P.TASK_REGISTER || (e == null ? void 0 : e.type) === P.TASK_UPDATE)
     return ae().then(async (a) => {
       var d, b;
       const c = ((d = a == null ? void 0 : a.user) == null ? void 0 : d.id) || ((b = a == null ? void 0 : a.user) == null ? void 0 : b._id) || "";
       if (!c) {
-        n({ ok: !1, status: 401 });
+        r({ ok: !1, status: 401 });
         return;
       }
-      const l = await Et(
+      const u = await It(
         { ...(e == null ? void 0 : e.task) || {}, userId: c },
         { syncBackend: !!(e != null && e.syncBackend) }
       );
-      n({ ok: !!l, task: l });
-    }).catch(() => n({ ok: !1 })), !0;
-  if ((e == null ? void 0 : e.type) === U.PING)
-    return n({ ok: !0, source: "background" }), !1;
-  if ((e == null ? void 0 : e.type) === U.GMAIL_STATUS)
+      r({ ok: !!u, task: u });
+    }).catch(() => r({ ok: !1 })), !0;
+  if ((e == null ? void 0 : e.type) === P.PING)
+    return r({ ok: !0, source: "background" }), !1;
+  if ((e == null ? void 0 : e.type) === P.GMAIL_STATUS)
     return ae().then(async (a) => {
-      var d, b, m, h, A, k;
-      const c = ((d = a == null ? void 0 : a.user) == null ? void 0 : d.id) || ((b = a == null ? void 0 : a.user) == null ? void 0 : b._id) || "", l = await Nn();
-      if (l != null && l.ok) {
-        n({
+      var d, b, m, h, A, O;
+      const c = ((d = a == null ? void 0 : a.user) == null ? void 0 : d.id) || ((b = a == null ? void 0 : a.user) == null ? void 0 : b._id) || "", u = await Ir();
+      if (u != null && u.ok) {
+        r({
           ok: !0,
-          connected: !!((m = l.data) != null && m.connected),
-          scope: ((h = l.data) == null ? void 0 : h.scope) || null,
-          connectedAt: ((A = l.data) == null ? void 0 : A.connectedAt) || null,
-          needsReconnect: !!((k = l.data) != null && k.needsReconnect),
+          connected: !!((m = u.data) != null && m.connected),
+          scope: ((h = u.data) == null ? void 0 : h.scope) || null,
+          connectedAt: ((A = u.data) == null ? void 0 : A.connectedAt) || null,
+          needsReconnect: !!((O = u.data) != null && O.needsReconnect),
           mode: "server"
         });
         return;
       }
-      if ((l == null ? void 0 : l.status) === 404) {
-        n({ ok: !0, ...ga(c), mode: "local" });
+      if ((u == null ? void 0 : u.status) === 404) {
+        r({ ok: !0, ...wa(c), mode: "local" });
         return;
       }
-      n({ ok: !0, ...ga(c), mode: "local" });
-    }).catch(() => n({ ok: !0, connected: !1, expiresAt: null, scope: null })), !0;
-  if ((e == null ? void 0 : e.type) === U.GMAIL_CONNECT)
-    return on(t) ? (ae().then(async (a) => {
+      r({ ok: !0, ...wa(c), mode: "local" });
+    }).catch(() => r({ ok: !0, connected: !1, expiresAt: null, scope: null })), !0;
+  if ((e == null ? void 0 : e.type) === P.GMAIL_CONNECT)
+    return or(t) ? (ae().then(async (a) => {
       var b, m, h;
-      const c = ((b = a == null ? void 0 : a.user) == null ? void 0 : b.id) || ((m = a == null ? void 0 : a.user) == null ? void 0 : m._id) || "", l = await Nn();
-      if (l != null && l.ok) {
-        if ((h = l.data) != null && h.connected && !(e != null && e.forceConsent)) {
-          n({
+      const c = ((b = a == null ? void 0 : a.user) == null ? void 0 : b.id) || ((m = a == null ? void 0 : a.user) == null ? void 0 : m._id) || "", u = await Ir();
+      if (u != null && u.ok) {
+        if ((h = u.data) != null && h.connected && !(e != null && e.forceConsent)) {
+          r({
             ok: !0,
             connected: !0,
-            scope: l.data.scope,
-            connectedAt: l.data.connectedAt,
+            scope: u.data.scope,
+            connectedAt: u.data.connectedAt,
             reused: !0,
             mode: "server"
           });
           return;
         }
-        const A = await Ds();
+        const A = await js();
         if (A.ok) {
-          n(A);
+          r(A);
           return;
         }
         if (A.status !== 404) {
-          n({
+          r({
             ok: !1,
             code: A.code,
             error: A.error
@@ -9117,13 +9219,13 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
           return;
         }
       }
-      const d = await kn({
+      const d = await Cr({
         userId: c,
         forceConsent: !!(e != null && e.forceConsent),
         allowInteractive: (e == null ? void 0 : e.allowInteractive) !== !1
       });
       if (!d.ok) {
-        n({
+        r({
           ok: !1,
           code: d.code,
           needsReauth: !!d.needsReauth,
@@ -9131,7 +9233,7 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
         });
         return;
       }
-      n({
+      r({
         ok: !0,
         connected: !0,
         scope: d.scope,
@@ -9141,47 +9243,47 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
         mode: "local"
       });
     }).catch(
-      () => n({
+      () => r({
         ok: !1,
         error: "An unexpected error occurred during Gmail authorization."
       })
-    ), !0) : (n({ ok: !1, error: "Gmail authorization request was rejected." }), !1);
-  if ((e == null ? void 0 : e.type) === U.GMAIL_DISCONNECT)
+    ), !0) : (r({ ok: !1, error: "Gmail authorization request was rejected." }), !1);
+  if ((e == null ? void 0 : e.type) === P.GMAIL_DISCONNECT)
     return ae().then(async (a) => {
-      var l, d;
-      const c = ((l = a == null ? void 0 : a.user) == null ? void 0 : l.id) || ((d = a == null ? void 0 : a.user) == null ? void 0 : d._id) || "";
-      return await os().catch(() => {
-      }), Us(c);
-    }).then((a) => n(a)).catch(() => {
-      Cn(), n({ ok: !0, connected: !1 });
+      var u, d;
+      const c = ((u = a == null ? void 0 : a.user) == null ? void 0 : u.id) || ((d = a == null ? void 0 : a.user) == null ? void 0 : d._id) || "";
+      return await ds().catch(() => {
+      }), xs(c);
+    }).then((a) => r(a)).catch(() => {
+      Or(), r({ ok: !0, connected: !1 });
     }), !0;
-  if ((e == null ? void 0 : e.type) === U.AUTO_EMAIL_STATUS)
+  if ((e == null ? void 0 : e.type) === P.AUTO_EMAIL_STATUS)
     return ae().then((a) => {
       var d, b;
-      const c = ((d = a == null ? void 0 : a.user) == null ? void 0 : d.id) || ((b = a == null ? void 0 : a.user) == null ? void 0 : b._id) || "", l = c && Dn.get(c) || null;
-      n({ ok: !0, sending: !!l, sendProgress: (l == null ? void 0 : l.progress) || null });
-    }).catch(() => n({ ok: !0, sending: !1, sendProgress: null })), !0;
-  if ((e == null ? void 0 : e.type) === U.GMAIL_SEND_BATCH) {
-    if (!on(t))
-      return n({ ok: !1, error: "Email batch request was rejected." }), !1;
+      const c = ((d = a == null ? void 0 : a.user) == null ? void 0 : d.id) || ((b = a == null ? void 0 : a.user) == null ? void 0 : b._id) || "", u = c && Rr.get(c) || null;
+      r({ ok: !0, sending: !!u, sendProgress: (u == null ? void 0 : u.progress) || null });
+    }).catch(() => r({ ok: !0, sending: !1, sendProgress: null })), !0;
+  if ((e == null ? void 0 : e.type) === P.GMAIL_SEND_BATCH) {
+    if (!or(t))
+      return r({ ok: !1, error: "Email batch request was rejected." }), !1;
     const a = Array.isArray(e == null ? void 0 : e.targetIds) ? e.targetIds : [];
     return ae().then(async (c) => {
-      var k, N;
-      const l = ((k = c == null ? void 0 : c.user) == null ? void 0 : k.id) || ((N = c == null ? void 0 : c.user) == null ? void 0 : N._id) || "";
-      if (!l) {
-        n({ ok: !1, status: 401, error: "Please sign in to continue." });
+      var O, N;
+      const u = ((O = c == null ? void 0 : c.user) == null ? void 0 : O.id) || ((N = c == null ? void 0 : c.user) == null ? void 0 : N._id) || "";
+      if (!u) {
+        r({ ok: !1, status: 401, error: "Please sign in to continue." });
         return;
       }
-      const d = await Ka(l), b = Array.isArray(e == null ? void 0 : e.queue) && e.queue.length > 0 ? e.queue : (d == null ? void 0 : d.queue) || [], m = Array.isArray(e == null ? void 0 : e.sentKeyHistory) ? e.sentKeyHistory : (d == null ? void 0 : d.sentKeyHistory) || [], h = Number.isInteger(e == null ? void 0 : e.batchSentCount) ? e.batchSentCount : (d == null ? void 0 : d.batchSentCount) || 0;
+      const d = await Xa(u), b = Array.isArray(e == null ? void 0 : e.queue) && e.queue.length > 0 ? e.queue : (d == null ? void 0 : d.queue) || [], m = Array.isArray(e == null ? void 0 : e.sentKeyHistory) ? e.sentKeyHistory : (d == null ? void 0 : d.sentKeyHistory) || [], h = Number.isInteger(e == null ? void 0 : e.batchSentCount) ? e.batchSentCount : (d == null ? void 0 : d.batchSentCount) || 0;
       if (!a.length || !b.length) {
-        n({ ok: !1, error: "No pending emails to send." });
+        r({ ok: !1, error: "No pending emails to send." });
         return;
       }
       const A = (_) => {
         try {
           const S = chrome.runtime.sendMessage({
-            type: U.AUTO_EMAIL_UPDATED,
-            userId: l,
+            type: P.AUTO_EMAIL_UPDATED,
+            userId: u,
             ..._
           });
           S && typeof S.catch == "function" && S.catch(() => {
@@ -9189,17 +9291,17 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
         } catch {
         }
       };
-      Dn.set(l, { progress: { current: 1, total: a.length, email: "", id: "" } }), n({ ok: !0, accepted: !0, total: a.length });
+      Rr.set(u, { progress: { current: 1, total: a.length, email: "", id: "" } }), r({ ok: !0, accepted: !0, total: a.length });
       try {
-        const _ = await Nn(), S = async (j) => {
+        const _ = await Ir(), S = async (B) => {
           var K, y;
           if (_ != null && _.ok)
-            return (K = _.data) != null && K.connected ? en({
-              recipientEmail: j.recipientEmail,
-              subject: j.subject,
-              body: j.body,
-              attachResume: !!j.attachResume,
-              idempotencyKey: j.idempotencyKey
+            return (K = _.data) != null && K.connected ? er({
+              recipientEmail: B.recipientEmail,
+              subject: B.subject,
+              body: B.body,
+              attachResume: !!B.attachResume,
+              idempotencyKey: B.idempotencyKey
             }) : {
               ok: !1,
               status: 403,
@@ -9207,60 +9309,60 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
               needsReauth: !0,
               error: "Gmail is not connected yet. Click Connect Gmail once before sending."
             };
-          const D = await kn({ userId: l, allowInteractive: !1 });
+          const D = await Cr({ userId: u, allowInteractive: !1 });
           return !D.ok || !D.accessToken ? {
             ok: !1,
             status: 403,
             code: D.code || "GMAIL_AUTH_FAILED",
             needsReauth: !!D.needsReauth,
             error: D.error || "Gmail authorization was not completed."
-          } : en({
-            recipientEmail: j.recipientEmail,
-            subject: j.subject,
-            body: j.body,
+          } : er({
+            recipientEmail: B.recipientEmail,
+            subject: B.subject,
+            body: B.body,
             gmailAccessToken: D.accessToken,
-            attachResume: !!j.attachResume,
-            idempotencyKey: j.idempotencyKey
+            attachResume: !!B.attachResume,
+            idempotencyKey: B.idempotencyKey
           });
         };
         let I = Promise.resolve();
-        const C = (j) => (I = I.then(async () => {
-          const D = await Ka(l), K = j(D || d || {});
-          return await ed(l, K), K;
-        }).catch(() => null), I), v = await Qu({
+        const k = (B) => (I = I.then(async () => {
+          const D = await Xa(u), K = B(D || d || {});
+          return await cd(u, K), K;
+        }).catch(() => null), I), v = await id({
           queue: b,
           targetIds: a,
           sentKeyHistory: m,
-          delayMs: Ri,
+          delayMs: Gi,
           sendOne: S,
-          onProgress: (j) => {
-            Dn.set(l, { progress: j }), A({ sending: !0, sendProgress: j });
+          onProgress: (B) => {
+            Rr.set(u, { progress: B }), A({ sending: !0, sendProgress: B });
           },
-          onItemUpdate: (j) => {
-            C((D) => ({
+          onItemUpdate: (B) => {
+            k((D) => ({
               ...D,
-              queue: j,
+              queue: B,
               batchSentCount: h,
               sentKeyHistory: m,
               lastBatchSuccess: null
-            })), A({ sending: !0, queue: j });
+            })), A({ sending: !0, queue: B });
           }
-        }), L = new Set(v.newlySentIds), g = v.queue.filter((j) => !L.has(j.id)), E = h + v.newlySentIds.length, M = Array.from(
+        }), L = new Set(v.newlySentIds), g = v.queue.filter((B) => !L.has(B.id)), E = h + v.newlySentIds.length, M = Array.from(
           /* @__PURE__ */ new Set([...m, ...v.newlySentKeys])
-        ).slice(-100), x = g.length === 0 && E > 0, F = x ? { count: E, sentAt: Date.now() } : null, G = Ju(g), P = {
+        ).slice(-100), x = g.length === 0 && E > 0, F = x ? { count: E, sentAt: Date.now() } : null, G = ad(g), U = {
           queue: x ? [] : g,
           batchSentCount: x ? 0 : E,
           sentKeyHistory: M,
           lastBatchSuccess: F
         };
-        await C((j) => ({
-          ...j,
-          ...P
+        await k((B) => ({
+          ...B,
+          ...U
         })), A({
           sending: !1,
           sendProgress: null,
-          queue: P.queue,
-          batchSentCount: P.batchSentCount,
+          queue: U.queue,
+          batchSentCount: U.batchSentCount,
           sentKeyHistory: M,
           lastBatchSuccess: F,
           unauthorizedHit: v.unauthorizedHit,
@@ -9272,20 +9374,20 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
           remainingUncertainCount: G.uncertain.length
         });
       } finally {
-        Dn.delete(l);
+        Rr.delete(u);
       }
-    }).catch(() => n({ ok: !1, error: "Could not start email send batch." })), !0;
+    }).catch(() => r({ ok: !1, error: "Could not start email send batch." })), !0;
   }
-  if ((e == null ? void 0 : e.type) === U.GMAIL_SEND_EMAIL) {
-    if (!on(t))
-      return n({ ok: !1, error: "Email send request was rejected." }), !1;
+  if ((e == null ? void 0 : e.type) === P.GMAIL_SEND_EMAIL) {
+    if (!or(t))
+      return r({ ok: !1, error: "Email send request was rejected." }), !1;
     const a = (e == null ? void 0 : e.payload) || {};
     return ae().then(async (c) => {
-      var h, A, k, N, _;
-      const l = ((h = c == null ? void 0 : c.user) == null ? void 0 : h.id) || ((A = c == null ? void 0 : c.user) == null ? void 0 : A._id) || "", d = await Nn();
+      var h, A, O, N, _;
+      const u = ((h = c == null ? void 0 : c.user) == null ? void 0 : h.id) || ((A = c == null ? void 0 : c.user) == null ? void 0 : A._id) || "", d = await Ir();
       if (d != null && d.ok) {
-        if (!((k = d.data) != null && k.connected)) {
-          n({
+        if (!((O = d.data) != null && O.connected)) {
+          r({
             ok: !1,
             status: 403,
             code: (N = d.data) != null && N.needsReconnect ? "GMAIL_RECONNECT_REQUIRED" : "GMAIL_NOT_CONNECTED",
@@ -9294,22 +9396,22 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
           });
           return;
         }
-        const S = await en({
+        const S = await er({
           recipientEmail: a.recipientEmail,
           subject: a.subject,
           body: a.body,
           attachResume: !!a.attachResume,
           idempotencyKey: a.idempotencyKey
         });
-        n(S);
+        r(S);
         return;
       }
-      const b = await kn({
-        userId: l,
+      const b = await Cr({
+        userId: u,
         allowInteractive: (e == null ? void 0 : e.allowInteractive) !== !1
       });
       if (!b.ok || !b.accessToken) {
-        n({
+        r({
           ok: !1,
           status: 403,
           code: b.code || "GMAIL_AUTH_FAILED",
@@ -9318,7 +9420,7 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
         });
         return;
       }
-      let m = await en({
+      let m = await er({
         recipientEmail: a.recipientEmail,
         subject: a.subject,
         body: a.body,
@@ -9327,14 +9429,14 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
         idempotencyKey: a.idempotencyKey
       });
       if (!m.ok && m.code === "GMAIL_TOKEN_EXPIRED") {
-        Cn(l);
-        const S = await kn({
-          userId: l,
+        Or(u);
+        const S = await Cr({
+          userId: u,
           skipCache: !0,
           allowInteractive: !1
         });
         if (S.ok && S.accessToken)
-          m = await en({
+          m = await er({
             recipientEmail: a.recipientEmail,
             subject: a.subject,
             body: a.body,
@@ -9343,7 +9445,7 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
             idempotencyKey: a.idempotencyKey
           });
         else {
-          n({
+          r({
             ok: !1,
             status: 403,
             code: "GMAIL_AUTH_FAILED",
@@ -9353,9 +9455,9 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
           return;
         }
       }
-      !m.ok && (m.code === "GMAIL_AUTH_FAILED" || m.code === "GMAIL_TOKEN_EXPIRED") && Cn(l), n(m);
+      !m.ok && (m.code === "GMAIL_AUTH_FAILED" || m.code === "GMAIL_TOKEN_EXPIRED") && Or(u), r(m);
     }).catch(
-      () => n({
+      () => r({
         ok: !1,
         status: 0,
         code: "NETWORK_ERROR",
@@ -9363,36 +9465,36 @@ chrome.runtime.onMessage.addListener((e, t, n) => {
       })
     ), !0;
   }
-  if ((e == null ? void 0 : e.type) === U.SIDE_PANEL_OPEN)
-    return Ms({ windowId: (e == null ? void 0 : e.windowId) ?? null }).then((a) => n(a)).catch(() => n({ ok: !1, error: "Unable to open side panel." })), !0;
-  if ((e == null ? void 0 : e.type) === U.SIGN_OUT)
-    return Cn(), ql(), ns().then((a) => n(a)).catch(
-      () => n({
+  if ((e == null ? void 0 : e.type) === P.SIDE_PANEL_OPEN)
+    return $s({ windowId: (e == null ? void 0 : e.windowId) ?? null }).then((a) => r(a)).catch(() => r({ ok: !1, error: "Unable to open side panel." })), !0;
+  if ((e == null ? void 0 : e.type) === P.SIGN_OUT)
+    return Or(), Ql(), cs().then((a) => r(a)).catch(
+      () => r({
         ok: !1,
         error: "Unable to complete sign-out."
       })
     ), !0;
-  if ((e == null ? void 0 : e.type) === U.DETECTION_INJECT) {
+  if ((e == null ? void 0 : e.type) === P.DETECTION_INJECT) {
     const a = e == null ? void 0 : e.tabId;
     if (!Number.isInteger(a) || a <= 0)
-      return n({ ok: !1, error: "Invalid active tab identifier." }), !1;
+      return r({ ok: !1, error: "Invalid active tab identifier." }), !1;
     if (!chrome.scripting || typeof chrome.scripting.executeScript != "function") {
-      const l = (((p = (s = (f = chrome.runtime).getManifest) == null ? void 0 : s.call(f)) == null ? void 0 : p.permissions) || []).includes("scripting");
-      return n({
+      const u = (((p = (s = (f = chrome.runtime).getManifest) == null ? void 0 : s.call(f)) == null ? void 0 : p.permissions) || []).includes("scripting");
+      return r({
         ok: !1,
         code: "SCRIPTING_UNAVAILABLE",
-        error: l ? "Chrome scripting API is unavailable in the service worker. Remove and reload Autofy at chrome://extensions." : 'The "scripting" permission is not active yet. Click Reload (↻) on Autofy at chrome://extensions.'
+        error: u ? "Chrome scripting API is unavailable in the service worker. Remove and reload Autofy at chrome://extensions." : 'The "scripting" permission is not active yet. Click Reload (↻) on Autofy at chrome://extensions.'
       }), !1;
     }
     return chrome.scripting.executeScript({
       target: { tabId: a },
       files: ["content/contentScript.js"]
-    }).then(() => n({ ok: !0 })).catch((c) => {
-      const l = Io((c == null ? void 0 : c.message) || "");
-      n({
+    }).then(() => r({ ok: !0 })).catch((c) => {
+      const u = Po((c == null ? void 0 : c.message) || "");
+      r({
         ok: !1,
-        code: l.code,
-        error: l.message
+        code: u.code,
+        error: u.message
       });
     }), !0;
   }

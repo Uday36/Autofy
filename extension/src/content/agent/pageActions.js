@@ -28,7 +28,7 @@ const APPLY_ENTRY_PATTERN =
   /^(?:easy\s+apply|apply\s+now|apply\s+for\s+this\s+job|apply\s+on\s+company\s+site|start\s+(?:my\s+)?application|apply\s+to\s+this\s+(?:role|job|position)|i['’]?m\s+interested|apply)(?:\b|[\s→>›»↗]|$)/i;
 
 const LOGIN_PROMPT_PATTERN =
-  /\b(sign\s+in\s+to\s+apply|log\s*in\s+to\s+apply|create\s+an?\s+account\s+to\s+apply|sign\s+in\s+to\s+continue|please\s+sign\s+in|log\s+in\s+or\s+register|verify\s+your\s+email|enter\s+(?:the\s+)?otp|two[- ]factor|2fa)\b/i;
+  /\b(sign\s+in\s+to\s+apply|log\s*in\s+to\s+apply|create\s+an?\s+account\s+to\s+apply|sign\s+in\s+to\s+continue|please\s+sign\s+in|log\s*in\s+or\s+(?:register|sign\s*up)|login\s*\/\s*sign\s*up|verify\s+your\s+email|enter\s+(?:your\s+)?(?:mobile|phone)\s+(?:no\.?|number)|sign\s+in\s+with\s+(?:mobile|phone|otp)|continue\s+with\s+(?:mobile|phone|otp)|send\s+otp|get\s+otp|enter\s+(?:the\s+)?otp|two[- ]factor|2fa)\b/i;
 
 const CAPTCHA_SELECTOR = [
   'iframe[src*="recaptcha"]',
@@ -124,8 +124,35 @@ export function detectLoginWallOnPage(doc = globalThis.document, win = globalThi
   if (LOGIN_PROMPT_PATTERN.test(headings) || LOGIN_PROMPT_PATTERN.test(buttonsText)) {
     return {
       loginRequired: true,
-      reason: 'Sign in or complete verification on this page, then click Resume.',
+      reason: 'Sign in required on this page. Complete login and Autofy will resume.',
     };
+  }
+
+  // Catch mobile-number / OTP login modals (e.g. Apna, Naukri, Unstop) that do not use input[type="password"].
+  const modalNodes = safeQueryAll(
+    doc,
+    '[role="dialog"], [aria-modal="true"], dialog[open], [class*="login-modal"], [class*="auth-modal"], [class*="signin-modal"]'
+  ).filter((el) => isVisible(el, win));
+  for (const modal of modalNodes) {
+    const modalText = cleanSafeText(modal.textContent || '', 600);
+    const hasPhoneOrOtpInput = Boolean(
+      modal.querySelector?.('input[type="tel"], input[name*="mobile" i], input[name*="phone" i], input[placeholder*="mobile" i], input[placeholder*="phone" i], input[autocomplete="one-time-code"]')
+    );
+    const isAuthHeading = /\b(?:log\s*in|sign\s*in|sign\s*up|verify\s+(?:mobile|phone)|enter\s+(?:your\s+)?(?:mobile|phone)|send\s+otp|get\s+otp)\b/i.test(
+      modalText
+    );
+    if (hasPhoneOrOtpInput && isAuthHeading) {
+      return {
+        loginRequired: true,
+        reason: 'Mobile/OTP login required. Sign in on this tab and Autofy will resume.',
+      };
+    }
+    if (LOGIN_PROMPT_PATTERN.test(modalText)) {
+      return {
+        loginRequired: true,
+        reason: 'Sign in required on this page. Complete login and Autofy will resume.',
+      };
+    }
   }
 
   return { loginRequired: false, reason: '' };
@@ -150,14 +177,32 @@ export function findBlockingValidationErrors(doc = globalThis.document, win = gl
   ).filter((el) => isVisible(el, win));
 
   const emptyRequired = [];
+  const checkedRadioGroups = new Set();
+  for (const el of requiredInputs) {
+    const type = String(el.getAttribute?.('type') || '').toLowerCase();
+    if (type === 'radio' && el.name && el.checked) {
+      checkedRadioGroups.add(el.name);
+    }
+  }
+  const seenEmptyRadioGroups = new Set();
   for (const el of requiredInputs) {
     const tag = String(el.tagName || '').toLowerCase();
     const type = String(el.getAttribute?.('type') || '').toLowerCase();
     if (type === 'hidden' || type === 'password' || type === 'file') continue;
-    const isEmpty =
-      type === 'checkbox' || type === 'radio'
-        ? !el.checked
-        : String(el.value || '').trim().length === 0 && tag !== 'div';
+    let isEmpty = false;
+    if (type === 'radio') {
+      if (el.name) {
+        if (checkedRadioGroups.has(el.name) || seenEmptyRadioGroups.has(el.name)) continue;
+        seenEmptyRadioGroups.add(el.name);
+        isEmpty = true;
+      } else {
+        isEmpty = !el.checked;
+      }
+    } else if (type === 'checkbox') {
+      isEmpty = !el.checked;
+    } else {
+      isEmpty = String(el.value || '').trim().length === 0 && tag !== 'div';
+    }
     if (isEmpty) {
       emptyRequired.push(
         cleanSafeText(

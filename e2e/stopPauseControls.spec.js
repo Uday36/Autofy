@@ -73,18 +73,33 @@ test.describe('Auto Apply Stop & Pause controls during active CTA monitoring (Re
         taskId
       );
 
-    // Start active CTA monitoring on BOTH independent tabs + render Monitoring overlay.
+    // Start active CTA monitoring on BOTH independent tabs.
     const w1 = await ext.sendToTab(tab1, { type: EXTENSION_MESSAGES.AGENT_START_CTA_WATCH, taskId: 'task_sp_1' });
     const w2 = await ext.sendToTab(tab2, { type: EXTENSION_MESSAGES.AGENT_START_CTA_WATCH, taskId: 'task_sp_2' });
     expect(w1).toEqual({ ok: true, watching: true });
     expect(w2).toEqual({ ok: true, watching: true });
 
+    // Normal monitoring_page MUST NOT render any floating corner popup!
     await ext.sendToTab(tab1, {
       type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE,
       payload: {
         taskId: 'task_sp_1',
         stage: 'monitoring_page',
-        message: 'Application CTA not visible yet after 9 attempts. Monitoring page changes automatically...',
+        message: 'Looking for application form',
+        jobTitle: 'Backend Engineer',
+        company: 'Acme Corp',
+        jobUrl: `${baseUrl}/jobs/job-1`,
+      },
+    });
+    expect(await page1.locator('#autofy-agent-tab-progress-host').count()).toBe(0);
+
+    // Render centered user-action modal (waiting_for_login) on both tabs to exercise real Stop button.
+    await ext.sendToTab(tab1, {
+      type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE,
+      payload: {
+        taskId: 'task_sp_1',
+        stage: 'waiting_for_login',
+        message: 'Sign in on this page to continue.',
         jobTitle: 'Backend Engineer',
         company: 'Acme Corp',
         jobUrl: `${baseUrl}/jobs/job-1`,
@@ -94,8 +109,8 @@ test.describe('Auto Apply Stop & Pause controls during active CTA monitoring (Re
       type: EXTENSION_MESSAGES.AGENT_TAB_PROGRESS_UPDATE,
       payload: {
         taskId: 'task_sp_2',
-        stage: 'monitoring_page',
-        message: 'Application CTA not visible yet after 9 attempts. Monitoring page changes automatically...',
+        stage: 'waiting_for_login',
+        message: 'Sign in on this page to continue.',
         jobTitle: 'Frontend Engineer',
         company: 'Beta Labs',
         jobUrl: `${baseUrl}/jobs/job-2`,
@@ -110,13 +125,13 @@ test.describe('Auto Apply Stop & Pause controls during active CTA monitoring (Re
     });
     await expect.poll(async () => (await getSignalsFor('task_sp_1')).length, { timeout: 3000 }).toBeGreaterThanOrEqual(1);
 
-    // Click the REAL Stop button in Tab 1's Shadow DOM progress overlay.
+    // Click the REAL Stop button in Tab 1's centered action modal.
     await page1.evaluate(() => {
       const host = document.getElementById('autofy-agent-tab-progress-host');
       host?.shadowRoot?.getElementById('autofy-ov-stop')?.click();
     });
 
-    // Overlay on Tab 1 must disappear immediately.
+    // Modal on Tab 1 must disappear immediately.
     expect(await page1.locator('#autofy-agent-tab-progress-host').count()).toBe(0);
 
     // Record counts after Stop, wait past the 650ms throttle window, mutate Tab 1 DOM heavily -> ZERO new signals!
@@ -133,12 +148,12 @@ test.describe('Auto Apply Stop & Pause controls during active CTA monitoring (Re
     await page1.waitForTimeout(500);
     expect((await getSignalsFor('task_sp_1')).length).toBe(t1CountAfterStop);
 
-    // Sibling Tab 2 MUST still be showing Monitoring overlay AND still emitting DOM signals!
+    // Sibling Tab 2 MUST still be showing its modal AND still emitting DOM signals!
     const t2OverlayMonitoring = await page2.evaluate(() => {
       const host = document.getElementById('autofy-agent-tab-progress-host');
       return host?.shadowRoot?.textContent || '';
     });
-    expect(t2OverlayMonitoring).toContain('Monitoring page');
+    expect(t2OverlayMonitoring).toContain('Sign In Required');
     await page2.evaluate(() => {
       const btn = document.createElement('button');
       btn.textContent = 'Apply Now';
@@ -160,13 +175,8 @@ test.describe('Auto Apply Stop & Pause controls during active CTA monitoring (Re
       },
     });
 
-    const t2OverlayPaused = await page2.evaluate(() => {
-      const host = document.getElementById('autofy-agent-tab-progress-host');
-      return host?.shadowRoot?.textContent || '';
-    });
-    expect(t2OverlayPaused).toContain('Paused');
-    expect(t2OverlayPaused).toContain('Paused — Resume to continue');
-    expect(t2OverlayPaused).not.toContain('Monitoring page changes automatically');
+    // On Pause, modal must hide cleanly (no floating card lingering!) and ZERO new signals while paused.
+    expect(await page2.locator('#autofy-agent-tab-progress-host').count()).toBe(0);
 
     // Mutate Tab 2 DOM past throttle window -> ZERO new signals while paused!
     const t2CountAfterPause = (await getSignalsFor('task_sp_2')).length;

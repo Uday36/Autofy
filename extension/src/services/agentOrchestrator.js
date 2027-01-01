@@ -1098,22 +1098,25 @@ export async function runAutonomousApplication(
           continue;
         }
 
-        // Neither a CTA nor a form was found during the 9 attempts -> DO NOT pause!
-        // Keep the task ACTIVE, enable DOM mutation monitoring, and schedule a durable MV3 alarm.
+        // Neither a CTA nor a form was found during this retry cycle -> keep task ACTIVE
+        // with continuous adaptive retries via DOM mutation observer + persistent alarm.
         if (!discoveredCta && !legacyFallbackHit) {
           if (await checkCancelled()) return session;
           await enableDomWatch(tabId);
-          await scheduleTaskRetryAlarm(resolvedTaskId, 30_000, { chromeApi, kind: 'cta_retry' });
+          const nextMonitorCount = (retryState.monitorChecks || 0) + 1;
+          // Adaptive backoff: 15s -> 20s -> 30s -> capped 45s (never tight loop, never terminates at 9).
+          const adaptiveDelayMs = Math.min(45_000, 15_000 + Math.min(nextMonitorCount, 6) * 5_000);
+          await scheduleTaskRetryAlarm(resolvedTaskId, adaptiveDelayMs, { chromeApi, kind: 'cta_retry' });
           return emit({
             stage: AGENT_STAGES.MONITORING_PAGE,
             ctaRetry: {
               ...retryState,
               phase: 'monitoring',
-              attempt: MAX_CTA_RETRY_ATTEMPTS,
-              nextCheckAtMs: Date.now() + 30_000,
+              attempt: (retryState.attempt || MAX_CTA_RETRY_ATTEMPTS),
+              monitorChecks: nextMonitorCount,
+              nextCheckAtMs: Date.now() + adaptiveDelayMs,
             },
-            message:
-              'Application CTA not visible yet after 9 attempts. Monitoring page changes automatically...',
+            message: 'Looking for application form',
           });
         }
 
@@ -1238,10 +1241,27 @@ export async function runAutonomousApplication(
         message: 'Application form detected.',
       });
 
+      // Scroll visible modal / page BEFORE scanning for autofill so below-the-fold and
+      // lazy-loaded fields (e.g. Internshala availability, required questions) are discovered.
+      let activeFormState = state;
+      const preFillScroll = await sendMessageFn(tabId, {
+        type: EXTENSION_MESSAGES.AGENT_SCROLL_DISCOVER,
+        maxSteps: 3,
+      }).catch(() => null);
+      if (preFillScroll?.scrolledWindow || preFillScroll?.scrolledModal || preFillScroll?.discoveredMore) {
+        activeFormState = (await sendMessageFn(tabId, {
+          type: EXTENSION_MESSAGES.AGENT_INSPECT_PAGE,
+        })) || state;
+      }
+
       // STEP 5 — Build autofill plan using shared Personal Answer Library + Answer Memory + Profile
-      const fields = Array.isArray(state.scan?.fields) ? state.scan.fields : [];
+      const fields = Array.isArray(activeFormState.scan?.fields)
+        ? activeFormState.scan.fields
+        : Array.isArray(state.scan?.fields)
+          ? state.scan.fields
+          : [];
       const hasFileField = fields.some((f) => f.type === 'file');
-      const stepFp = state.scan?.stepInfo?.stepFingerprint || `step_${session.stepCount + 1}`;
+      const stepFp = activeFormState.scan?.stepInfo?.stepFingerprint || state.scan?.stepInfo?.stepFingerprint || `step_${session.stepCount + 1}`;
 
       await emit({
         stage: AGENT_STAGES.FILLING_DETAILS,
@@ -1605,9 +1625,9 @@ export async function runAutonomousApplication(
           );
           return emit({
             stage: AGENT_STAGES.SUBMISSION_UNCONFIRMED,
-            pauseReason: 'submission_unconfirmed',
-            verificationStatus: 'needs_review',
-            message: 'Submit was clicked, but confirmation was not detected yet. Check the tab before retrying.',
+            pauseReason: 'submission_pending_confirmation',
+            verificationStatus: 'submission_pending_confirmation',
+            message: 'Awaiting submission confirmation.',
           });
         }
 

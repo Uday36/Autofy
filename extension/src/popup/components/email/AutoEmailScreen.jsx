@@ -15,6 +15,7 @@ import {
   formatQueueSendButtonLabel,
   isValidEmailAddress,
   loadAutoEmailState,
+  parseBulkRecipients,
   partitionEmailQueue,
   removeQueuedEmail,
   resolveRecipientList,
@@ -77,6 +78,7 @@ export default function AutoEmailScreen({
   const [lastBatchSuccess, setLastBatchSuccess] = useState(null); // { count, sentAt } | null
   const [sendProgress, setSendProgress] = useState(null); // { current, total, email, id } | null
   const [invalidQueueIds, setInvalidQueueIds] = useState([]);
+  const [bulkRecipientsText, setBulkRecipientsText] = useState('');
   const [gmailConnected, setGmailConnected] = useState(false);
   const [gmailBusy, setGmailBusy] = useState(false);
 
@@ -300,9 +302,14 @@ export default function AutoEmailScreen({
     });
   }, [detectedEmails]);
 
+  const parsedBulkRecipients = useMemo(
+    () => parseBulkRecipients(bulkRecipientsText, MAX_AUTO_EMAIL_RECIPIENTS),
+    [bulkRecipientsText]
+  );
+
   const invalidManualEmails = useMemo(
-    () => findInvalidEmailInputs(emailInputs),
-    [emailInputs]
+    () => Array.from(new Set([...findInvalidEmailInputs(emailInputs), ...parsedBulkRecipients.invalid])),
+    [emailInputs, parsedBulkRecipients.invalid]
   );
 
   const invalidManualSet = useMemo(
@@ -313,13 +320,23 @@ export default function AutoEmailScreen({
   const manualValidEmails = useMemo(
     () =>
       Array.from(
-        new Set(
-          emailInputs
+        new Set([
+          ...emailInputs
             .map((val) => val.trim().toLowerCase())
-            .filter(isValidEmailAddress)
-        )
+            .filter(isValidEmailAddress),
+          ...parsedBulkRecipients.valid,
+        ])
       ),
-    [emailInputs]
+    [emailInputs, parsedBulkRecipients.valid]
+  );
+
+  const totalUniqueManualCount = useMemo(
+    () =>
+      new Set([
+        ...emailInputs.map((v) => v.trim().toLowerCase()).filter(isValidEmailAddress),
+        ...parsedBulkRecipients.valid,
+      ]).size + parsedBulkRecipients.overflowCount,
+    [emailInputs, parsedBulkRecipients.valid, parsedBulkRecipients.overflowCount]
   );
 
   const resolvedRecipients = useMemo(
@@ -435,6 +452,14 @@ export default function AutoEmailScreen({
     const trimmedData = jobData.trim();
     if (trimmedData.length < 10) {
       setErrorMessage('Paste job details or a job description (at least 10 characters).');
+      return;
+    }
+
+    if (parsedBulkRecipients.overflowCount > 0 || totalUniqueManualCount > MAX_AUTO_EMAIL_RECIPIENTS) {
+      setErrorMessage(
+        parsedBulkRecipients.overflowError ||
+          `Maximum ${MAX_AUTO_EMAIL_RECIPIENTS} unique recipients per bulk operation. Found ${totalUniqueManualCount} valid addresses.`
+      );
       return;
     }
 
@@ -817,6 +842,36 @@ export default function AutoEmailScreen({
               );
             })}
           </div>
+          <label className="block space-y-1 pt-1">
+            <span className="flex items-center justify-between text-[10.5px] font-medium text-[#5c6562]">
+              <span>Or paste multiple emails (up to {MAX_AUTO_EMAIL_RECIPIENTS})</span>
+              {manualValidEmails.length > 0 && (
+                <span className="font-semibold text-[#114239]">
+                  {manualValidEmails.length}/{MAX_AUTO_EMAIL_RECIPIENTS} valid
+                  {parsedBulkRecipients.duplicateCount > 0
+                    ? ` · ${parsedBulkRecipients.duplicateCount} dup removed`
+                    : ''}
+                </span>
+              )}
+            </span>
+            <textarea
+              rows={2}
+              value={bulkRecipientsText}
+              onChange={(e) => setBulkRecipientsText(e.target.value)}
+              placeholder="hr@a.com, jobs@b.com; Name <recruiter@c.com>"
+              aria-label="Paste bulk recipient email addresses"
+              className="w-full resize-y rounded-[4px] border border-[#d7d0c3] bg-white px-2.5 py-1.5 text-[11.5px] text-[#18221f] outline-none placeholder:text-[#8c8982] focus:border-[#114239] focus:ring-2 focus:ring-[#114239]/15"
+            />
+            {parsedBulkRecipients.overflowError && (
+              <p className="text-[10.5px] font-semibold text-rose-700">{parsedBulkRecipients.overflowError}</p>
+            )}
+            {parsedBulkRecipients.invalid.length > 0 && (
+              <p className="text-[10.5px] text-rose-700">
+                Invalid ({parsedBulkRecipients.invalid.length}): {parsedBulkRecipients.invalid.slice(0, 5).join(', ')}
+                {parsedBulkRecipients.invalid.length > 5 ? '...' : ''}
+              </p>
+            )}
+          </label>
         </div>
 
         {/* Data * */}

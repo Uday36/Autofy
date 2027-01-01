@@ -18,7 +18,18 @@ describe('Browser Discovery Agent — URLs, extraction & safety', () => {
       internships: [{ jobTitle: 'Full Stack Intern' }],
     });
     assert.equal(search.query, 'Full Stack Intern');
-    assert.equal(search.location, 'Indore');
+    assert.equal(search.location, 'Worldwide');
+
+    const localSearch = deriveSearchFromProfile(
+      {
+        personal: { city: 'Indore, MP' },
+        skills: { frameworks: ['React', 'Node.js'] },
+        internships: [{ jobTitle: 'Full Stack Intern' }],
+      },
+      null,
+      { globalSearch: false }
+    );
+    assert.equal(localSearch.location, 'Indore');
 
     for (const id of ['unstop', 'internshala', 'naukri', 'indeed', 'apna', 'linkedin']) {
       const url = buildPortalSearchUrl(id, search);
