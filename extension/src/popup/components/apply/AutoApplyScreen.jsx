@@ -62,6 +62,10 @@ import AgentProgressCard from './AgentProgressCard.jsx';
 import AppliedJobsScreen from './AppliedJobsScreen.jsx';
 import CentralActivityPanel from './CentralActivityPanel.jsx';
 import PortalSelectionPanel from './PortalSelectionPanel.jsx';
+import {
+  findActiveAutoApplyTaskForTab,
+  mapTaskToSession,
+} from './mapTaskToSession.js';
 
 const FEED_TABS = [
   { id: 'for_you', label: 'For you' },
@@ -448,37 +452,13 @@ export default function AutoApplyScreen({
 
   // Show the durable Auto Apply task matching the currently active browser tab when one exists,
   // falling back cleanly to the legacy in-memory/local agentSession.
-  const activeTabTask = useMemo(() => {
-    if (!Number.isInteger(activeTabInfo.tabId) || tasks.length === 0) return null;
-    const matches = tasks.filter((t) => t.tabId === activeTabInfo.tabId);
-    if (matches.length === 0) return null;
-    return (
-      matches.find((t) => t.status === TASK_STATUSES.RUNNING || t.status === TASK_STATUSES.WAITING) ||
-      matches.find((t) => t.status === TASK_STATUSES.PAUSED) ||
-      matches[0]
-    );
-  }, [activeTabInfo.tabId, tasks]);
+  const activeTabTask = useMemo(
+    () => findActiveAutoApplyTaskForTab(tasks, activeTabInfo.tabId),
+    [activeTabInfo.tabId, tasks]
+  );
 
   const effectiveAgentSession = useMemo(() => {
-    if (activeTabTask) {
-      return {
-        taskId: activeTabTask.taskId,
-        tabId: activeTabTask.tabId,
-        mode: activeTabTask.mode,
-        stage: activeTabTask.stage || (activeTabTask.status === TASK_STATUSES.PAUSED ? AGENT_STAGES.PAUSED : activeTabTask.status === TASK_STATUSES.STOPPED ? AGENT_STAGES.STOPPED : AGENT_STAGES.IDLE),
-        job: activeTabTask.jobContext || {},
-        message: activeTabTask.message || activeTabTask.pauseReason || '',
-        aiDecisions: activeTabTask.aiDecisions || [],
-        stepCount: activeTabTask.progress?.stepsCompleted || 0,
-        filledTotal: activeTabTask.progress?.filledCount || 0,
-        adapterName: activeTabTask.portalName || '',
-        manualItems: activeTabTask.manualItems || [],
-        ctaRetry: activeTabTask.recovery?.ctaRetry || null,
-        recovery: activeTabTask.recovery || null,
-        _fromTaskRegistry: true,
-        _status: activeTabTask.status,
-      };
-    }
+    if (activeTabTask) return mapTaskToSession(activeTabTask);
     return agentSession;
   }, [activeTabTask, agentSession]);
 
@@ -1123,6 +1103,11 @@ export default function AutoApplyScreen({
           }
           if (onStartFillOnNewTab) onStartFillOnNewTab();
         }}
+        onRemove={
+          effectiveAgentSession?._fromTaskRegistry
+            ? () => handleDeleteTask(effectiveAgentSession.taskId)
+            : undefined
+        }
         onDismiss={effectiveAgentSession?._fromTaskRegistry ? undefined : handleDismissSession}
       />
 

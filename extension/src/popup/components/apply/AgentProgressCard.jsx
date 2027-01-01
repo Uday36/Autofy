@@ -11,16 +11,17 @@ const STAGE_LABEL = {
   [AGENT_STAGES.INSPECTING_REQUIREMENTS]: 'Inspecting job requirements',
   [AGENT_STAGES.CHECKING_LOGIN]: 'Checking page',
   [AGENT_STAGES.REASONING]: 'Analysing next step',
-  [AGENT_STAGES.SEARCHING_CTA]: 'Searching for application CTA',
-  [AGENT_STAGES.MONITORING_PAGE]: 'Monitoring page changes',
+  [AGENT_STAGES.SEARCHING_CTA]: 'Looking for form',
+  [AGENT_STAGES.MONITORING_PAGE]: 'Looking for form',
   [AGENT_STAGES.OPENING_PORTAL]: 'Opening application portal',
   [AGENT_STAGES.FORM_DETECTED]: 'Application form detected',
   [AGENT_STAGES.WAITING_FOR_LOGIN]: 'Waiting for login',
   [AGENT_STAGES.WAITING_FOR_OTP]: 'Waiting for OTP',
   [AGENT_STAGES.WAITING_FOR_CAPTCHA]: 'Waiting for CAPTCHA',
-  [AGENT_STAGES.WAITING_FOR_PAGE_LOAD]: 'Waiting for page loading',
-  [AGENT_STAGES.WAITING_FOR_USER_INFO]: 'Waiting for user info',
-  [AGENT_STAGES.FINDING_FORM]: 'Searching for application CTA',
+  [AGENT_STAGES.WAITING_FOR_PAGE_LOAD]: 'Loading page',
+  [AGENT_STAGES.WAITING_FOR_USER_INFO]: 'Needs your input',
+  [AGENT_STAGES.NEEDS_USER_ACTION]: 'Needs your input',
+  [AGENT_STAGES.FINDING_FORM]: 'Looking for form',
   [AGENT_STAGES.FILLING_DETAILS]: 'Filling application',
   [AGENT_STAGES.UPLOADING_RESUME]: 'Uploading resume',
   [AGENT_STAGES.ANSWERING_QUESTIONS]: 'Completing application questions',
@@ -29,10 +30,14 @@ const STAGE_LABEL = {
   [AGENT_STAGES.READY_FOR_REVIEW]: 'Ready for final review',
   [AGENT_STAGES.AWAITING_USER_SUBMISSION]: 'Ready for final review',
   [AGENT_STAGES.SUBMITTING]: 'Submitting application',
-  [AGENT_STAGES.SUBMISSION_UNCONFIRMED]: 'Submission unconfirmed',
+  [AGENT_STAGES.SUBMISSION_PENDING_CONFIRMATION]: 'Awaiting confirmation',
+  [AGENT_STAGES.SUBMISSION_UNCONFIRMED]: 'Awaiting confirmation',
+  [AGENT_STAGES.CONFIRMED]: 'Submission confirmed',
   [AGENT_STAGES.SUBMITTED]: 'Submission confirmed',
   [AGENT_STAGES.JOB_UNAVAILABLE]: 'Job unavailable',
-  [AGENT_STAGES.APPLICATION_BLOCKED]: 'Application blocked',
+  [AGENT_STAGES.APPLICATION_BLOCKED]: 'Blocked',
+  [AGENT_STAGES.BLOCKED]: 'Blocked',
+  [AGENT_STAGES.FAILED]: 'Failed',
   [AGENT_STAGES.PAUSED]: 'Paused',
   [AGENT_STAGES.STOPPED]: 'Stopped',
   [AGENT_STAGES.UNSUPPORTED]: 'Manual handoff',
@@ -68,6 +73,7 @@ const RESUMABLE_STAGES = new Set([
   AGENT_STAGES.WAITING_FOR_OTP,
   AGENT_STAGES.WAITING_FOR_CAPTCHA,
   AGENT_STAGES.WAITING_FOR_USER_INFO,
+  AGENT_STAGES.NEEDS_USER_ACTION,
   AGENT_STAGES.PAUSED,
 ]);
 
@@ -77,6 +83,7 @@ export default function AgentProgressCard({
   onPause,
   onStop,
   onResume,
+  onRemove,
   onCheckSubmission,
   onOpenFillReview,
   onDismiss,
@@ -88,7 +95,7 @@ export default function AgentProgressCard({
   const stage = session.stage || AGENT_STAGES.IDLE;
   const isActive = running || ACTIVE_STAGES.has(stage);
   const canResume = !running && RESUMABLE_STAGES.has(stage);
-  const isSubmitted = stage === AGENT_STAGES.SUBMITTED;
+  const isSubmitted = stage === AGENT_STAGES.SUBMITTED || stage === AGENT_STAGES.CONFIRMED;
   const isDone =
     stage === AGENT_STAGES.READY_FOR_REVIEW ||
     stage === AGENT_STAGES.AWAITING_USER_SUBMISSION;
@@ -97,18 +104,18 @@ export default function AgentProgressCard({
     stage === AGENT_STAGES.WAITING_FOR_OTP ||
     stage === AGENT_STAGES.WAITING_FOR_CAPTCHA ||
     stage === AGENT_STAGES.WAITING_FOR_USER_INFO ||
+    stage === AGENT_STAGES.NEEDS_USER_ACTION ||
     stage === AGENT_STAGES.JOB_UNAVAILABLE ||
     stage === AGENT_STAGES.APPLICATION_BLOCKED ||
+    stage === AGENT_STAGES.BLOCKED ||
+    stage === AGENT_STAGES.FAILED ||
     stage === AGENT_STAGES.UNSUPPORTED ||
     stage === AGENT_STAGES.ERROR;
 
-  const ctaRetry = session.ctaRetry || session.recovery?.ctaRetry || null;
   const retryBadgeText =
-    stage === AGENT_STAGES.SEARCHING_CTA && ctaRetry?.attempt > 0
-      ? `Attempt ${ctaRetry.attempt} of ${ctaRetry.maxAttempts || 9}`
-      : stage === AGENT_STAGES.MONITORING_PAGE
-        ? 'Monitoring page changes'
-        : null;
+    stage === AGENT_STAGES.SEARCHING_CTA || stage === AGENT_STAGES.MONITORING_PAGE
+      ? 'Looking for form'
+      : null;
 
   const badgeTone = isSubmitted
     ? 'bg-emerald-100 text-emerald-900'
@@ -256,6 +263,16 @@ export default function AgentProgressCard({
             className="flex-1 rounded-[4px] border border-[#114239] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#114239] hover:bg-[#f6f2e9]"
           >
             Review Application
+          </button>
+        )}
+
+        {onRemove && !confirmStop && (
+          <button
+            type="button"
+            onClick={onRemove}
+            className="rounded-[4px] border border-[#d8d1c4] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#5c6562] hover:bg-[#f6f2e9]"
+          >
+            Remove
           </button>
         )}
       </div>

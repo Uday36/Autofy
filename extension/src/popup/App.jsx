@@ -3,6 +3,7 @@ import {
   APP_NAME,
   AUTOFILL_MODES,
   EXTENSION_MESSAGES,
+  TASK_STATUSES,
 } from '../../../shared/constants.js';
 import {
   fetchBackendHealth,
@@ -46,7 +47,12 @@ import {
   normalizeTabUiState,
   saveTabUiState,
 } from '../services/tabStateStore.js';
+import AgentProgressCard from './components/apply/AgentProgressCard.jsx';
 import AutoApplyScreen from './components/apply/AutoApplyScreen.jsx';
+import {
+  findActiveAutoApplyTaskForTab,
+  mapTaskToSession,
+} from './components/apply/mapTaskToSession.js';
 import AuthScreen from './components/auth/AuthScreen.jsx';
 import DocsScreen from './components/docs/DocsScreen.jsx';
 import AutoEmailScreen from './components/email/AutoEmailScreen.jsx';
@@ -86,7 +92,10 @@ export default function App() {
   const [dismissedDetectionKey, setDismissedDetectionKey] = useState('');
   const [pastedJd, setPastedJd] = useState('');
   const [activeTabId, setActiveTabId] = useState(null);
+  const [activeTabAutoApplyTask, setActiveTabAutoApplyTask] = useState(null);
+  const [reviewingTaskId, setReviewingTaskId] = useState('');
   const [tabUiHydrated, setTabUiHydrated] = useState(false);
+  const autoApplySyncSeqRef = useRef(0);
   const tabUiHydratedRef = useRef(false);
   tabUiHydratedRef.current = tabUiHydrated;
   const activeTabIdRef = useRef(null);
@@ -226,6 +235,44 @@ export default function App() {
     [applyUiStateToView, getTabUiCacheKey, readCurrentUiSnapshot]
   );
 
+  const syncActiveTabAutoApplyTask = useCallback(async (targetTabId) => {
+    const seq = ++autoApplySyncSeqRef.current;
+    if (
+      !authUserIdRef.current ||
+      !Number.isInteger(targetTabId) ||
+      targetTabId <= 0 ||
+      typeof chrome === 'undefined' ||
+      !chrome.runtime?.sendMessage
+    ) {
+      setActiveTabAutoApplyTask(null);
+      return null;
+    }
+    try {
+      const res = await chrome.runtime.sendMessage({
+        type: EXTENSION_MESSAGES.TASK_LIST,
+        activeOnly: true,
+      });
+      if (seq !== autoApplySyncSeqRef.current || activeTabIdRef.current !== targetTabId) {
+        return null;
+      }
+      const matched = res?.ok ? findActiveAutoApplyTaskForTab(res.tasks || [], targetTabId) : null;
+      setActiveTabAutoApplyTask(matched);
+      return matched;
+    } catch {
+      if (seq === autoApplySyncSeqRef.current && activeTabIdRef.current === targetTabId) {
+        setActiveTabAutoApplyTask(null);
+      }
+      return null;
+    }
+  }, []);
+
+  // Re-sync whenever auth finishes restoring OR activeTabId changes (covers panel reopen race).
+  useEffect(() => {
+    if (authState.authenticated && Number.isInteger(activeTabId) && activeTabId > 0) {
+      syncActiveTabAutoApplyTask(activeTabId).catch(() => {});
+    }
+  }, [authState.authenticated, activeTabId, syncActiveTabAutoApplyTask]);
+
   const hydrateTabUi = useCallback(
     async ({ tabId = null, currentUrl = '', userId = authUserIdRef.current, instantFromCache = false } = {}) => {
       const seq = ++tabSwitchSeqRef.current;
@@ -259,15 +306,19 @@ export default function App() {
       setActiveTabId(tabId);
       applyUiStateToView(resolved, { tabId });
       setTabUiHydrated(true);
+      setActiveTabAutoApplyTask(null);
+      syncActiveTabAutoApplyTask(tabId).catch(() => {});
       return { tabId, state: resolved, changed: false, stale: false };
     },
-    [applyUiStateToView, getTabUiCacheKey]
+    [applyUiStateToView, getTabUiCacheKey, syncActiveTabAutoApplyTask]
   );
 
   const handleUnauthorized = useCallback((message) => {
     invalidatePersonalLibraryCache();
     tabUiCacheRef.current.clear();
     clearAllTabUiStates().catch(() => {});
+    setActiveTabAutoApplyTask(null);
+    setReviewingTaskId('');
     setAuthState({ loading: false, authenticated: false, user: null });
     setTabUiHydrated(false);
     applyUiStateToView(DEFAULT_TAB_UI_STATE);
@@ -686,6 +737,8 @@ export default function App() {
             lastJobFpRef.current = '';
             activeJobContextRef.current = null;
             setActiveJobContext(null);
+            setActiveTabAutoApplyTask(null);
+            setReviewingTaskId('');
             activeTabIdRef.current = null;
             scheduleCheck({ forceScan: false, tabSwitched: true, skipDelayed: true });
           }
@@ -734,6 +787,13 @@ export default function App() {
             skipDelayed: isEmailOrBrowser,
             expectedTabId: message.tabId,
           });
+        }
+        return;
+      }
+
+      if (message?.type === EXTENSION_MESSAGES.TASK_UPDATED) {
+        if (Number.isInteger(activeTabIdRef.current) && activeTabIdRef.current > 0) {
+          syncActiveTabAutoApplyTask(activeTabIdRef.current).catch(() => {});
         }
         return;
       }
@@ -1305,6 +1365,56 @@ export default function App() {
 
           {authState.loading || (isSignedIn && !tabUiHydrated) ? (
             <LoadingState message={authState.loading ? 'Restoring your session...' : 'Syncing active tab...'} />
+          ) : activeView === 'fill' &&
+            homeFeature !== 'email' &&
+            homeFeature !== 'apply' &&
+            activeTabAutoApplyTask &&
+            reviewingTaskId !== activeTabAutoApplyTask.taskId ? (
+            <div key={`aa-tab-${activeTabAutoApplyTask.taskId}`} className="space-y-2.5">
+              <AgentProgressCard
+                session={mapTaskToSession(activeTabAutoApplyTask)}
+                running={activeTabAutoApplyTask.status === TASK_STATUSES.RUNNING}
+                onPause={() => {
+                  chrome?.runtime?.sendMessage?.({
+                    type: EXTENSION_MESSAGES.TASK_PAUSE,
+                    taskId: activeTabAutoApplyTask.taskId,
+                  }).then(() => syncActiveTabAutoApplyTask(activeTabIdRef.current)).catch(() => {});
+                }}
+                onResume={() => {
+                  chrome?.runtime?.sendMessage?.({
+                    type: EXTENSION_MESSAGES.TASK_RESUME,
+                    taskId: activeTabAutoApplyTask.taskId,
+                  }).then(() => syncActiveTabAutoApplyTask(activeTabIdRef.current)).catch(() => {});
+                }}
+                onStop={() => {
+                  const id = activeTabAutoApplyTask.taskId;
+                  setActiveTabAutoApplyTask(null);
+                  chrome?.runtime?.sendMessage?.({
+                    type: EXTENSION_MESSAGES.TASK_STOP,
+                    taskId: id,
+                  }).catch(() => {});
+                }}
+                onRemove={() => {
+                  const id = activeTabAutoApplyTask.taskId;
+                  setActiveTabAutoApplyTask(null);
+                  chrome?.runtime?.sendMessage?.({
+                    type: EXTENSION_MESSAGES.TASK_DELETE,
+                    taskId: id,
+                  }).catch(() => {});
+                }}
+                onCheckSubmission={() => {
+                  chrome?.runtime?.sendMessage?.({
+                    type: EXTENSION_MESSAGES.TASK_CHECK_SUBMISSION,
+                    taskId: activeTabAutoApplyTask.taskId,
+                    tabId: activeTabAutoApplyTask.tabId,
+                  }).then(() => syncActiveTabAutoApplyTask(activeTabIdRef.current)).catch(() => {});
+                }}
+                onOpenFillReview={() => {
+                  setReviewingTaskId(activeTabAutoApplyTask.taskId);
+                  commitTabUiState(activeTabIdRef.current, { activeView: 'fill', homeFeature: 'fill' });
+                }}
+              />
+            </div>
           ) : isJobView ? (
             <JobContextScreen
               key={`job-${activeTabId ?? 'none'}`}
