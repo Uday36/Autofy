@@ -1,4 +1,5 @@
 import rateLimit from 'express-rate-limit';
+import { env } from '../config/env.js';
 
 function userOrIpKey(req) {
   if (req.auth?.userId) {
@@ -47,18 +48,20 @@ export const authGeneralLimiter = rateLimit({
 });
 
 export const otpSendIpLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 10,
+  windowMs: env.otpRateLimitWindowMs,
+  limit: env.otpIpMaxPerWindow,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  message: {
-    error: 'Too many verification code requests from this IP. Please try again later.',
-  },
+  handler: createRateLimitHandler(
+    'Too many verification code requests from this IP. Please try again later.',
+    'OTP_IP_RATE_LIMITED',
+    'email_otp_ip'
+  ),
 });
 
 export const otpSendEmailLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 5,
+  windowMs: env.otpRateLimitWindowMs,
+  limit: env.otpMaxPerEmailWindow,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   keyGenerator(req) {
@@ -68,19 +71,23 @@ export const otpSendEmailLimiter = rateLimit({
     }
     return `ip:${req.ip || 'unknown'}`;
   },
-  message: {
-    error: 'Too many verification code requests for this email. Please try again later.',
-  },
+  handler: createRateLimitHandler(
+    'Too many verification code requests for this email. Please try again later.',
+    'OTP_EMAIL_RATE_LIMITED',
+    'email_otp'
+  ),
 });
 
 export const otpVerifyIpLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 15,
+  windowMs: env.otpRateLimitWindowMs,
+  limit: env.otpVerifyIpMaxPerWindow,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  message: {
-    error: 'Too many verification attempts. Please try again later.',
-  },
+  handler: createRateLimitHandler(
+    'Too many verification attempts. Please try again later.',
+    'OTP_VERIFY_IP_RATE_LIMITED',
+    'email_otp_verify'
+  ),
 });
 
 export const resumeUploadLimiter = rateLimit({
@@ -155,6 +162,58 @@ export const applicationAnswerLimiter = rateLimit({
   message: {
     error: 'Too many AI answer requests. Please wait a few minutes and try again.',
   },
+});
+
+export const applicationEmailGenerateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 300,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: userOrIpKey,
+  handler: createRateLimitHandler(
+    'Auto Email AI generation rate limit reached. Please wait a moment and try again.',
+    'EMAIL_GENERATE_RATE_LIMITED',
+    'auto_email_ai'
+  ),
+});
+
+export const applicationEmailConnectLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: userOrIpKey,
+  handler: createRateLimitHandler(
+    'Too many Gmail connection attempts. Please wait a few minutes and try again.',
+    'GMAIL_CONNECT_RATE_LIMITED',
+    'gmail_oauth'
+  ),
+});
+
+export const applicationEmailSendLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 450,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: userOrIpKey,
+  handler: createRateLimitHandler(
+    'Auto Email send rate limit reached. Please wait a moment and retry remaining recipients.',
+    'GMAIL_SEND_RATE_LIMITED',
+    'auto_email_send'
+  ),
+});
+
+export const applicationEmailOperationLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 450,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  keyGenerator: userOrIpKey,
+  handler: createRateLimitHandler(
+    'Auto Email operation sync rate limit reached. Please wait briefly and try again.',
+    'EMAIL_OPERATION_RATE_LIMITED',
+    'auto_email_operations'
+  ),
 });
 
 export const jobDiscoveryLimiter = rateLimit({

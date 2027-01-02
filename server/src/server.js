@@ -5,6 +5,7 @@ import {
   startPersistentDiscoveryScheduler,
   stopPersistentDiscoveryScheduler,
 } from './services/discovery/discoveryScheduler.js';
+import { recoverInterruptedEmailOperations } from './services/emailOperationService.js';
 
 async function startServer() {
   const readiness = evaluateProductionReadiness(env);
@@ -20,6 +21,7 @@ async function startServer() {
 
   const app = createApp();
   await connectDatabase();
+  recoverInterruptedEmailOperations().catch(() => {});
   startPersistentDiscoveryScheduler();
 
   const server = app.listen(env.port, () => {

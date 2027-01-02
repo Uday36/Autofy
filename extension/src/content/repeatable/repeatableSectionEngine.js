@@ -59,13 +59,20 @@ const SECTION_DEFINITIONS = Object.freeze([
     attrRegex: /\bcertificat(?:e|ion|ions)\b/i,
     excludeRegex: /\bcertify\b|\bdeclaration\b/i,
   },
+  {
+    kind: 'languages',
+    label: 'Languages',
+    headingRegex: /^(?:languages?|spoken\s+languages?|language\s+skills?|languages?\s+known)\b/i,
+    attrRegex: /\blanguages?\b/i,
+    excludeRegex: /\bprogramming\s+languages?\b|\blanguage\s*selector\b/i,
+  },
 ]);
 
 const FORBIDDEN_BUTTON_REGEX =
   /\b(?:submit|apply|next|continue|delete|remove|trash|clear|cancel|import|upload|download|parse|autofill|close|back|previous|search|filter|reset|discard|sign|log)\b/i;
 
 const ADD_BUTTON_REGEX =
-  /^(?:\+\s*)?(?:add(?:\s+(?:another|new|more|entry|row|item|education|experience|work\s+experience|employment|internship|project|certification|license))?|\+)$/i;
+  /^(?:\+\s*)?(?:add(?:\s+(?:another|new|more|entry|row|item|education|experience|work\s+experience|employment|internships?|projects?|certifications?|licenses?|languages?))?|\+)$/i;
 
 const COMMIT_BUTTON_REGEX = /^(?:update|save|save\s+entry|save\s+changes|done)$/i;
 
@@ -224,11 +231,40 @@ export function getProfileRecordsForSection(profile, sectionKind) {
       }));
   }
 
+  if (sectionKind === 'languages') {
+    const rawLangs = Array.isArray(profile.languages) ? profile.languages : [];
+    const seenLang = new Set();
+    const outLangs = [];
+    for (const entry of rawLangs) {
+      const name = typeof entry === 'string'
+        ? entry.trim()
+        : String(entry?.language || entry?.name || '').trim();
+      if (!name) continue;
+      const key = normalizeText(name);
+      if (seenLang.has(key)) continue;
+      seenLang.add(key);
+      const proficiency =
+        typeof entry === 'object' && entry
+          ? String(entry.proficiency || entry.fluency || entry.overall || entry.level || '').trim()
+          : '';
+      outLangs.push({
+        recordIndex: outLangs.length,
+        language: name,
+        proficiency,
+        reading: typeof entry === 'object' && entry ? String(entry.reading || proficiency).trim() : '',
+        writing: typeof entry === 'object' && entry ? String(entry.writing || proficiency).trim() : '',
+        speaking: typeof entry === 'object' && entry ? String(entry.speaking || proficiency).trim() : '',
+      });
+    }
+    return outLangs;
+  }
+
   return [];
 }
 
 /**
  * Formats a factual date string ONLY when the required parts genuinely exist.
+ * Supports YYYY-MM-DD (type="date"), MM/DD/YYYY, MM/YYYY, type="month", and year-only.
  * Never fabricates a missing month or day.
  */
 export function formatDateForInput(rawDate, el, label = '') {
@@ -237,8 +273,9 @@ export function formatDateForInput(rawDate, el, label = '') {
 
   let year = '';
   let month = '';
+  let day = '';
 
-  const isoYm = cleaned.match(/^(\d{4})[-/](0?[1-9]|1[0-2])(?:[-/](?:0?[1-9]|[12]\d|3[01]))?$/);
+  const isoYm = cleaned.match(/^(\d{4})[-/](0?[1-9]|1[0-2])(?:[-/](0?[1-9]|[12]\d|3[01]))?$/);
   const slashMy = cleaned.match(/^(0?[1-9]|1[0-2])[-/](\d{4})$/);
   const textMy = cleaned.match(/\b([a-z]{3,9})\.?\s+(\d{4})\b/i);
   const yearOnly = cleaned.match(/\b((?:19|20)\d{2})\b/);
@@ -246,6 +283,7 @@ export function formatDateForInput(rawDate, el, label = '') {
   if (isoYm) {
     year = isoYm[1];
     month = isoYm[2].padStart(2, '0');
+    day = isoYm[3] ? isoYm[3].padStart(2, '0') : '';
   } else if (slashMy) {
     month = slashMy[1].padStart(2, '0');
     year = slashMy[2];
@@ -260,14 +298,21 @@ export function formatDateForInput(rawDate, el, label = '') {
 
   const inputType = getNormalizedInputType(el);
   const placeholder = String(el?.getAttribute?.('placeholder') || '').trim();
+  const isMonthDayYearFormat = /mm\s*[/\-]\s*dd\s*[/\-]\s*yyyy/i.test(placeholder);
   const isMonthYearFormat = /mm\s*[/\-]\s*yyyy/i.test(placeholder);
   const isYearOnlyField =
     /\b(?:year|graduation\s*year|passing\s*year|start\s*year|end\s*year)\b/i.test(label) &&
     !/mm\s*[/\-]\s*yyyy/i.test(placeholder) &&
     inputType !== 'month';
 
+  if (inputType === 'date') {
+    return month && day ? `${year}-${month}-${day}` : '';
+  }
   if (inputType === 'month') {
     return month ? `${year}-${month}` : '';
+  }
+  if (isMonthDayYearFormat) {
+    return month && day ? `${month}/${day}/${year}` : '';
   }
   if (isMonthYearFormat) {
     return month ? `${month}/${year}` : '';
@@ -291,6 +336,9 @@ function getRecordIdentityTokens(record, sectionKind) {
   if (sectionKind === 'certifications') {
     return [record.name, record.issuer].map(normalizeText).filter((t) => t.length >= 3);
   }
+  if (sectionKind === 'languages') {
+    return [record.language].map(normalizeText).filter((t) => t.length >= 2);
+  }
   return [];
 }
 
@@ -299,6 +347,7 @@ function getPrimaryRecordValue(record, sectionKind) {
   if (sectionKind === 'experience') return record.jobTitle || record.company || '';
   if (sectionKind === 'projects') return record.name || '';
   if (sectionKind === 'certifications') return record.name || '';
+  if (sectionKind === 'languages') return record.language || '';
   return '';
 }
 
@@ -555,10 +604,10 @@ export function discoverRepeatableSections(doc = globalThis.document, win = glob
     );
     if (!matchedDef) continue;
 
-    // Walk up up to 4 levels to find the smallest section wrapper containing the heading + entries/Add button.
+    // Walk up up to 6 levels to find the smallest section wrapper containing the heading + entries/Add button.
     let container = heading.parentElement;
     let bestContainer = null;
-    for (let depth = 0; depth < 4 && container; depth += 1) {
+    for (let depth = 0; depth < 6 && container; depth += 1) {
       const tag = String(container.tagName || '').toLowerCase();
       if (tag === 'body' || tag === 'html' || tag === 'main') break;
 
@@ -658,10 +707,10 @@ export function mapEditorControlsToRecord(controls, record, sectionKind, doc) {
       } else if (/\b(?:gpa|cgpa|grade|percentage)\b/.test(probe)) {
         fieldKey = 'grade';
         value = record.grade;
-      } else if (/\b(?:start\s*date|start\s*year|from\s*date|admission\s*year|joining\s*year)\b/.test(probe)) {
+      } else if (/\b(?:start\s*date|start\s*year|from\s*date|admission\s*year|joining\s*year|work\s*start|edu\s*start)\b/.test(probe) || /^\s*from\b/.test(String(label || '').toLowerCase()) || /\bfrom\b/.test(String(label || '').toLowerCase()) && /mm|yyyy|year|date/i.test(probe)) {
         fieldKey = 'startYear';
         value = formatDateForInput(record.startYear, el, label);
-      } else if (/\b(?:end\s*date|end\s*year|graduation|passing\s*year|completion|to\s*date)\b/.test(probe)) {
+      } else if (/\b(?:end\s*date|end\s*year|graduation|passing\s*year|completion|to\s*date|work\s*end|edu\s*end)\b/.test(probe) || /^\s*to\b/.test(String(label || '').toLowerCase()) || /\bto\b/.test(String(label || '').toLowerCase()) && /mm|yyyy|year|date/i.test(probe)) {
         fieldKey = 'endYear';
         value = formatDateForInput(record.endYear, el, label);
       }
@@ -684,10 +733,10 @@ export function mapEditorControlsToRecord(controls, record, sectionKind, doc) {
       } else if (/\b(?:industry|sector)\b/.test(probe)) {
         fieldKey = 'industry';
         value = record.industry; // empty unless genuinely present — never invent!
-      } else if (/\b(?:start\s*date|from\s*date|start\s*year)\b/.test(probe)) {
+      } else if (/\b(?:start\s*date|from\s*date|start\s*year|work\s*start|workstart\d*)\b/.test(probe) || /^\s*from\b/.test(String(label || '').toLowerCase()) || /\bfrom\b/.test(String(label || '').toLowerCase()) && /mm|yyyy|year|date/i.test(probe)) {
         fieldKey = 'startDate';
         value = formatDateForInput(record.startDate, el, label);
-      } else if (/\b(?:end\s*date|to\s*date|end\s*year)\b/.test(probe)) {
+      } else if (/\b(?:end\s*date|to\s*date|end\s*year|work\s*end|workend\d*)\b/.test(probe) || /^\s*to\b/.test(String(label || '').toLowerCase()) || /\bto\b/.test(String(label || '').toLowerCase()) && /mm|yyyy|year|date/i.test(probe)) {
         fieldKey = 'endDate';
         value = record.current ? '' : formatDateForInput(record.endDate, el, label);
       }
@@ -721,6 +770,23 @@ export function mapEditorControlsToRecord(controls, record, sectionKind, doc) {
       } else if (/\b(?:url|link|credential)\b/.test(probe)) {
         fieldKey = 'credentialUrl';
         value = record.credentialUrl;
+      }
+    } else if (sectionKind === 'languages') {
+      if (/\bread(?:ing)?\b/.test(probe)) {
+        fieldKey = 'reading';
+        value = record.reading || record.proficiency;
+      } else if (/\bwrit(?:e|ing)\b/.test(probe)) {
+        fieldKey = 'writing';
+        value = record.writing || record.proficiency;
+      } else if (/\bspeak(?:ing)?\b|\boral\b/.test(probe)) {
+        fieldKey = 'speaking';
+        value = record.speaking || record.proficiency;
+      } else if (/\b(?:proficiency|fluency|overall|level)\b/.test(probe)) {
+        fieldKey = 'proficiency';
+        value = record.proficiency;
+      } else if (/\blanguage\b/.test(probe)) {
+        fieldKey = 'language';
+        value = record.language;
       }
     }
 
@@ -1157,7 +1223,7 @@ export async function executeRepeatableSections({
       // 3. If no empty editor exists, try clicking `+ Add` ONCE safely.
       let clickedAdd = false;
       if (!targetEditor) {
-        const addBtn = findAddButtonInSection(section.container, section.kind, win);
+        const addBtn = findAddButtonInSection(activeSection.container, section.kind, win);
         if (!addBtn) {
           // If an open editor holds unrelated user text, preserve it and stop honestly.
           const hasPopulatedEditor = currentState.openEditors.some(
@@ -1245,7 +1311,7 @@ export async function executeRepeatableSections({
           break; // Never spam-click Add!
         }
 
-        const refreshed = inspectSectionEntries(section.container, win);
+        const refreshed = inspectSectionEntries(activeSection.container, win);
         targetEditor =
           refreshed.openEditors.find(
             (ed) => !prevEditorNodes.has(ed.container) && getEditorCurrentValues(ed).nonEmptyCount === 0
@@ -1399,4 +1465,144 @@ export async function executeRepeatableSections({
     summary,
     sections: sectionReports,
   };
+}
+
+function collectVerifiedSkills(profile, jdText = '', maxSkills = 15) {
+  if (!profile || typeof profile !== 'object') return [];
+  const raw = [];
+  const s = profile.skills;
+  if (Array.isArray(s)) {
+    raw.push(...s);
+  } else if (s && typeof s === 'object') {
+    for (const val of Object.values(s)) {
+      if (Array.isArray(val)) raw.push(...val);
+    }
+  }
+  const seen = new Set();
+  const deduped = [];
+  for (const item of raw) {
+    const clean = String(item || '').trim();
+    const key = clean.toLowerCase();
+    if (!clean || clean.length < 2 || seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(clean);
+  }
+  if (!jdText) return deduped.slice(0, maxSkills);
+  const jdLower = String(jdText || '').toLowerCase();
+  return deduped
+    .map((skill, idx) => ({
+      skill,
+      idx,
+      hit: jdLower.includes(skill.toLowerCase()) ? 0 : 1,
+    }))
+    .sort((a, b) => a.hit - b.hit || a.idx - b.idx)
+    .map((e) => e.skill)
+    .slice(0, maxSkills);
+}
+
+/**
+ * Discovers Skills autocomplete / tag-chip inputs (e.g. Workday "Type to Add Skills")
+ * and adds verified profile skills (JD-matched first), verifying each chip actually appears.
+ */
+export async function executeSkillsAutocomplete({
+  doc = globalThis.document,
+  win = globalThis.window,
+  profile = null,
+  jdText = '',
+  maxSkills = 15,
+  EventImpl = globalThis.Event,
+  waitFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  shouldStop = null,
+  onFieldVerified = null,
+} = {}) {
+  const skills = collectVerifiedSkills(profile, jdText, maxSkills);
+  if (skills.length === 0 || !doc?.querySelectorAll) {
+    return { ok: true, found: false, added: [], skippedExisting: [], failed: [] };
+  }
+
+  const inputs = Array.from(
+    doc.querySelectorAll('input[placeholder*="skill" i], input[aria-label*="skill" i], [data-automation-id="skillsSection"] input, [data-automation-id="searchBox"]')
+  ).filter((el) => {
+    if (!isElementDisplayed(el, win) || el.disabled || el.readOnly) return false;
+    const type = getNormalizedInputType(el);
+    if (type !== 'text' && type !== 'search') return false;
+    const probe = `${el.getAttribute?.('placeholder') || ''} ${el.getAttribute?.('aria-label') || ''} ${el.closest?.('[data-automation-id*="skill" i]') ? 'skill' : ''}`;
+    return /\bskills?\b/i.test(probe);
+  });
+
+  if (inputs.length === 0) {
+    return { ok: true, found: false, added: [], skippedExisting: [], failed: [] };
+  }
+
+  const input = inputs[0];
+  const container =
+    input.closest?.('[data-automation-id="skillsSection"], [data-automation-id="multiSelectContainer"], fieldset, section') ||
+    input.parentElement?.parentElement ||
+    input.parentElement;
+
+  const readChipTexts = () => {
+    if (!container?.querySelectorAll) return new Set();
+    const nodes = container.querySelectorAll(
+      '[data-automation-id="selectedItem"], [data-chip], [data-skill-chip], .chip, .tag, [role="listitem"]'
+    );
+    const set = new Set();
+    for (const n of nodes) {
+      const txt = normalizeText(n.textContent || n.getAttribute?.('aria-label') || '');
+      if (txt) set.add(txt);
+    }
+    return set;
+  };
+
+  const added = [];
+  const skippedExisting = [];
+  const failed = [];
+
+  for (const skill of skills) {
+    if (typeof shouldStop === 'function' && shouldStop()) break;
+    const normSkill = normalizeText(skill);
+    const existingBefore = readChipTexts();
+    if (existingBefore.has(normSkill)) {
+      skippedExisting.push(skill);
+      continue;
+    }
+
+    // Type skill using React-safe setter + input event
+    applyValueToElement(input, skill, { label: 'Skills', EventImpl });
+    await waitFn(120);
+
+    // Prefer clicking a matching autocomplete option if rendered
+    const optionNodes = Array.from(
+      doc.querySelectorAll('[role="option"], [data-automation-id="promptOption"]')
+    ).filter((n) => isElementDisplayed(n, win));
+    const exactOption = optionNodes.find((n) => normalizeText(n.textContent || '') === normSkill);
+    if (exactOption) {
+      exactOption.click?.();
+      await waitFn(100);
+    } else if (typeof globalThis.KeyboardEvent === 'function') {
+      input.dispatchEvent?.(new globalThis.KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+      input.dispatchEvent?.(new globalThis.KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+      await waitFn(100);
+    }
+
+    const existingAfter = readChipTexts();
+    if (existingAfter.has(normSkill) || Array.from(existingAfter).some((t) => t.includes(normSkill))) {
+      added.push(skill);
+      if (typeof onFieldVerified === 'function') {
+        try {
+          onFieldVerified(input, { label: `Skill: ${skill}`, sectionKind: 'skills' });
+        } catch {
+          // Ignore highlight errors.
+        }
+      }
+    } else {
+      failed.push(skill);
+    }
+
+    // Clear input cleanly if the autocomplete did not reset it automatically
+    if (typeof input.value === 'string' && input.value.trim()) {
+      applyValueToElement(input, '', { label: 'Skills', EventImpl });
+    }
+  }
+
+  return { ok: true, found: true, added, skippedExisting, failed };
 }

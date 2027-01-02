@@ -288,33 +288,70 @@ const googleAllowedRedirectUris = parseRedirectUris(
 const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
 const emailFrom = parseEmailFrom(process.env.EMAIL_FROM);
 
-const otpExpiryMinutes = parsePositiveInt(
+export function parsePositiveIntWithFallback(rawValue, defaultValue, min = 1, max = Number.MAX_SAFE_INTEGER) {
+  if (rawValue === undefined || rawValue === null || String(rawValue).trim() === '') {
+    return defaultValue;
+  }
+  const parsed = Number(String(rawValue).trim());
+  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
+    return defaultValue;
+  }
+  return parsed;
+}
+
+const otpExpiryMinutes = parsePositiveIntWithFallback(
   process.env.OTP_EXPIRY_MINUTES,
   10,
-  'OTP_EXPIRY_MINUTES',
   1,
-  30
+  60
 );
-const otpResendCooldownSeconds = parsePositiveInt(
+const otpResendCooldownSeconds = parsePositiveIntWithFallback(
   process.env.OTP_RESEND_COOLDOWN_SECONDS,
   60,
-  'OTP_RESEND_COOLDOWN_SECONDS',
-  15,
-  300
+  5,
+  600
 );
-const otpMaxAttempts = parsePositiveInt(
+const otpMaxAttempts = parsePositiveIntWithFallback(
   process.env.OTP_MAX_ATTEMPTS,
   5,
-  'OTP_MAX_ATTEMPTS',
   3,
-  10
+  20
 );
-const otpMaxPerHour = parsePositiveInt(
+const otpMaxPerHour = parsePositiveIntWithFallback(
   process.env.OTP_MAX_PER_HOUR,
   5,
-  'OTP_MAX_PER_HOUR',
   1,
-  20
+  50
+);
+const otpRateLimitWindowMs = parsePositiveIntWithFallback(
+  process.env.OTP_RATE_LIMIT_WINDOW_MS,
+  15 * 60 * 1000,
+  60 * 1000,
+  24 * 60 * 60 * 1000
+);
+const otpMaxPerEmailWindow = parsePositiveIntWithFallback(
+  process.env.OTP_MAX_PER_EMAIL_WINDOW,
+  5,
+  1,
+  50
+);
+const otpIpMaxPerWindow = parsePositiveIntWithFallback(
+  process.env.OTP_IP_MAX_PER_WINDOW,
+  10,
+  1,
+  200
+);
+const otpVerifyIpMaxPerWindow = parsePositiveIntWithFallback(
+  process.env.OTP_VERIFY_IP_MAX_PER_WINDOW,
+  15,
+  1,
+  200
+);
+const otpHourlyRetryAfterSeconds = parsePositiveIntWithFallback(
+  process.env.OTP_HOURLY_RETRY_AFTER_SECONDS,
+  15 * 60,
+  60,
+  3600
 );
 
 const ALLOWED_STORAGE_PROVIDERS = new Set(['local', 'gridfs', 'r2']);
@@ -459,6 +496,11 @@ export const env = Object.freeze({
   otpResendCooldownSeconds,
   otpMaxAttempts,
   otpMaxPerHour,
+  otpRateLimitWindowMs,
+  otpMaxPerEmailWindow,
+  otpIpMaxPerWindow,
+  otpVerifyIpMaxPerWindow,
+  otpHourlyRetryAfterSeconds,
 
   resumeStorageDir,
   resumeStorageProvider,

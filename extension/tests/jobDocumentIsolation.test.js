@@ -57,11 +57,11 @@ describe('Global navigation, Home=Fill Application & Auto Apply discovery reloca
     assert.match(appSrc, /\{isSignedIn && \(\s*<BottomNav/);
   });
 
-  it('keeps Home strictly focused on Fill Application (Tailor to Fill | Fill Application) with zero job listings', () => {
+  it('keeps Home strictly focused on single Fill Application action with zero job listings', () => {
     const homeSrc = fs.readFileSync(path.resolve(extRoot, 'src/popup/components/home/HomeScreen.jsx'), 'utf8');
     const applySrc = fs.readFileSync(path.resolve(extRoot, 'src/popup/components/apply/AutoApplyScreen.jsx'), 'utf8');
 
-    assert.match(homeSrc, /Tailor to Fill/);
+    assert.doesNotMatch(homeSrc, /Tailor to Fill/);
     assert.match(homeSrc, /Fill Application/);
     assert.doesNotMatch(homeSrc, /discoverJobs|TopMatchCard|CompactJobCard|Closing soon|For you/);
 

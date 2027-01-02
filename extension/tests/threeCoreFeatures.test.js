@@ -21,8 +21,8 @@ describe('Three Core Features Redesign — Home, Auto Email & Auto Apply wiring'
     const fillSrc = readExt('src/popup/components/fill/FillScreen.jsx');
     const appSrc = readExt('src/popup/App.jsx');
 
-    // Home = Fill Application only (no job listings)
-    assert.match(homeSrc, /Tailor to Fill/);
+    // Home = single Fill Application action only (no Tailor to Fill, no job listings)
+    assert.doesNotMatch(homeSrc, /Tailor to Fill/);
     assert.match(homeSrc, /Fill Application/);
     assert.doesNotMatch(homeSrc, /discoverJobs|Needs Your Input|Profile Readiness/i);
 

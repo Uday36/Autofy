@@ -36,6 +36,13 @@ const emailOtpSchema = new mongoose.Schema(
       type: Date,
       required: true,
     },
+    environment: {
+      type: String,
+      default: 'production',
+      trim: true,
+      maxlength: 24,
+      index: true,
+    },
   },
   {
     timestamps: true,
@@ -43,7 +50,10 @@ const emailOtpSchema = new mongoose.Schema(
   }
 );
 
-emailOtpSchema.index({ email: 1, createdAt: -1 }, { name: 'idx_otp_email_created' });
+emailOtpSchema.index(
+  { email: 1, environment: 1, createdAt: -1 },
+  { name: 'idx_otp_email_env_created' }
+);
 emailOtpSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0, name: 'ttl_otp_expires' });
 
 export const EmailOtp =

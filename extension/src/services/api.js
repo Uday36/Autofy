@@ -850,6 +850,57 @@ export function sendGmailEmail(payload) {
   });
 }
 
+export function verifyGmailSendStatuses(idempotencyKeys = []) {
+  return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_GMAIL_VERIFY, {
+    method: 'POST',
+    body: { idempotencyKeys },
+    timeoutMs: 20000,
+  });
+}
+
+export function createEmailOperation(payload) {
+  return authenticatedRequestJson(API_PATHS.APPLICATION_EMAIL_OPERATIONS, {
+    method: 'POST',
+    body: payload,
+    timeoutMs: 45000,
+  });
+}
+
+export function listEmailOperations(limit = 10) {
+  return authenticatedRequestJson(
+    `${API_PATHS.APPLICATION_EMAIL_OPERATIONS}?limit=${encodeURIComponent(limit)}`,
+    { method: 'GET' }
+  );
+}
+
+export function getEmailOperation(operationId) {
+  return authenticatedRequestJson(
+    `${API_PATHS.APPLICATION_EMAIL_OPERATIONS}/${encodeURIComponent(operationId)}`,
+    { method: 'GET', timeoutMs: 25000 }
+  );
+}
+
+export function processEmailOperation(operationId, options = {}) {
+  return authenticatedRequestJson(
+    `${API_PATHS.APPLICATION_EMAIL_OPERATIONS}/${encodeURIComponent(operationId)}/process`,
+    { method: 'POST', body: options, timeoutMs: 45000 }
+  );
+}
+
+export function retryEmailOperation(operationId, options = {}) {
+  return authenticatedRequestJson(
+    `${API_PATHS.APPLICATION_EMAIL_OPERATIONS}/${encodeURIComponent(operationId)}/retry-failed`,
+    { method: 'POST', body: options, timeoutMs: 45000 }
+  );
+}
+
+export function verifyEmailOperation(operationId) {
+  return authenticatedRequestJson(
+    `${API_PATHS.APPLICATION_EMAIL_OPERATIONS}/${encodeURIComponent(operationId)}/verify-uncertain`,
+    { method: 'POST', timeoutMs: 25000 }
+  );
+}
+
 export function discoverJobs({
   query = '',
   location = '',

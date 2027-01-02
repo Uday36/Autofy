@@ -744,7 +744,7 @@ export function extractContactEmailsFromText(text = '') {
   return ranked
     .sort((a, b) => a.priority - b.priority)
     .map((item) => item.email)
-    .slice(0, 100);
+    .slice(0, 200);
 }
 
 /**
@@ -956,7 +956,7 @@ export async function generateApplicationEmail(
     .map((e) => String(e || '').trim().toLowerCase())
     .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && sourceLower.includes(e));
 
-  const extractedRecipientEmails = Array.from(new Set([...regexEmails, ...verifiedAiEmails])).slice(0, 100);
+  const extractedRecipientEmails = Array.from(new Set([...regexEmails, ...verifiedAiEmails])).slice(0, 200);
 
   // Enforce requested opening sentence for job/internship applications without rewriting the rest.
   let finalBody = String(cleaned.body || '');
@@ -1229,8 +1229,22 @@ export async function sendGmailEmail(
         );
       }
       if (response.status === 429) {
+        const rawRetryAfter = response?.headers?.get?.('retry-after');
+        let retryAfterSeconds;
+        if (rawRetryAfter) {
+          const asNum = Number(String(rawRetryAfter).trim());
+          if (Number.isFinite(asNum) && asNum > 0) {
+            retryAfterSeconds = Math.ceil(asNum);
+          } else {
+            const asDate = Date.parse(String(rawRetryAfter).trim());
+            if (Number.isFinite(asDate) && asDate > Date.now()) {
+              retryAfterSeconds = Math.ceil((asDate - Date.now()) / 1000);
+            }
+          }
+        }
         throw new AppError(429, 'Gmail API rate limit reached. Please try again shortly.', {
           code: 'GMAIL_RATE_LIMITED',
+          retryAfterSeconds,
         });
       }
       throw new AppError(502, 'Gmail API could not send the email. Please try again.', {
@@ -1290,4 +1304,99 @@ export async function sendGmailEmail(
     }
     throw error;
   }
+}
+
+/**
+ * Verifies persisted delivery status for uncertain/unconfirmed email sends using
+ * user-scoped `EmailSendRecord` entries (survives backend restarts).
+ * Never fabricates confirmation and transparently notes that Gmail's send-only
+ * scope (`gmail.send`) cannot read/list the Sent folder directly.
+ */
+export async function verifyEmailSendStatus(
+  { userId, idempotencyKeys = [] },
+  { SendRecordModel = EmailSendRecord } = {}
+) {
+  assertDatabaseConnected();
+  const cleanKeys = Array.from(
+    new Set(
+      (Array.isArray(idempotencyKeys) ? idempotencyKeys : [])
+        .map((k) => String(k || '').trim().slice(0, 160))
+        .filter((k) => k.length >= 8)
+    )
+  ).slice(0, 200);
+
+  const statuses = {};
+  if (cleanKeys.length === 0) {
+    return {
+      statuses,
+      gmailReadScopeAvailable: false,
+      note: 'Gmail authorization uses send-only scope (gmail.send).',
+    };
+  }
+
+  const nowMs = Date.now();
+  const usePersistent = Boolean(
+    SendRecordModel &&
+      (SendRecordModel !== EmailSendRecord || Boolean(mongoose.connection.db))
+  );
+
+  if (usePersistent) {
+    const docs = await SendRecordModel.find({
+      userId,
+      idempotencyKey: { $in: cleanKeys },
+    }).lean();
+    const byKey = new Map(docs.map((d) => [d.idempotencyKey, d]));
+    for (const key of cleanKeys) {
+      const doc = byKey.get(key);
+      if (!doc) {
+        statuses[key] = { status: 'not_found', messageId: null };
+      } else if (doc.status === 'sent' && doc.messageId) {
+        statuses[key] = {
+          status: 'sent',
+          messageId: doc.messageId,
+          threadId: doc.threadId || null,
+          attachedResume: Boolean(doc.attachedResume),
+          fileName: doc.fileName || null,
+          sentAt: doc.sentAt ? new Date(doc.sentAt).toISOString() : null,
+        };
+      } else if (
+        doc.status === 'in_flight' &&
+        doc.expiresAt &&
+        new Date(doc.expiresAt).getTime() > nowMs
+      ) {
+        statuses[key] = {
+          status: 'in_flight',
+          messageId: null,
+          expiresAt: new Date(doc.expiresAt).toISOString(),
+        };
+      } else {
+        statuses[key] = { status: 'unknown', messageId: null };
+      }
+    }
+  } else {
+    pruneRecentSends(nowMs);
+    for (const key of cleanKeys) {
+      const entry = recentSendMap.get(`${String(userId)}:${key}`);
+      if (!entry) {
+        statuses[key] = { status: 'not_found', messageId: null };
+      } else if (entry.status === 'sent' && entry.result?.messageId) {
+        statuses[key] = {
+          status: 'sent',
+          messageId: entry.result.messageId,
+          threadId: entry.result.threadId || null,
+          attachedResume: Boolean(entry.result.attachedResume),
+          fileName: entry.result.fileName || null,
+          sentAt: entry.result.sentAt || null,
+        };
+      } else {
+        statuses[key] = { status: 'in_flight', messageId: null };
+      }
+    }
+  }
+
+  return {
+    statuses,
+    gmailReadScopeAvailable: false,
+    note: 'Verified against persisted delivery records. Gmail send-only scope (gmail.send) cannot search the Sent folder directly.',
+  };
 }

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const MAX_BULK_RECIPIENTS = 100;
+export const MAX_BULK_RECIPIENTS = 200;
 
 export const generateApplicationEmailSchema = z
   .object({
@@ -46,3 +46,64 @@ export const sendGmailEmailSchema = z
     idempotencyKey: z.string().trim().min(8).max(160).optional(),
   })
   .strict();
+
+export const verifyGmailSendSchema = z
+  .object({
+    idempotencyKeys: z
+      .array(z.string().trim().min(8).max(160))
+      .min(1, 'Provide at least one idempotency key to verify.')
+      .max(MAX_BULK_RECIPIENTS, `Maximum ${MAX_BULK_RECIPIENTS} keys per verification request.`),
+  })
+  .strict();
+
+const recipientEntrySchema = z.object({
+  email: z.string().trim().email('Enter a valid recipient email address.').max(254),
+  name: z.string().trim().max(160).optional().default(''),
+});
+
+export const createEmailOperationSchema = z
+  .object({
+    recipients: z
+      .array(recipientEntrySchema)
+      .min(1, 'Provide at least one valid recipient email address.')
+      .max(
+        MAX_BULK_RECIPIENTS,
+        `Maximum ${MAX_BULK_RECIPIENTS} unique recipients per operation.`
+      ),
+    jobTitle: z.string().trim().max(180).optional().default(''),
+    companyName: z.string().trim().max(180).optional().default(''),
+    jobDescription: z
+      .string()
+      .trim()
+      .min(10, 'Paste job details or a job description (at least 10 characters).')
+      .max(20000),
+    notes: z.string().trim().max(1000).optional().default(''),
+    attachResume: z.boolean().optional().default(true),
+    autoStart: z.boolean().optional().default(false),
+    operationId: z.string().trim().min(8).max(120).optional(),
+  })
+  .strict();
+
+export const processEmailOperationSchema = z
+  .object({
+    aiConcurrency: z.number().int().min(1).max(5).optional(),
+    aiSpacingMs: z.number().int().min(0).max(30000).optional(),
+    gmailConcurrency: z.number().int().min(1).max(3).optional(),
+    gmailSpacingMs: z.number().int().min(0).max(30000).optional(),
+    sendAfterGenerate: z.boolean().optional().default(true),
+  })
+  .strict()
+  .optional()
+  .default({});
+
+export const retryEmailOperationSchema = z
+  .object({
+    recipientEmails: z
+      .array(z.string().trim().email().max(254))
+      .max(MAX_BULK_RECIPIENTS)
+      .optional(),
+    includeVerifiedAbsent: z.boolean().optional().default(true),
+  })
+  .strict()
+  .optional()
+  .default({});

@@ -4,6 +4,7 @@ import {
   fetchGmailServerStatus,
   logoutCurrentSession,
   sendGmailEmail,
+  verifyGmailSendStatuses,
 } from '../services/api.js';
 import {
   configureTrustedStorageAccess,
@@ -41,6 +42,8 @@ import { getPreferences } from '../services/preferences.js';
 import { canAutoFillAiAnswers } from '../popup/utils/fillWorkflow.js';
 import {
   AUTO_EMAIL_SEND_DELAY_MS,
+  EMAIL_BULK_DEFAULTS,
+  EMAIL_QUEUE_STATUS,
   executeQueueSendBatch,
   loadAutoEmailState,
   partitionEmailQueue,
@@ -1201,6 +1204,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           sendResponse({ ok: false, error: 'No pending emails to send.' });
           return;
         }
+        if (activeEmailBatches.has(userId)) {
+          sendResponse({
+            ok: false,
+            status: 409,
+            code: 'BATCH_ALREADY_RUNNING',
+            error: 'A bulk email batch is already running.',
+          });
+          return;
+        }
 
         const broadcastEmailUpdate = (payload) => {
           try {
@@ -1277,7 +1289,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           queue: startQueue,
           targetIds,
           sentKeyHistory,
-          delayMs: AUTO_EMAIL_SEND_DELAY_MS,
+          delayMs: targetIds.length <= 2 ? 0 : AUTO_EMAIL_SEND_DELAY_MS,
+          maxRateLimitRetries: EMAIL_BULK_DEFAULTS.maxRateLimitRetries,
+          baseBackoffMs: EMAIL_BULK_DEFAULTS.baseBackoffMs,
+          maxBackoffMs: EMAIL_BULK_DEFAULTS.maxBackoffMs,
+          jitterRatio: EMAIL_BULK_DEFAULTS.jitterRatio,
+          verifyBeforeRetry: async (keys) => {
+            const vRes = await verifyGmailSendStatuses(keys);
+            return vRes?.ok ? vRes.data : null;
+          },
           sendOne: sendOneItem,
           onProgress: (progress) => {
             activeEmailBatches.set(userId, { progress });
@@ -1286,29 +1306,49 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           onItemUpdate: (nextQueue) => {
             // Re-read latest persisted draft fields before writing so concurrent user typing
             // during a background send batch is never clobbered.
+            const liveSentKeys = nextQueue
+              .filter((i) => i.status === EMAIL_QUEUE_STATUS.SENT && i.idempotencyKey)
+              .map((i) => i.idempotencyKey);
+            const mergedKeys = Array.from(new Set([...sentKeyHistory, ...liveSentKeys])).slice(-250);
             queuePersistState((latest) => ({
               ...latest,
               queue: nextQueue,
-              batchSentCount: startBatchSentCount,
-              sentKeyHistory,
+              batchSentCount: Math.max(startBatchSentCount, liveSentKeys.length),
+              sentKeyHistory: mergedKeys,
               lastBatchSuccess: null,
             }));
-            broadcastEmailUpdate({ sending: true, queue: nextQueue });
+            broadcastEmailUpdate({ sending: true, queue: nextQueue, sentKeyHistory: mergedKeys });
           },
         });
 
-        const newlySentSet = new Set(result.newlySentIds);
-        const remainingQueue = result.queue.filter((item) => !newlySentSet.has(item.id));
-        const updatedSentCount = startBatchSentCount + result.newlySentIds.length;
+        const remPart = partitionEmailQueue(result.queue);
+        const allSentInQueue = result.queue.filter((i) => i.status === EMAIL_QUEUE_STATUS.SENT);
         const updatedKeyHistory = Array.from(
-          new Set([...sentKeyHistory, ...result.newlySentKeys])
-        ).slice(-100);
-        const allDone = remainingQueue.length === 0 && updatedSentCount > 0;
+          new Set([
+            ...sentKeyHistory,
+            ...result.newlySentKeys,
+            ...allSentInQueue.map((i) => i.idempotencyKey).filter(Boolean),
+          ])
+        ).slice(-250);
+        const updatedSentCount = Math.max(
+          allSentInQueue.length,
+          startBatchSentCount + result.newlySentIds.length
+        );
+        const remainingIncomplete =
+          remPart.pending.length +
+          remPart.ready.length +
+          remPart.generating.length +
+          remPart.sending.length +
+          remPart.aiFailed.length +
+          remPart.failed.length +
+          remPart.uncertain.length;
+        const allDone = remainingIncomplete === 0 && updatedSentCount > 0;
         const successPayload = allDone ? { count: updatedSentCount, sentAt: Date.now() } : null;
-        const remPart = partitionEmailQueue(remainingQueue);
 
+        // Preserve confirmed Sent recipients with messageId inside partial/incomplete batches
+        // so users can inspect every recipient status across close/reopen/restart and retry failed only.
         const nextState = {
-          queue: allDone ? [] : remainingQueue,
+          queue: allDone ? [] : result.queue,
           batchSentCount: allDone ? 0 : updatedSentCount,
           sentKeyHistory: updatedKeyHistory,
           lastBatchSuccess: successPayload,
@@ -1329,7 +1369,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           gmailAuthFailed: result.gmailAuthFailed,
           gmailAuthError: result.gmailAuthError,
           rateLimited: result.rateLimited,
-          remainingFailedCount: remPart.failed.length,
+          rateLimitError: result.rateLimitError,
+          remainingFailedCount: remPart.failed.length + remPart.aiFailed.length,
           remainingUncertainCount: remPart.uncertain.length,
         });
         } finally {
@@ -1337,6 +1378,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
       })
       .catch(() => sendResponse({ ok: false, error: 'Could not start email send batch.' }));
+    return true;
+  }
+
+  if (message?.type === EXTENSION_MESSAGES.AUTO_EMAIL_VERIFY_UNCERTAIN) {
+    if (!isTrustedExtensionSender(sender)) {
+      sendResponse({ ok: false, error: 'Verification request was rejected.' });
+      return false;
+    }
+    const keys = Array.isArray(message?.idempotencyKeys) ? message.idempotencyKeys : [];
+    verifyGmailSendStatuses(keys)
+      .then((res) => sendResponse(res))
+      .catch(() => sendResponse({ ok: false, error: 'Unable to verify delivery status right now.' }));
     return true;
   }
 

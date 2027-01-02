@@ -45,15 +45,36 @@ export function verifyOtpHash(expectedHash, providedHash) {
   );
 }
 
+export function normalizeOtpEnvironment(nodeEnv = env.nodeEnv) {
+  const clean = String(nodeEnv || '').trim().toLowerCase();
+  if (clean === 'development' || clean === 'test' || clean === 'production') {
+    return clean;
+  }
+  return 'production';
+}
+
+function buildOtpEnvironmentFilter(normalizedEmail, otpEnv) {
+  // Backwards-compatible: pre-existing OTP records without `environment` belong to production.
+  if (otpEnv === 'production') {
+    return {
+      email: normalizedEmail,
+      $or: [{ environment: 'production' }, { environment: { $exists: false } }],
+    };
+  }
+  return { email: normalizedEmail, environment: otpEnv };
+}
+
 export async function createEmailOtpRecord(
   email,
   { config = env, EmailOtpModel = EmailOtp, now = new Date() } = {}
 ) {
   const normalizedEmail = email.trim().toLowerCase();
+  const otpEnv = normalizeOtpEnvironment(config.nodeEnv);
+  const envScope = buildOtpEnvironmentFilter(normalizedEmail, otpEnv);
   const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
 
   const recentCount = await EmailOtpModel.countDocuments({
-    email: normalizedEmail,
+    ...envScope,
     createdAt: { $gte: oneHourAgo },
   });
 
@@ -63,12 +84,12 @@ export async function createEmailOtpRecord(
       'Too many verification codes requested for this email. Please try again later.',
       {
         code: 'OTP_HOURLY_LIMIT',
-        retryAfterSeconds: 60 * 15,
+        retryAfterSeconds: config.otpHourlyRetryAfterSeconds || 60 * 15,
       }
     );
   }
 
-  const latest = await EmailOtpModel.findOne({ email: normalizedEmail })
+  const latest = await EmailOtpModel.findOne(envScope)
     .sort({ createdAt: -1 })
     .select('lastSentAt')
     .lean();
@@ -93,9 +114,10 @@ export async function createEmailOtpRecord(
   const codeHash = hashOtpCode(normalizedEmail, code, config);
   const expiresAt = new Date(now.getTime() + config.otpExpiryMinutes * 60 * 1000);
 
-  // Invalidate any prior unconsumed OTPs for this email so only the newest code works.
+  // Invalidate prior unconsumed OTPs ONLY within the same environment so Local Dev
+  // and Production sharing MongoDB Atlas never invalidate each other's active codes.
   await EmailOtpModel.updateMany(
-    { email: normalizedEmail, consumedAt: null },
+    { ...envScope, consumedAt: null },
     { $set: { consumedAt: now } }
   );
 
@@ -107,6 +129,7 @@ export async function createEmailOtpRecord(
     maxAttempts: config.otpMaxAttempts,
     consumedAt: null,
     lastSentAt: now,
+    environment: otpEnv,
   });
 
   return {
@@ -114,6 +137,7 @@ export async function createEmailOtpRecord(
     code,
     expiresAt,
     cooldownSeconds: config.otpResendCooldownSeconds,
+    environment: otpEnv,
   };
 }
 
@@ -123,9 +147,11 @@ export async function consumeEmailOtp(
   { config = env, EmailOtpModel = EmailOtp, now = new Date() } = {}
 ) {
   const normalizedEmail = email.trim().toLowerCase();
+  const otpEnv = normalizeOtpEnvironment(config.nodeEnv);
+  const envScope = buildOtpEnvironmentFilter(normalizedEmail, otpEnv);
 
   const record = await EmailOtpModel.findOne({
-    email: normalizedEmail,
+    ...envScope,
     consumedAt: null,
   })
     .sort({ createdAt: -1 })

@@ -153,7 +153,7 @@ describe('Workflow separation — Fill Application vs Auto Apply', () => {
     assert.match(foundSrc, /We found an application form on this page\./);
     assert.match(foundSrc, /Goes in with/);
     assert.match(foundSrc, /Fill Application/);
-    assert.match(foundSrc, /Tailor first\? Paste the job description/);
+    assert.doesNotMatch(foundSrc, /Tailor first\? Paste the job description/);
     assert.match(foundSrc, /originalFileName/);
     assert.doesNotMatch(foundSrc, /Rezifi|Last free application|mock|dummy/i);
 

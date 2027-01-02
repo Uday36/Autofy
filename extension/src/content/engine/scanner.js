@@ -37,6 +37,53 @@ const SUPPORTED_INPUT_TYPES = new Set([
 
 const FIELD_SELECTOR = 'input, textarea, select';
 
+const SITE_CHROME_AUTOMATION_RE =
+  /language[-_]?selector|locale[-_]?selector|utility[-_]?menu|sign[-_]?in|cookie[-_]?banner|notifications?[-_]?button|help[-_]?button|settings[-_]?button/i;
+
+/**
+ * Excludes non-form site chrome such as Workday's top-right `languageSelectorButton`,
+ * header navigation menus, and locale switchers so they are never treated as
+ * application questions to answer.
+ */
+function isNonFormChromeElement(el) {
+  if (!el) return false;
+  const selfProbe = [
+    el.getAttribute?.('data-automation-id') || '',
+    el.getAttribute?.('id') || '',
+    el.getAttribute?.('name') || '',
+    el.getAttribute?.('aria-label') || '',
+  ].join(' ');
+  if (SITE_CHROME_AUTOMATION_RE.test(selfProbe)) return true;
+
+  let cur = el;
+  let depth = 0;
+  let insideForm = false;
+  let insideChrome = false;
+  while (cur && depth < 12) {
+    const tag = String(cur.tagName || '').toLowerCase();
+    const role = String(cur.getAttribute?.('role') || '').toLowerCase();
+    const autoId = String(cur.getAttribute?.('data-automation-id') || '');
+    if (SITE_CHROME_AUTOMATION_RE.test(autoId)) return true;
+    if (tag === 'form' || /formfield/i.test(autoId)) {
+      insideForm = true;
+      break;
+    }
+    if (
+      tag === 'header' ||
+      tag === 'nav' ||
+      tag === 'footer' ||
+      role === 'banner' ||
+      role === 'navigation' ||
+      role === 'contentinfo'
+    ) {
+      insideChrome = true;
+    }
+    cur = cur.parentElement;
+    depth += 1;
+  }
+  return insideChrome && !insideForm;
+}
+
 const COUNTRY_COMBOBOX_EXCLUDE_REGEX =
   /\b(?:residence|birth|citizenship|nationality|origin|work|location)\b/i;
 
@@ -127,7 +174,12 @@ export function inspectCountryCodeSibling(el) {
 
     // Workday pill-based "Country Phone Code" + listbox "items selected" containing e.g.
     // "India (+91), press delete to clear value." (strictly read-only inspection).
-    if (role === 'listbox' && /\bitems?\s*selected\b|\bcountry\s*phone\s*code\b/i.test(probe)) {
+    const autoIdRaw = String(node.getAttribute?.('data-automation-id') || '');
+    if (
+      (role === 'listbox' || /country[-_]?phone[-_]?code|phone[-_]?country|selecteditem|multiselectcontainer/i.test(autoIdRaw)) &&
+      (/\bitems?\s*selected\b|\bcountry\s*phone\s*code\b/i.test(probe) ||
+        /country[-_]?phone[-_]?code|phone[-_]?country|selecteditem/i.test(autoIdRaw))
+    ) {
       const text = String(node.textContent || ariaLabel || '');
       const dialCode = extractDialCodeDigits(text);
       if (dialCode) {
@@ -219,17 +271,22 @@ export function inspectCountryCodeSibling(el) {
   const next = checkSubtree(el.nextElementSibling);
   if (next) return next;
 
+  // Walk up to 6 wrapper levels (e.g., nested React/Workday phone-field rows)
+  // stopping at semantic boundaries unless it's a Workday form-field fieldset.
   let current = parent;
   let prevBranch = el;
   let ancestorDepth = 0;
-  while (current && ancestorDepth < 4) {
+  while (current && ancestorDepth < 6) {
     const tag = String(current.tagName || '').toLowerCase();
-    if (ancestorDepth > 0 && CONTAINER_STOP_TAGS.has(tag)) {
+    const curAutoId = String(current.getAttribute?.('data-automation-id') || '');
+    const isPhoneFieldset =
+      tag === 'fieldset' && /phone|country/i.test(`${curAutoId} ${current.getAttribute?.('aria-label') || ''}`);
+    if (ancestorDepth > 0 && CONTAINER_STOP_TAGS.has(tag) && !isPhoneFieldset) {
       break;
     }
     if (current.children) {
       const groupChildren = Array.from(current.children);
-      if (groupChildren.length > 6) {
+      if (groupChildren.length > 10 && !isPhoneFieldset) {
         break;
       }
       for (const sib of groupChildren) {
@@ -859,6 +916,7 @@ export function scanDocumentForms({
     index += 1;
     if (!el || seenElements.has(el)) continue;
     seenElements.add(el);
+    if (isNonFormChromeElement(el)) continue;
 
     const inputType = getNormalizedInputType(el);
     if (inputType === 'password') {
@@ -1179,6 +1237,7 @@ export function scanDocumentForms({
       const el = entry?.el || entry;
       const ownerDoc = entry?.root || doc;
       if (!el || handledAriaWidgets.has(el) || !isElementVisible(el, win)) continue;
+      if (isNonFormChromeElement(el)) continue;
       const tag = String(el.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') continue;
 

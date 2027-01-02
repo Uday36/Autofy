@@ -18,8 +18,7 @@ export default function ApplicationFoundScreen({
 }) {
   const initialJd =
     fillContext?.extractedJd || fillContext?.job?.jobDescription || '';
-  const [showJdInput, setShowJdInput] = useState(false);
-  const [jobDescription, setJobDescription] = useState(initialJd);
+  const [jobDescription] = useState(initialJd);
   const [downloading, setDownloading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -135,42 +134,13 @@ export default function ApplicationFoundScreen({
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => setShowJdInput((prev) => !prev)}
-                className="mt-2.5 text-left text-[12px] font-semibold text-[#114239] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30"
-              >
-                {jobDescription.trim()
-                  ? 'Job description attached · Edit or tailor'
-                  : 'Tailor first? Paste the job description'}
-              </button>
-            </div>
-          </div>
-
-          {showJdInput && (
-            <div className="mt-3 space-y-2 border-t border-[#ece6da] pt-3">
-              <label htmlFor="found-jd-input" className="sr-only">
-                Job description
-              </label>
-              <textarea
-                id="found-jd-input"
-                rows={4}
-                value={jobDescription}
-                onChange={(e) => setJobDescription(e.target.value)}
-                placeholder="Paste the job description..."
-                className="w-full resize-y rounded-[2px] border border-[#d7d0c3] bg-white px-2.5 py-2 text-[11px] leading-relaxed text-[#18221f] outline-none placeholder:text-[#8c8982] focus:border-[#114239] focus:ring-2 focus:ring-[#114239]/15"
-              />
-              {onTailorResume && (
-                <button
-                  type="button"
-                  onClick={() => onTailorResume(jobDescription.trim())}
-                  className="text-[11px] font-semibold text-[#114239] underline underline-offset-2 hover:text-[#0d332c]"
-                >
-                  Open in Docs →
-                </button>
+              {jobDescription.trim() && (
+                <p className="mt-2 text-[11px] font-medium text-[#114239]">
+                  Job description attached
+                </p>
               )}
             </div>
-          )}
+          </div>
         </div>
 
         <div className="flex items-center justify-between gap-2.5 border-t border-[#ece6da] px-4 py-3">

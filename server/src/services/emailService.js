@@ -23,6 +23,43 @@ function getResendClient(config) {
   return cachedResendClient;
 }
 
+export function classifyResendError(err) {
+  const statusCode = Number(err?.statusCode || err?.status || 0);
+  const name = String(err?.name || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+
+  if (
+    statusCode === 429 ||
+    name.includes('rate_limit') ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests')
+  ) {
+    return {
+      status: 429,
+      code: 'EMAIL_PROVIDER_RATE_LIMITED',
+      message: 'Email provider rate limit reached. Please wait a moment and try again.',
+      retryAfterSeconds: 60,
+    };
+  }
+  if (
+    msg.includes('only send testing emails') ||
+    msg.includes('verify a domain') ||
+    (statusCode === 403 && name.includes('validation_error'))
+  ) {
+    return {
+      status: 502,
+      code: 'EMAIL_SANDBOX_RESTRICTED',
+      message:
+        'This email address cannot receive verification codes while Resend is using its sandbox sender (onboarding@resend.dev). Verify a custom sender domain in Resend or sign in with Google.',
+    };
+  }
+  return {
+    status: 502,
+    code: 'EMAIL_DELIVERY_FAILED',
+    message: 'Unable to send verification email right now. Please try again later.',
+  };
+}
+
 export function assertEmailServiceConfigured(config = env) {
   if (!config.resendApiKey || !config.emailFrom) {
     throw new AppError(
@@ -71,9 +108,15 @@ export async function sendOtpEmail({ to, code, expiryMinutes }, { config = env, 
     });
 
     if (result?.error) {
-      console.error('[email] Resend rejected OTP email delivery.');
-      throw new AppError(502, 'Unable to send verification email right now. Please try again later.', {
-        code: 'EMAIL_DELIVERY_FAILED',
+      const classified = classifyResendError(result.error);
+      console.error('[email] Resend rejected OTP email delivery.', {
+        code: classified.code,
+        providerName: String(result.error?.name || 'unknown').slice(0, 60),
+        statusCode: Number(result.error?.statusCode || 0) || null,
+      });
+      throw new AppError(classified.status, classified.message, {
+        code: classified.code,
+        ...(classified.retryAfterSeconds ? { retryAfterSeconds: classified.retryAfterSeconds } : {}),
       });
     }
 
@@ -83,9 +126,14 @@ export async function sendOtpEmail({ to, code, expiryMinutes }, { config = env, 
       throw error;
     }
 
-    console.error('[email] Email delivery request failed.');
-    throw new AppError(502, 'Unable to send verification email right now. Please try again later.', {
-      code: 'EMAIL_DELIVERY_FAILED',
+    const classified = classifyResendError(error);
+    console.error('[email] Email delivery request failed.', {
+      code: classified.code,
+      statusCode: Number(error?.statusCode || 0) || null,
+    });
+    throw new AppError(classified.status, classified.message, {
+      code: classified.code,
+      ...(classified.retryAfterSeconds ? { retryAfterSeconds: classified.retryAfterSeconds } : {}),
     });
   }
 }

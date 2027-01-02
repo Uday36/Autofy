@@ -23,7 +23,10 @@ import { attachAndVerifyFileOnInput } from './autofill/fileUploader.js';
 import { highlightFieldElement } from './autofill/fieldFiller.js';
 import { createFormObserver } from './engine/observerManager.js';
 import { expandAndDiscoverFormSections } from './engine/scanner.js';
-import { executeRepeatableSections } from './repeatable/repeatableSectionEngine.js';
+import {
+  executeRepeatableSections,
+  executeSkillsAutocomplete,
+} from './repeatable/repeatableSectionEngine.js';
 import {
   extractJobDetailsFromDocument,
   findPortalApplyControl,
@@ -466,7 +469,27 @@ import { createAgentTabProgressOverlay } from './ui/agentProgressOverlay.js';
         },
         onFieldVerified: (el) => progressOverlay.flashField(el),
       })
-        .then((result) => sendResponse(result))
+        .then(async (result) => {
+          if (!repeatableStopRequested && profile) {
+            const skillsRes = await executeSkillsAutocomplete({
+              doc: globalThis.document,
+              win: globalThis.window,
+              profile,
+              jdText: message?.jdText || '',
+              EventImpl: globalThis.Event,
+              shouldStop: () => repeatableStopRequested,
+              onFieldVerified: (el) => progressOverlay.flashField(el),
+            });
+            if (skillsRes?.found) {
+              result.skills = skillsRes;
+              if (result.summary) {
+                result.summary.fieldsFilled = (result.summary.fieldsFilled || 0) + (skillsRes.added?.length || 0);
+                result.summary.fieldsFailed = (result.summary.fieldsFailed || 0) + (skillsRes.failed?.length || 0);
+              }
+            }
+          }
+          sendResponse(result);
+        })
         .catch(() =>
           sendResponse({
             ok: false,

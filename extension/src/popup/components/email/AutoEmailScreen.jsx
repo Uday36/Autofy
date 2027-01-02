@@ -1,8 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EXTENSION_MESSAGES } from '../../../../../shared/constants.js';
-import { generateApplicationEmail } from '../../../services/api.js';
+import {
+  createEmailOperation,
+  generateApplicationEmail,
+  getEmailOperation,
+  retryEmailOperation,
+  verifyEmailOperation,
+} from '../../../services/api.js';
 import {
   AUTO_EMAIL_SEND_DELAY_MS,
+  EMAIL_BULK_DEFAULTS,
   EMAIL_QUEUE_STATUS,
   MAX_AUTO_EMAIL_QUEUE_SIZE,
   MAX_AUTO_EMAIL_RECIPIENTS,
@@ -13,11 +20,13 @@ import {
   findInvalidEmailInputs,
   formatBatchSummary,
   formatQueueSendButtonLabel,
+  getBatchCounts,
   isValidEmailAddress,
   loadAutoEmailState,
   parseBulkRecipients,
   partitionEmailQueue,
   removeQueuedEmail,
+  resolveEmailOperatingMode,
   resolveRecipientList,
   saveAutoEmailState,
   updateQueuedEmail,
@@ -32,6 +41,14 @@ const STATUS_BADGE_META = {
     label: 'Pending',
     className: 'bg-[#f4f1ea] text-[#3b4441]',
   },
+  [EMAIL_QUEUE_STATUS.GENERATING]: {
+    label: 'Generating',
+    className: 'bg-[#e6f0ee] text-[#114239]',
+  },
+  [EMAIL_QUEUE_STATUS.READY]: {
+    label: 'Ready',
+    className: 'bg-[#eef4f2] text-[#114239]',
+  },
   [EMAIL_QUEUE_STATUS.SENDING]: {
     label: 'Sending',
     className: 'bg-[#e6f0ee] text-[#114239]',
@@ -40,12 +57,16 @@ const STATUS_BADGE_META = {
     label: 'Sent',
     className: 'bg-[#edf7f0] text-[#14532d]',
   },
+  [EMAIL_QUEUE_STATUS.AI_FAILED]: {
+    label: 'AI Generation Failed',
+    className: 'bg-rose-50 text-rose-700',
+  },
   [EMAIL_QUEUE_STATUS.FAILED]: {
-    label: 'Failed',
+    label: 'Gmail Sending Failed',
     className: 'bg-rose-50 text-rose-700',
   },
   [EMAIL_QUEUE_STATUS.UNCERTAIN]: {
-    label: 'Unconfirmed',
+    label: 'Sending Confirmation Unknown',
     className: 'bg-amber-50 text-amber-800',
   },
 };
@@ -83,8 +104,12 @@ export default function AutoEmailScreen({
   const [gmailBusy, setGmailBusy] = useState(false);
 
   const [hydrated, setHydrated] = useState(false);
-  const [busy, setBusy] = useState(null); // 'generate' | 'send' | null
+  const [busy, setBusy] = useState(null); // 'generate' | 'send' | 'verify' | 'bulk_retry' | null
   const [errorMessage, setErrorMessage] = useState('');
+  const [activeOperationId, setActiveOperationId] = useState('');
+  const [bulkOperation, setBulkOperation] = useState(null);
+  const [expandedOpEmails, setExpandedOpEmails] = useState([]);
+  const bulkActionRef = useRef(false);
 
   // Synchronous duplicate-click guards.
   const sendingRef = useRef(false);
@@ -154,9 +179,12 @@ export default function AutoEmailScreen({
         setGmailConnected(false);
         setErrorMessage(msg.gmailAuthError || 'Gmail authorization expired. Reconnect Gmail.');
       } else if (msg.rateLimited) {
-        setErrorMessage('Gmail rate limit reached. Retry remaining emails shortly.');
+        setErrorMessage(
+          msg.rateLimitError ||
+            'Rate limit reached. Successful recipients were preserved — retry remaining emails shortly.'
+        );
       } else if (msg.remainingUncertainCount > 0 && msg.remainingFailedCount === 0) {
-        setErrorMessage('Some deliveries could not be confirmed. Check your Sent folder before retrying.');
+        setErrorMessage('Some deliveries could not be confirmed. Verify delivery status before retrying.');
       }
     };
     chrome.runtime.onMessage.addListener(onMsg);
@@ -197,6 +225,7 @@ export default function AutoEmailScreen({
           resumeSetRef.current = true;
         }
         setQueue(saved.queue);
+        setActiveOperationId(saved.activeOperationId || '');
         setBatchSentCount(saved.batchSentCount);
         setSentKeyHistory(saved.sentKeyHistory);
         setLastBatchSuccess(saved.queue.length === 0 ? saved.lastBatchSuccess : null);
@@ -239,6 +268,7 @@ export default function AutoEmailScreen({
       selectedDetectedEmails,
       serverDetectedEmails,
       defaultAttachResume,
+      activeOperationId,
       queue,
       batchSentCount,
       sentKeyHistory,
@@ -253,11 +283,54 @@ export default function AutoEmailScreen({
     selectedDetectedEmails,
     serverDetectedEmails,
     defaultAttachResume,
+    activeOperationId,
     queue,
     batchSentCount,
     sentKeyHistory,
     lastBatchSuccess,
   ]);
+
+  // Poll persistent server-backed bulk operation so close/reopen/restart resumes seamlessly.
+  useEffect(() => {
+    if (!hydrated || !activeOperationId) {
+      setBulkOperation(null);
+      return undefined;
+    }
+    let cancelled = false;
+    let timerId = null;
+
+    const loadOp = async () => {
+      const res = await getEmailOperation(activeOperationId);
+      if (cancelled) return;
+      if (!res?.ok) {
+        if (res?.status === 401 && onUnauthorized) {
+          onUnauthorized(res.error);
+          return;
+        }
+        if (res?.status === 404) {
+          setActiveOperationId('');
+          setBulkOperation(null);
+        }
+        return;
+      }
+      const op = res.data?.operation || null;
+      setBulkOperation(op);
+      const isActive =
+        op &&
+        (op.status === 'pending' ||
+          op.status === 'running' ||
+          op.status === 'waiting_rate_limit');
+      if (isActive) {
+        timerId = setTimeout(loadOp, 2000);
+      }
+    };
+
+    loadOp();
+    return () => {
+      cancelled = true;
+      if (timerId !== null) clearTimeout(timerId);
+    };
+  }, [hydrated, activeOperationId, onUnauthorized]);
 
   useEffect(() => {
     if (resume) {
@@ -348,20 +421,39 @@ export default function AutoEmailScreen({
     [manualValidEmails, selectedDetectedEmails]
   );
 
+  const operatingMode = useMemo(
+    () => resolveEmailOperatingMode(resolvedRecipients.length),
+    [resolvedRecipients.length]
+  );
+
   const {
-    pending: pendingItems,
-    failed: failedItems,
+    pending: rawPendingItems,
+    ready: readyItems,
+    aiFailed: aiFailedItems,
+    failed: gmailFailedItems,
     uncertain: uncertainItems,
   } = useMemo(() => partitionEmailQueue(queue), [queue]);
+
+  const pendingItems = useMemo(
+    () => [...rawPendingItems, ...readyItems],
+    [rawPendingItems, readyItems]
+  );
+
+  const failedItems = gmailFailedItems;
+
+  const batchCounts = useMemo(
+    () => getBatchCounts(queue, batchSentCount),
+    [queue, batchSentCount]
+  );
 
   const batchSummaryText = useMemo(
     () =>
       formatBatchSummary({
-        sentCount: batchSentCount,
-        failedCount: failedItems.length,
-        uncertainCount: uncertainItems.length,
+        sentCount: batchCounts.sent,
+        failedCount: batchCounts.failed,
+        uncertainCount: batchCounts.uncertain,
       }),
-    [batchSentCount, failedItems.length, uncertainItems.length]
+    [batchCounts.sent, batchCounts.failed, batchCounts.uncertain]
   );
 
   const invalidQueueSet = useMemo(() => new Set(invalidQueueIds), [invalidQueueIds]);
@@ -469,6 +561,69 @@ export default function AutoEmailScreen({
           ? `Invalid email address: ${invalidManualEmails[0]}`
           : `Invalid email addresses: ${invalidManualEmails.join(', ')}`;
       setErrorMessage(label);
+      return;
+    }
+
+    // BULK MODE (3-200 recipients): automatically create & start persistent server-backed operation!
+    if (resolvedRecipients.length >= 3) {
+      if (bulkActionRef.current) return;
+      if (!resumeInfo.available && defaultAttachResume) {
+        setErrorMessage('Upload your resume before starting a bulk operation with resume attachment enabled.');
+        return;
+      }
+      bulkActionRef.current = true;
+      generatingRef.current = true;
+      setBusy('generate');
+      try {
+        // Ensure Gmail is connected once before launching bulk delivery.
+        if (!gmailConnected && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+          const authRes = await chrome.runtime.sendMessage({
+            type: EXTENSION_MESSAGES.GMAIL_CONNECT,
+          });
+          if (!authRes?.ok) {
+            setErrorMessage(authRes?.error || 'Connect Gmail once before starting bulk sending.');
+            return;
+          }
+          setGmailConnected(true);
+        }
+
+        const recipientEntries = resolvedRecipients.map((addr) => ({
+          email: addr,
+          name: parsedBulkRecipients.namesByEmail?.[addr] || '',
+        }));
+        const opRes = await createEmailOperation({
+          recipients: recipientEntries,
+          jobDescription: trimmedData,
+          notes: extraNotes.trim(),
+          attachResume: Boolean(resumeInfo.available && defaultAttachResume),
+          autoStart: true,
+        });
+        if (!opRes?.ok) {
+          if (opRes?.status === 401 && onUnauthorized) {
+            onUnauthorized(opRes.error);
+            return;
+          }
+          setErrorMessage(opRes?.error || 'Could not start bulk email operation.');
+          return;
+        }
+        const op = opRes.data?.operation;
+        if (op?.operationId) {
+          setBulkOperation(op);
+          setActiveOperationId(op.operationId);
+          setExpandedOpEmails([]);
+          setLastBatchSuccess(null);
+          setEmailInputs(['']);
+          setBulkRecipientsText('');
+          setJobData('');
+          setExtraNotes('');
+          setSelectedDetectedEmails([]);
+          setServerDetectedEmails([]);
+        }
+      } finally {
+        bulkActionRef.current = false;
+        generatingRef.current = false;
+        setBusy(null);
+      }
       return;
     }
 
@@ -627,7 +782,18 @@ export default function AutoEmailScreen({
         queue: queueRef.current,
         targetIds,
         sentKeyHistory: sentKeyHistoryRef.current,
-        delayMs: AUTO_EMAIL_SEND_DELAY_MS,
+        delayMs: targetIds.length <= 2 ? 0 : AUTO_EMAIL_SEND_DELAY_MS,
+        maxRateLimitRetries: EMAIL_BULK_DEFAULTS.maxRateLimitRetries,
+        baseBackoffMs: EMAIL_BULK_DEFAULTS.baseBackoffMs,
+        maxBackoffMs: EMAIL_BULK_DEFAULTS.maxBackoffMs,
+        jitterRatio: EMAIL_BULK_DEFAULTS.jitterRatio,
+        verifyBeforeRetry: async (keys) => {
+          const vRes = await chrome.runtime.sendMessage({
+            type: EXTENSION_MESSAGES.AUTO_EMAIL_VERIFY_UNCERTAIN,
+            idempotencyKeys: keys,
+          });
+          return vRes?.ok ? vRes.data : null;
+        },
         sendOne: (item) =>
           chrome.runtime.sendMessage({
             type: EXTENSION_MESSAGES.GMAIL_SEND_EMAIL,
@@ -658,17 +824,29 @@ export default function AutoEmailScreen({
         setGmailConnected(true);
       }
 
-      const newlySentSet = new Set(result.newlySentIds);
-      const remainingQueue = result.queue.filter((item) => !newlySentSet.has(item.id));
-      const updatedSentCount = batchSentCountRef.current + result.newlySentIds.length;
+      const remPart = partitionEmailQueue(result.queue);
+      const sentInQueue = result.queue.filter((i) => i.status === EMAIL_QUEUE_STATUS.SENT);
+      const updatedSentCount = Math.max(sentInQueue.length, batchSentCountRef.current + result.newlySentIds.length);
       const updatedKeyHistory = Array.from(
-        new Set([...sentKeyHistoryRef.current, ...result.newlySentKeys])
-      ).slice(-100);
+        new Set([
+          ...sentKeyHistoryRef.current,
+          ...result.newlySentKeys,
+          ...sentInQueue.map((i) => i.idempotencyKey).filter(Boolean),
+        ])
+      ).slice(-250);
+      const remainingIncomplete =
+        remPart.pending.length +
+        remPart.ready.length +
+        remPart.generating.length +
+        remPart.sending.length +
+        remPart.aiFailed.length +
+        remPart.failed.length +
+        remPart.uncertain.length;
 
       setSentKeyHistory(updatedKeyHistory);
       sentKeyHistoryRef.current = updatedKeyHistory;
 
-      if (remainingQueue.length === 0 && updatedSentCount > 0) {
+      if (remainingIncomplete === 0 && updatedSentCount > 0) {
         // Every queued email is confirmed sent — remove the completed queue and
         // show exactly ONE reusable success indicator at the bottom.
         setQueue([]);
@@ -690,17 +868,16 @@ export default function AutoEmailScreen({
           lastBatchSuccess: successPayload,
         });
       } else {
-        // Partial failure or unconfirmed items remain in the queue for safe review/retry.
-        setQueue(remainingQueue);
+        // Preserve ALL recipient statuses (including confirmed Sent) for safe review/retry.
+        setQueue(result.queue);
         setBatchSentCount(updatedSentCount);
         batchSentCountRef.current = updatedSentCount;
         setLastBatchSuccess(null);
 
-        const remainingPart = partitionEmailQueue(remainingQueue);
         const partialSummary = formatBatchSummary({
           sentCount: updatedSentCount,
-          failedCount: remainingPart.failed.length,
-          uncertainCount: remainingPart.uncertain.length,
+          failedCount: remPart.failed.length + remPart.aiFailed.length,
+          uncertainCount: remPart.uncertain.length,
         });
 
         if (result.gmailAuthFailed) {
@@ -710,14 +887,15 @@ export default function AutoEmailScreen({
           );
         } else if (result.rateLimited) {
           setErrorMessage(
-            `Gmail rate limit reached (${partialSummary || '0 sent'}). Retry remaining emails shortly.`
+            result.rateLimitError ||
+              `Rate limit reached (${partialSummary || '0 sent'}). Retry remaining emails shortly.`
           );
-        } else if (remainingPart.uncertain.length > 0 && remainingPart.failed.length === 0) {
+        } else if (remPart.uncertain.length > 0 && remPart.failed.length === 0) {
           setErrorMessage(
-            `Some deliveries could not be confirmed (${partialSummary}). Check your Sent folder before retrying.`
+            `Some deliveries could not be confirmed (${partialSummary}). Verify delivery status before retrying.`
           );
-        } else if (remainingPart.failed.length > 0 && updatedSentCount === 0) {
-          setErrorMessage(remainingPart.failed[0]?.error || 'Could not send email.');
+        } else if (remPart.failed.length > 0 && updatedSentCount === 0) {
+          setErrorMessage(remPart.failed[0]?.error || 'Could not send email.');
         }
 
         saveAutoEmailState(userId, {
@@ -727,7 +905,7 @@ export default function AutoEmailScreen({
           selectedDetectedEmails,
           serverDetectedEmails,
           defaultAttachResume,
-          queue: remainingQueue,
+          queue: result.queue,
           batchSentCount: updatedSentCount,
           sentKeyHistory: updatedKeyHistory,
           lastBatchSuccess: null,
@@ -747,6 +925,119 @@ export default function AutoEmailScreen({
   const handleSendPending = () => runSendIds(pendingItems.map((item) => item.id));
   const handleRetryFailed = () => runSendIds(failedItems.map((item) => item.id));
   const handleRetrySingleItem = (id) => runSendIds([id]);
+
+  const handleVerifyUncertain = async () => {
+    if (busy !== null || uncertainItems.length === 0) return;
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+    setErrorMessage('');
+    setBusy('verify');
+    try {
+      const keys = uncertainItems.map((i) => i.idempotencyKey).filter(Boolean);
+      const res = await chrome.runtime.sendMessage({
+        type: EXTENSION_MESSAGES.AUTO_EMAIL_VERIFY_UNCERTAIN,
+        idempotencyKeys: keys,
+      });
+      if (!res?.ok) {
+        setErrorMessage(res?.error || 'Could not verify delivery status right now.');
+        return;
+      }
+      const statuses = res.data?.statuses || {};
+      let newlyConfirmed = 0;
+      const nextQueue = queueRef.current.map((item) => {
+        if (item.status !== EMAIL_QUEUE_STATUS.UNCERTAIN) return item;
+        const rec = statuses[item.idempotencyKey];
+        if (rec?.status === 'sent' && rec.messageId) {
+          newlyConfirmed += 1;
+          return {
+            ...item,
+            status: EMAIL_QUEUE_STATUS.SENT,
+            messageId: rec.messageId,
+            attachedResume: Boolean(rec.attachedResume),
+            fileName: rec.fileName || item.fileName || null,
+            sentAt: rec.sentAt || new Date().toISOString(),
+            error: '',
+            errorCode: '',
+            errorSource: '',
+          };
+        }
+        if (rec?.status === 'not_found') {
+          return {
+            ...item,
+            status: EMAIL_QUEUE_STATUS.FAILED,
+            error: 'No confirmed send record found on server. Check your Sent folder before retrying.',
+            errorCode: 'DELIVERY_NOT_FOUND',
+          };
+        }
+        return item;
+      });
+      setQueue(nextQueue);
+      if (newlyConfirmed === 0 && res.data?.note) {
+        setErrorMessage(res.data.note);
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleVerifyBulkOperation = async () => {
+    if (!activeOperationId || bulkActionRef.current || busy !== null) return;
+    bulkActionRef.current = true;
+    setErrorMessage('');
+    setBusy('verify');
+    try {
+      const res = await verifyEmailOperation(activeOperationId);
+      if (!res?.ok) {
+        if (res?.status === 401 && onUnauthorized) {
+          onUnauthorized(res.error);
+          return;
+        }
+        setErrorMessage(res?.error || 'Could not verify delivery status right now.');
+        return;
+      }
+      if (res.data?.operation) setBulkOperation(res.data.operation);
+      if ((res.data?.verifiedSentCount || 0) === 0 && res.data?.note) {
+        setErrorMessage(res.data.note);
+      }
+    } finally {
+      bulkActionRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const handleRetryBulkOperation = async () => {
+    if (!activeOperationId || bulkActionRef.current || busy !== null) return;
+    bulkActionRef.current = true;
+    setErrorMessage('');
+    setBusy('bulk_retry');
+    try {
+      const res = await retryEmailOperation(activeOperationId, { includeVerifiedAbsent: true });
+      if (!res?.ok) {
+        if (res?.status === 401 && onUnauthorized) {
+          onUnauthorized(res.error);
+          return;
+        }
+        setErrorMessage(res?.error || 'Could not retry failed recipients right now.');
+        return;
+      }
+      if (res.data?.operation) {
+        setBulkOperation(res.data.operation);
+      } else {
+        const refreshed = await getEmailOperation(activeOperationId);
+        if (refreshed?.ok && refreshed.data?.operation) {
+          setBulkOperation(refreshed.data.operation);
+        }
+      }
+    } finally {
+      bulkActionRef.current = false;
+      setBusy(null);
+    }
+  };
+
+  const toggleExpandedOpEmail = (email) => {
+    setExpandedOpEmails((prev) =>
+      prev.includes(email) ? prev.filter((e) => e !== email) : [...prev, email]
+    );
+  };
 
   const showPrimarySendButton = pendingItems.length > 0 || busy === 'send';
   const primarySendLabel = formatQueueSendButtonLabel({
@@ -941,18 +1232,183 @@ export default function AutoEmailScreen({
           </label>
         )}
 
+        {operatingMode === 'bulk' && (
+          <p className="rounded-[4px] border border-[#cde0db] bg-[#eef5f3] px-2.5 py-1.5 text-[10.5px] font-medium text-[#114239]">
+            Bulk mode ({resolvedRecipients.length} recipients) — persistent queue with automatic rate-limit retry and individual personalization.
+          </p>
+        )}
+
         <button
           type="submit"
           disabled={busy !== null}
           className="h-10 w-full rounded-[4px] bg-[#114239] px-3 text-[12px] font-semibold text-white transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60"
         >
-          {busy === 'generate' ? 'Generating email...' : 'Generate Email'}
+          {busy === 'generate'
+            ? operatingMode === 'bulk'
+              ? 'Starting bulk operation...'
+              : 'Generating email...'
+            : operatingMode === 'bulk'
+              ? `Start Bulk Operation (${resolvedRecipients.length})`
+              : 'Generate Email'}
         </button>
       </form>
 
+      {bulkOperation && (
+        <section
+          data-operation-id={bulkOperation.operationId}
+          className="space-y-2.5 rounded-[4px] border border-[#dcd5c8] bg-white p-3.5 shadow-[0_1px_3px_rgba(16,55,48,0.04)]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[12px] font-bold text-[#114239]">
+                Bulk Operation ({bulkOperation.counts?.total || bulkOperation.totalCount || 0})
+              </h3>
+              <p className="text-[10px] text-[#5c6562]">
+                Status: {String(bulkOperation.status || 'pending').replace(/_/g, ' ')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveOperationId('');
+                setBulkOperation(null);
+                setExpandedOpEmails([]);
+              }}
+              className="rounded-[4px] border border-[#d7d0c3] bg-[#faf8f4] px-2 py-0.5 text-[10px] font-semibold text-[#5c6562] hover:bg-[#f1ece2]"
+            >
+              New Operation
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 text-[10px] font-medium">
+            <span className="rounded-[4px] bg-[#f4f1ea] px-1.5 py-0.5 text-[#18221f]">
+              Total: {bulkOperation.counts?.total || 0}
+            </span>
+            <span className="rounded-[4px] bg-[#eef4f2] px-1.5 py-0.5 text-[#114239]">
+              Generated: {bulkOperation.counts?.generated || 0}
+            </span>
+            <span className="rounded-[4px] bg-[#edf7f0] px-1.5 py-0.5 text-[#14532d]">
+              Sent: {bulkOperation.counts?.sent || 0}
+            </span>
+            <span className="rounded-[4px] bg-[#f4f1ea] px-1.5 py-0.5 text-[#3b4441]">
+              Pending: {(bulkOperation.counts?.pending || 0) + (bulkOperation.counts?.generating || 0) + (bulkOperation.counts?.ready || 0)}
+            </span>
+            <span className="rounded-[4px] bg-rose-50 px-1.5 py-0.5 text-rose-700">
+              AI Failed: {bulkOperation.counts?.aiFailed || 0}
+            </span>
+            <span className="rounded-[4px] bg-rose-50 px-1.5 py-0.5 text-rose-700">
+              Gmail Failed: {bulkOperation.counts?.gmailFailed || 0}
+            </span>
+            <span className="rounded-[4px] bg-amber-50 px-1.5 py-0.5 text-amber-800">
+              Unknown: {bulkOperation.counts?.uncertain || 0}
+            </span>
+          </div>
+
+          {bulkOperation.status === 'completed' &&
+            (bulkOperation.counts?.sent || 0) === (bulkOperation.counts?.total || 0) &&
+            (bulkOperation.counts?.total || 0) > 0 && (
+              <p className="rounded-[4px] border border-[#bbf7d0] bg-[#edf7f0] px-2.5 py-1.5 text-[11px] font-semibold text-[#14532d]">
+                All {bulkOperation.counts.sent} emails sent and confirmed.
+              </p>
+            )}
+
+          {bulkOperation.lastError && (
+            <p className="rounded-[4px] border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] text-rose-700">
+              {bulkOperation.lastError}
+            </p>
+          )}
+
+          {((bulkOperation.counts?.aiFailed || 0) + (bulkOperation.counts?.gmailFailed || 0) > 0 ||
+            (bulkOperation.counts?.uncertain || 0) > 0) && (
+            <div className="space-y-1.5">
+              {(bulkOperation.counts?.aiFailed || 0) + (bulkOperation.counts?.gmailFailed || 0) > 0 && (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={handleRetryBulkOperation}
+                  className="h-9 w-full rounded-[4px] border border-rose-300 bg-rose-50 px-3 text-[12px] font-semibold text-rose-800 transition hover:bg-rose-100 disabled:opacity-60"
+                >
+                  {busy === 'bulk_retry'
+                    ? 'Retrying failed recipients...'
+                    : `Retry Failed (${(bulkOperation.counts?.aiFailed || 0) + (bulkOperation.counts?.gmailFailed || 0)})`}
+                </button>
+              )}
+              {(bulkOperation.counts?.uncertain || 0) > 0 && (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={handleVerifyBulkOperation}
+                  className="h-9 w-full rounded-[4px] border border-amber-300 bg-amber-50 px-3 text-[12px] font-semibold text-amber-900 transition hover:bg-amber-100 disabled:opacity-60"
+                >
+                  {busy === 'verify'
+                    ? 'Verifying delivery...'
+                    : `Verify Delivery Status (${bulkOperation.counts.uncertain})`}
+                </button>
+              )}
+            </div>
+          )}
+
+          {Array.isArray(bulkOperation.recipients) && bulkOperation.recipients.length > 0 && (
+            <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
+              {bulkOperation.recipients.map((rec) => {
+                const isExp = expandedOpEmails.includes(rec.recipientEmail);
+                const badge =
+                  STATUS_BADGE_META[rec.status] || STATUS_BADGE_META[EMAIL_QUEUE_STATUS.PENDING];
+                return (
+                  <article
+                    key={rec.recipientEmail}
+                    className={`rounded-[4px] border bg-[#faf8f4] ${
+                      rec.status === EMAIL_QUEUE_STATUS.AI_FAILED ||
+                      rec.status === EMAIL_QUEUE_STATUS.FAILED
+                        ? 'border-rose-300'
+                        : rec.status === EMAIL_QUEUE_STATUS.UNCERTAIN
+                          ? 'border-amber-300'
+                          : 'border-[#e3dcd0]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleExpandedOpEmail(rec.recipientEmail)}
+                      aria-expanded={isExp}
+                      className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left"
+                    >
+                      <IconChevronRight
+                        className={`h-3 w-3 shrink-0 text-[#5c6562] transition-transform ${
+                          isExp ? 'rotate-90' : ''
+                        }`}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-[10.5px] font-semibold text-[#18221f]">
+                        {rec.recipientName ? `${rec.recipientName} <${rec.recipientEmail}>` : rec.recipientEmail}
+                      </span>
+                      <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${badge.className}`}>
+                        {badge.label}
+                      </span>
+                    </button>
+                    {isExp && (
+                      <div className="space-y-1 border-t border-[#e7e0d4] bg-white px-2.5 py-2 text-[10px] text-[#3b4441]">
+                        {rec.lastError && <p className="text-rose-700">Reason: {rec.lastError}</p>}
+                        {rec.messageId && <p className="text-[#14532d]">Gmail ID: {rec.messageId}</p>}
+                        {rec.deliveryVerificationNote && (
+                          <p className="text-amber-800">{rec.deliveryVerificationNote}</p>
+                        )}
+                        <p className="text-[#5c6562]">
+                          Attempts: {rec.attemptCount || 0} (AI: {rec.generateAttempts || 0}, Gmail: {rec.sendAttempts || 0})
+                          {rec.attachedResume ? ` · Resume attached${rec.fileName ? ` (${rec.fileName})` : ''}` : ''}
+                        </p>
+                        {rec.subject && <p className="truncate font-medium">Subject: {rec.subject}</p>}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
       {queue.length > 0 && (
         <section className="space-y-2.5 rounded-[4px] border border-[#dcd5c8] bg-white p-3.5 shadow-[0_1px_3px_rgba(16,55,48,0.04)]">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-[12px] font-bold text-[#114239]">
               Review Emails ({queue.length})
             </h3>
@@ -960,6 +1416,16 @@ export default function AutoEmailScreen({
               <span className="text-[10px] font-semibold text-[#5c6562]">
                 {batchSummaryText}
               </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 text-[10px] font-medium text-[#5c6562]">
+            <span className="rounded-[4px] bg-[#f4f1ea] px-1.5 py-0.5 text-[#18221f]">Total: {batchCounts.total}</span>
+            <span className="rounded-[4px] bg-[#edf7f0] px-1.5 py-0.5 text-[#14532d]">Sent: {batchCounts.sent}</span>
+            <span className="rounded-[4px] bg-[#eef4f2] px-1.5 py-0.5 text-[#114239]">Pending: {batchCounts.pending}</span>
+            <span className="rounded-[4px] bg-rose-50 px-1.5 py-0.5 text-rose-700">Failed: {batchCounts.failed}</span>
+            {batchCounts.uncertain > 0 && (
+              <span className="rounded-[4px] bg-amber-50 px-1.5 py-0.5 text-amber-800">Unknown: {batchCounts.uncertain}</span>
             )}
           </div>
 
@@ -1171,6 +1637,23 @@ export default function AutoEmailScreen({
               >
                 Retry Failed ({failedItems.length})
               </button>
+            )}
+
+            {uncertainItems.length > 0 && busy !== 'send' && (
+              <button
+                type="button"
+                disabled={busy !== null}
+                onClick={handleVerifyUncertain}
+                className="h-9 w-full rounded-[4px] border border-amber-300 bg-amber-50 px-3 text-[12px] font-semibold text-amber-900 transition hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 disabled:opacity-60"
+              >
+                {busy === 'verify' ? 'Verifying delivery...' : `Verify Delivery Status (${uncertainItems.length})`}
+              </button>
+            )}
+
+            {aiFailedItems.length > 0 && (
+              <p className="text-[10px] text-rose-700">
+                {aiFailedItems.length} recipient{aiFailedItems.length === 1 ? '' : 's'} failed AI generation — review error details above before regenerating.
+              </p>
             )}
           </div>
         </section>

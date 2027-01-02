@@ -33,6 +33,8 @@ export const API_PATHS = {
   APPLICATION_EMAIL_GMAIL_CONNECT: '/api/application-emails/gmail-connect',
   APPLICATION_EMAIL_GMAIL_STATUS: '/api/application-emails/gmail-status',
   APPLICATION_EMAIL_GMAIL_DISCONNECT: '/api/application-emails/gmail-disconnect',
+  APPLICATION_EMAIL_GMAIL_VERIFY: '/api/application-emails/gmail-verify',
+  APPLICATION_EMAIL_OPERATIONS: '/api/application-emails/operations',
   JOB_DISCOVER: '/api/jobs/discover',
   JOB_SOURCES: '/api/jobs/sources',
   JOB_REFRESH: '/api/jobs/refresh',
@@ -89,6 +91,29 @@ export const RESUME_MIME_TYPES = {
 export const RESUME_ALLOWED_EXTENSIONS = ['pdf', 'docx'];
 export const RESUME_MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 
+export const NORMAL_EMAIL_MODE_MAX_RECIPIENTS = 2;
+export const MAX_EMAIL_OPERATION_RECIPIENTS = 200;
+
+export const EMAIL_OPERATION_STATUSES = {
+  PENDING: 'pending',
+  RUNNING: 'running',
+  WAITING_RATE_LIMIT: 'waiting_rate_limit',
+  COMPLETED: 'completed',
+  COMPLETED_WITH_ERRORS: 'completed_with_errors',
+  PAUSED: 'paused',
+};
+
+export const EMAIL_RECIPIENT_STATUSES = {
+  PENDING: 'pending',
+  GENERATING: 'generating',
+  READY: 'ready',
+  SENDING: 'sending',
+  SENT: 'sent',
+  AI_FAILED: 'ai_failed',
+  GMAIL_FAILED: 'failed',
+  UNCERTAIN: 'uncertain',
+};
+
 export const DATA_ORIGINS = {
   RESUME: 'resume',
   MANUAL: 'manual',
@@ -113,6 +138,7 @@ export const EXTENSION_MESSAGES = {
   GMAIL_SEND_BATCH: 'AUTOFY_GMAIL_SEND_BATCH',
   AUTO_EMAIL_STATUS: 'AUTOFY_AUTO_EMAIL_STATUS',
   AUTO_EMAIL_UPDATED: 'AUTOFY_AUTO_EMAIL_UPDATED',
+  AUTO_EMAIL_VERIFY_UNCERTAIN: 'AUTOFY_AUTO_EMAIL_VERIFY_UNCERTAIN',
   GET_AUTH_STATE: 'FILLO_GET_AUTH_STATE',
   AUTH_STATE_CHANGED: 'FILLO_AUTH_STATE_CHANGED',
   SIGN_OUT: 'FILLO_SIGN_OUT',

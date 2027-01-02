@@ -6,21 +6,19 @@ import { getActivePageContext } from '../../../services/pageContext.js';
 import { loadTabState } from '../../../services/tabStateStore.js';
 import { isDetectedApplicationForm } from '../../utils/fillWorkflow.js';
 import Banner from '../ui/Banner.jsx';
-import { IconFormDoc, IconSparkles } from '../ui/Icons.jsx';
+import { IconFormDoc } from '../ui/Icons.jsx';
 
 /**
  * Default Home Screen = Fill Application.
  *
- * Strictly focused on starting a job application in one of two clear modes:
- * 1. Tailor to Fill — analyzes the current job description and lets the user choose
- *    between optimizing a separate job-specific resume or continuing without optimization.
- * 2. Fill Application — fills using the original uploaded resume, profile, and Answer Memory.
+ * Simplified single primary action: click "Fill Application" to scan and fill
+ * the active application form using verified resume, profile, Personal Answer
+ * Library, and Answer Memory data.
  *
- * All job discovery & job listings live exclusively inside Auto Apply.
+ * Auto Email and Auto Apply remain completely independent in BottomNav.
  */
 export default function HomeScreen({
   resume = null,
-  onStartTailorToFill,
   onStartFillApplication,
   onChangeResume,
   onRequestSiteAccess,
@@ -281,20 +279,6 @@ export default function HomeScreen({
     };
   }, [inspectCurrentPage]);
 
-  const handleTailorClick = async () => {
-    if (busyMode) return;
-    if (onClearGlobalBanners) onClearGlobalBanners();
-    setErrorMessage('');
-    setBusyMode('tailor');
-    try {
-      await onStartTailorToFill?.();
-    } catch {
-      setErrorMessage('Could not inspect the current page for job details.');
-    } finally {
-      setBusyMode(null);
-    }
-  };
-
   const handleFillClick = async () => {
     if (busyMode) return;
     if (onClearGlobalBanners) onClearGlobalBanners();
@@ -377,42 +361,23 @@ export default function HomeScreen({
         </div>
       </section>
 
-      {/* Two Clear Starting Modes */}
-      <section aria-label="Application modes" className="space-y-2.5">
-        <button
-          type="button"
-          disabled={busyMode !== null}
-          onClick={handleTailorClick}
-          className="flex w-full items-start gap-3 rounded-[4px] border border-[#114239] bg-[#114239] p-3.5 text-left text-white shadow-[0_1px_3px_rgba(16,55,48,0.1)] transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60"
-        >
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] bg-white/15">
-            <IconSparkles className="h-4 w-4 text-white" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[13px] font-bold leading-tight">
-              {busyMode === 'tailor' ? 'Analyzing job...' : 'Tailor to Fill'}
-            </span>
-            <span className="mt-1 block text-[11px] leading-snug text-white/85">
-              Analyze the job description and prepare a job-specific application.
-            </span>
-          </span>
-        </button>
-
+      {/* Single Primary Action: Fill Application */}
+      <section aria-label="Application action" className="space-y-2.5">
         <button
           type="button"
           disabled={busyMode !== null}
           onClick={handleFillClick}
-          className="flex w-full items-start gap-3 rounded-[4px] border border-[#d8d1c4] bg-white p-3.5 text-left text-[#18221f] shadow-[0_1px_2px_rgba(16,55,48,0.04)] transition hover:border-[#bfb6a5] hover:bg-[#faf8f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/30 disabled:opacity-60"
+          className="flex w-full items-start gap-3 rounded-[4px] border border-[#114239] bg-[#114239] p-3.5 text-left text-white shadow-[0_1px_3px_rgba(16,55,48,0.1)] transition hover:bg-[#0d332c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#114239]/40 disabled:opacity-60"
         >
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] border border-[#e3dcd0] bg-[#faf8f4] text-[#114239]">
-            <IconFormDoc className="h-4 w-4" />
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[4px] bg-white/15">
+            <IconFormDoc className="h-4 w-4 text-white" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[13px] font-bold leading-tight text-[#114239]">
+            <span className="block text-[13px] font-bold leading-tight">
               {busyMode === 'fill' ? 'Opening form...' : 'Fill Application'}
             </span>
-            <span className="mt-1 block text-[11px] leading-snug text-[#5c6562]">
-              Fill using your original resume, profile, and saved answers.
+            <span className="mt-1 block text-[11px] leading-snug text-white/85">
+              Fill using your verified resume, profile, and saved answers.
             </span>
           </span>
         </button>

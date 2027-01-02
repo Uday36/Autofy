@@ -193,6 +193,31 @@ function safeQueryNodes(doc, selector) {
 }
 
 function extractStepperItems(doc, win) {
+  // Workday active progress-bar step marker (e.g. "My Information", "My Experience", "Review").
+  const wdSteps = safeQueryNodes(doc, '[data-automation-id="progressBar"] li, [data-automation-id="progressBarStep"]');
+  if (wdSteps.length >= 2 && wdSteps.length <= 20) {
+    const activeIdx = wdSteps.findIndex(
+      (node) =>
+        node.getAttribute?.('aria-current') === 'step' ||
+        String(node.getAttribute?.('data-automation-id') || '').toLowerCase().includes('active') ||
+        Boolean(node.querySelector?.('[data-automation-id="progressBarActiveStep"], [aria-current="step"]'))
+    );
+    if (activeIdx >= 0) {
+      const stepList = wdSteps.map((node, idx) => ({
+        index: idx + 1,
+        label: cleanSafeText(node.textContent || node.getAttribute?.('aria-label') || `Step ${idx + 1}`, 80),
+        status: idx < activeIdx ? 'completed' : idx === activeIdx ? 'current' : 'upcoming',
+      }));
+      return {
+        currentStep: activeIdx + 1,
+        totalSteps: wdSteps.length,
+        stepLabel: stepList[activeIdx].label,
+        stepList,
+        reason: 'Detected active Workday stepper item.',
+      };
+    }
+  }
+
   // Prefer explicit aria-current="step" markers on multi-item steppers.
   const currentMarkers = safeQueryNodes(doc, '[aria-current="step"]');
   if (currentMarkers.length === 1) {
@@ -401,9 +426,13 @@ export function detectFormStep({
     }
   }
 
-  // Fall back to the first meaningful heading only as a step label (never invents step numbers).
+  // Fall back to the first meaningful non-generic heading as a step label (never invents step numbers).
   if (!stepLabel && headings.length > 0) {
-    stepLabel = cleanSafeText(headings[0], 80) || null;
+    const meaningfulHeading = headings.find((h) => {
+      const cleaned = cleanSafeText(h, 80);
+      return cleaned && !/^(?:careers?|apply|job\s+application|jobs?)$/i.test(cleaned);
+    });
+    stepLabel = cleanSafeText(meaningfulHeading || headings[0], 80) || null;
   }
 
   if (controls.hasNextControl) {

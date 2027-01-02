@@ -14,19 +14,19 @@ import {
 } from '../src/validators/applicationEmailValidators.js';
 
 describe('Comprehensive Upgrade — Auto Email 100-bulk, opening, signature & strict attachment', () => {
-  it('validates up to 100 recipients and rejects 101 explicitly', () => {
-    assert.equal(MAX_BULK_RECIPIENTS, 100);
-    const ok100 = generateApplicationEmailSchema.safeParse({
-      recipientEmails: Array.from({ length: 100 }, (_, i) => `hr${i}@company${i}.com`),
+  it('validates up to 200 recipients and rejects 201 explicitly', () => {
+    assert.equal(MAX_BULK_RECIPIENTS, 200);
+    const ok200 = generateApplicationEmailSchema.safeParse({
+      recipientEmails: Array.from({ length: 200 }, (_, i) => `hr${i}@company${i}.com`),
       jobDescription: 'Hiring a Node.js backend developer for global remote work.',
     });
-    assert.equal(ok100.success, true);
+    assert.equal(ok200.success, true);
 
-    const bad101 = generateApplicationEmailSchema.safeParse({
-      recipientEmails: Array.from({ length: 101 }, (_, i) => `hr${i}@company${i}.com`),
+    const bad201 = generateApplicationEmailSchema.safeParse({
+      recipientEmails: Array.from({ length: 201 }, (_, i) => `hr${i}@company${i}.com`),
       jobDescription: 'Hiring a Node.js backend developer for global remote work.',
     });
-    assert.equal(bad101.success, false);
+    assert.equal(bad201.success, false);
   });
 
   it('enforces "I am excited to apply" opening and appends verified contact signature without duplication', () => {

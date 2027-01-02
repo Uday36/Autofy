@@ -21,10 +21,10 @@ import { buildCanonicalJobKey } from '../src/services/tabOperationHelper.js';
 
 const extRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-describe('Comprehensive Upgrade — Auto Email 100-bulk, parser, retry-failed & independence', () => {
-  it('supports up to 100 unique valid recipients and parses 90 pasted mixed-separator entries cleanly', () => {
-    assert.equal(MAX_AUTO_EMAIL_RECIPIENTS, 100);
-    assert.equal(MAX_AUTO_EMAIL_QUEUE_SIZE, 100);
+describe('Comprehensive Upgrade — Auto Email 200-bulk, parser, retry-failed & independence', () => {
+  it('supports up to 200 unique valid recipients and parses 90 pasted mixed-separator entries cleanly', () => {
+    assert.equal(MAX_AUTO_EMAIL_RECIPIENTS, 200);
+    assert.equal(MAX_AUTO_EMAIL_QUEUE_SIZE, 200);
 
     const list90 = Array.from({ length: 90 }, (_, i) => {
       if (i % 4 === 0) return `Recruiter ${i} <hr${i}@company${i}.com>`;
@@ -41,7 +41,7 @@ describe('Comprehensive Upgrade — Auto Email 100-bulk, parser, retry-failed & 
       'bad@',
     ].join('\n');
 
-    const parsed = parseBulkRecipients(raw, 100);
+    const parsed = parseBulkRecipients(raw, 200);
     assert.equal(parsed.valid.length, 90);
     assert.equal(parsed.duplicateCount, 1);
     assert.equal(parsed.overflowCount, 0);
@@ -49,12 +49,12 @@ describe('Comprehensive Upgrade — Auto Email 100-bulk, parser, retry-failed & 
     assert.ok(parsed.invalid.includes('not-an-email'));
     assert.ok(parsed.invalid.includes('bad@'));
 
-    // 101 unique valid addresses MUST produce explicit overflow error (never silently discard)
-    const list101 = Array.from({ length: 101 }, (_, i) => `hr${i}@co${i}.com`).join(', ');
-    const overflow = parseBulkRecipients(list101, 100);
-    assert.equal(overflow.totalValidBeforeCap, 101);
+    // 201 unique valid addresses MUST produce explicit overflow error (never silently discard)
+    const list201 = Array.from({ length: 201 }, (_, i) => `hr${i}@co${i}.com`).join(', ');
+    const overflow = parseBulkRecipients(list201, 200);
+    assert.equal(overflow.totalValidBeforeCap, 201);
     assert.equal(overflow.overflowCount, 1);
-    assert.match(overflow.overflowError, /100/);
+    assert.match(overflow.overflowError, /200/);
   });
 
   it('creates 90 independent queued items and retries ONLY failed recipients without resending sent items', async () => {
