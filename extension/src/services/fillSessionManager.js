@@ -466,7 +466,8 @@ export async function runBackgroundFillCycle(
       (profile?.education?.length || 0) > 0 ||
       (profile?.experience?.length || 0) + (profile?.internships?.length || 0) > 0 ||
       (profile?.projects?.length || 0) > 0 ||
-      (profile?.certifications?.length || 0) > 0
+      (profile?.certifications?.length || 0) > 0 ||
+      (profile?.languages?.length || 0) > 0
     );
 
     let effectivePlan = buildAutofillPlan({
@@ -523,7 +524,19 @@ export async function runBackgroundFillCycle(
       { chromeApi }
     );
 
-    const execRes = await execFn(tabId, payload);
+    const execRes = await execFn(tabId, payload, {
+      monitorContext: {
+        profile,
+        answerMemories: memories || [],
+        personalLibrary: personalLibrary || null,
+        jobContext: {
+          jobTitle: effectiveJobContext?.jobTitle || currentDetection?.jobTitle || '',
+          companyName: effectiveJobContext?.companyName || currentDetection?.companyName || '',
+          jobDescription: effectiveJobContext?.jobDescription || '',
+        },
+        hasUploadedResume: hasResume,
+      },
+    });
     if (!execRes?.ok) {
       session = await upsertFillSession(
         tabId,

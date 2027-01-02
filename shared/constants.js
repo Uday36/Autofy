@@ -25,6 +25,7 @@ export const API_PATHS = {
   PERSONAL_LIBRARY_QUESTIONS: '/api/personal-library/questions',
   PERSONAL_LIBRARY_ANSWERS: '/api/personal-library/answers',
   PERSONAL_LIBRARY_LINKS: '/api/personal-library/links',
+  PERSONAL_LIBRARY_ENTRIES: '/api/personal-library/entries',
   PERSONAL_LIBRARY_RETRIEVE: '/api/personal-library/retrieve',
   PERSONAL_LIBRARY_SNAPSHOT: '/api/personal-library/snapshot',
   PERSONAL_LIBRARY_SEED: '/api/personal-library/seed-initial',

@@ -16,6 +16,7 @@ import { AppError } from '../utils/appError.js';
 import {
   INITIAL_DATASET_OWNER_EMAIL,
   INITIAL_LIBRARY_ENTRIES,
+  SEED_DATASET_VERSION,
 } from './personalLibrarySeed.js';
 
 const STOP_WORDS = new Set([
@@ -161,7 +162,7 @@ export async function listPersonalQuestions(
     filter.questionText = { $regex: escaped, $options: 'i' };
   }
 
-  const safeLimit = Math.min(250, Math.max(1, Number(limit) || 50));
+  const safeLimit = Math.min(1000, Math.max(1, Number(limit) || 50));
   const safePage = Math.max(1, Number(page) || 1);
   const skip = (safePage - 1) * safeLimit;
 
@@ -353,7 +354,7 @@ export async function listPersonalAnswers(
     filter.answerText = { $regex: escaped, $options: 'i' };
   }
 
-  const safeLimit = Math.min(250, Math.max(1, Number(limit) || 50));
+  const safeLimit = Math.min(1000, Math.max(1, Number(limit) || 50));
   const safePage = Math.max(1, Number(page) || 1);
   const skip = (safePage - 1) * safeLimit;
 
@@ -634,27 +635,309 @@ export async function getPersonalLibrarySnapshot({ userId, userEmail = '' }, mod
   };
 }
 
-// ---------- OWNER-GATED IDEMPOTENT SEED ----------
-
-// Deduplicates parallel first-load requests (e.g. GET /questions + GET /answers + GET /snapshot)
-// so concurrent initial loads execute owner seeding strictly once.
-const seedInFlightByUser = new Map();
+// ---------- SIMPLE TWO-FIELD ENTRIES (Question + Answer) ----------
 
 /**
- * Automatically populates the initial Personal Answer Library dataset ONCE on first
- * authenticated access strictly when:
- * - the user is the verified owner account (`usahu4996@gmail.com`), AND
- * - both `personal_questions` and `personal_answers` are completely empty for that user.
+ * Lists clean two-field `{ id, question, answer, answerId, updatedAt }` pairs for the
+ * simplified Personal Answer Library UI. Preserves the underlying MongoDB collections
+ * non-destructively while presenting one independent Question -> Answer record per row.
+ */
+export async function listPersonalLibraryEntries(
+  { userId, userEmail = '', q = '', page = 1, limit = 500 },
+  models = {}
+) {
+  assertDatabaseConnected();
+  await ensureOwnerInitialLibrarySeeded({ userId, userEmail }, models);
+  const { QuestionModel, AnswerModel, LinkModel } = defaultModels(models);
+
+  const [questions, answers, links] = await Promise.all([
+    QuestionModel.find({ userId, active: true }).sort({ updatedAt: -1 }).lean(),
+    AnswerModel.find({ userId, active: true, approved: true }).lean(),
+    LinkModel.find({ userId }).lean(),
+  ]);
+
+  const answerById = new Map(answers.map((a) => [String(a._id), a]));
+  const bestLinkByQ = new Map();
+  for (const l of links) {
+    const a = answerById.get(String(l.answerId));
+    if (!a) continue;
+    const qk = String(l.questionId);
+    const prev = bestLinkByQ.get(qk);
+    const score = Number(l.priority || 0) * 100 + Number(a.priority || 0);
+    if (!prev || score > prev.score) {
+      bestLinkByQ.set(qk, { answer: a, score });
+    }
+  }
+
+  const needle = String(q || '').trim().toLowerCase();
+  const entries = [];
+  for (const qDoc of questions) {
+    const best = bestLinkByQ.get(String(qDoc._id));
+    if (!best?.answer) continue;
+    const questionText = String(qDoc.questionText || '').trim();
+    const answerText = String(best.answer.answerText || '').trim();
+    if (!questionText || !answerText) continue;
+    if (
+      needle &&
+      !questionText.toLowerCase().includes(needle) &&
+      !answerText.toLowerCase().includes(needle)
+    ) {
+      continue;
+    }
+    entries.push({
+      id: String(qDoc._id),
+      question: questionText,
+      answer: answerText,
+      answerId: String(best.answer._id),
+      updatedAt: qDoc.updatedAt ? new Date(qDoc.updatedAt).toISOString() : null,
+    });
+  }
+
+  const total = entries.length;
+  const safeLimit = Math.min(1000, Math.max(1, Number(limit) || 500));
+  const safePage = Math.max(1, Number(page) || 1);
+  const skip = (safePage - 1) * safeLimit;
+  const items = entries.slice(skip, skip + safeLimit);
+
+  return {
+    items,
+    page: safePage,
+    limit: safeLimit,
+    total,
+    hasMore: skip + items.length < total,
+  };
+}
+
+/**
+ * Creates a clean independent 1:1 Question -> Answer record.
+ */
+export async function createPersonalLibraryEntry(
+  { userId, question, answer },
+  models = {}
+) {
+  assertDatabaseConnected();
+  const { QuestionModel, AnswerModel, LinkModel } = defaultModels(models);
+  const cleanQ = String(question || '').trim();
+  const cleanA = String(answer || '').trim();
+  const normalizedQuestion = normalizeLibraryText(cleanQ);
+  const normalizedAnswer = normalizeLibraryText(cleanA);
+  if (!cleanQ || !normalizedQuestion) {
+    throw new AppError(400, 'Question is required.', { code: 'VALIDATION_ERROR' });
+  }
+  if (!cleanA) {
+    throw new AppError(400, 'Answer is required.', { code: 'VALIDATION_ERROR' });
+  }
+
+  const existingQ = await QuestionModel.findOne({ userId, normalizedQuestion }).lean();
+  if (existingQ) {
+    throw new AppError(409, 'This question already exists in your Personal Answer Library.', {
+      code: 'DUPLICATE_QUESTION',
+    });
+  }
+
+  const qDoc = await QuestionModel.create({
+    userId,
+    questionText: cleanQ,
+    normalizedQuestion,
+    category: 'general',
+    description: '',
+    active: true,
+  });
+
+  const aDoc = await AnswerModel.create({
+    userId,
+    answerText: cleanA,
+    normalizedAnswer,
+    category: 'general',
+    answerType: 'text',
+    context: `entry_${String(qDoc._id)}`,
+    priority: 10,
+    approved: true,
+    active: true,
+  });
+
+  await LinkModel.create({
+    userId,
+    questionId: qDoc._id,
+    answerId: aDoc._id,
+    priority: 10,
+    contextOverride: '',
+  });
+
+  return {
+    id: String(qDoc._id),
+    question: qDoc.questionText,
+    answer: aDoc.answerText,
+    answerId: String(aDoc._id),
+    updatedAt: qDoc.updatedAt ? new Date(qDoc.updatedAt).toISOString() : null,
+  };
+}
+
+/**
+ * Updates a single Question -> Answer pair safely.
+ * Uses copy-on-write if the underlying PersonalAnswer is shared across multiple
+ * questions so editing one record NEVER silently alters another question's answer.
+ */
+export async function updatePersonalLibraryEntry(
+  { userId, questionId, question, answer },
+  models = {}
+) {
+  assertDatabaseConnected();
+  const { QuestionModel, AnswerModel, LinkModel } = defaultModels(models);
+  const cleanQ = String(question || '').trim();
+  const cleanA = String(answer || '').trim();
+  const normalizedQuestion = normalizeLibraryText(cleanQ);
+  const normalizedAnswer = normalizeLibraryText(cleanA);
+  if (!cleanQ || !normalizedQuestion) {
+    throw new AppError(400, 'Question is required.', { code: 'VALIDATION_ERROR' });
+  }
+  if (!cleanA) {
+    throw new AppError(400, 'Answer is required.', { code: 'VALIDATION_ERROR' });
+  }
+
+  const qDoc = await QuestionModel.findOne({ _id: questionId, userId });
+  if (!qDoc) {
+    throw new AppError(404, 'Question not found.', { code: 'QUESTION_NOT_FOUND' });
+  }
+
+  const dup = await QuestionModel.findOne({
+    userId,
+    normalizedQuestion,
+    _id: { $ne: qDoc._id },
+  }).lean();
+  if (dup) {
+    throw new AppError(409, 'Another question with the same text already exists.', {
+      code: 'DUPLICATE_QUESTION',
+    });
+  }
+
+  qDoc.questionText = cleanQ;
+  qDoc.normalizedQuestion = normalizedQuestion;
+  qDoc.active = true;
+  await qDoc.save();
+
+  const links = await LinkModel.find({ userId, questionId: qDoc._id }).sort({ priority: -1 }).lean();
+  const primaryLink = links[0] || null;
+  let targetAnswerDoc = null;
+
+  if (primaryLink) {
+    const sharedLinks = await LinkModel.countDocuments({ userId, answerId: primaryLink.answerId });
+    if (sharedLinks <= 1) {
+      targetAnswerDoc = await AnswerModel.findOne({ _id: primaryLink.answerId, userId });
+      if (targetAnswerDoc) {
+        targetAnswerDoc.answerText = cleanA;
+        targetAnswerDoc.normalizedAnswer = normalizedAnswer;
+        targetAnswerDoc.approved = true;
+        targetAnswerDoc.active = true;
+        await targetAnswerDoc.save();
+      }
+    } else {
+      // Copy-on-write: create a dedicated independent answer for this question
+      // and repoint this question's link so other questions stay untouched!
+      targetAnswerDoc = await AnswerModel.create({
+        userId,
+        answerText: cleanA,
+        normalizedAnswer,
+        category: 'general',
+        answerType: 'text',
+        context: `entry_${String(qDoc._id)}_${Date.now()}`,
+        priority: 10,
+        approved: true,
+        active: true,
+      });
+      await LinkModel.deleteMany({ userId, questionId: qDoc._id });
+      await LinkModel.create({
+        userId,
+        questionId: qDoc._id,
+        answerId: targetAnswerDoc._id,
+        priority: 10,
+        contextOverride: '',
+      });
+    }
+  }
+
+  if (!targetAnswerDoc) {
+    targetAnswerDoc = await AnswerModel.create({
+      userId,
+      answerText: cleanA,
+      normalizedAnswer,
+      category: 'general',
+      answerType: 'text',
+      context: `entry_${String(qDoc._id)}`,
+      priority: 10,
+      approved: true,
+      active: true,
+    });
+    await LinkModel.create({
+      userId,
+      questionId: qDoc._id,
+      answerId: targetAnswerDoc._id,
+      priority: 10,
+      contextOverride: '',
+    });
+  }
+
+  return {
+    id: String(qDoc._id),
+    question: qDoc.questionText,
+    answer: targetAnswerDoc.answerText,
+    answerId: String(targetAnswerDoc._id),
+    updatedAt: qDoc.updatedAt ? new Date(qDoc.updatedAt).toISOString() : null,
+  };
+}
+
+/**
+ * Deletes a single Question -> Answer entry.
+ * Removes the question and its link, and cleans up the linked answer ONLY when
+ * no other question references it.
+ */
+export async function deletePersonalLibraryEntry(
+  { userId, questionId },
+  models = {}
+) {
+  assertDatabaseConnected();
+  const { QuestionModel, AnswerModel, LinkModel } = defaultModels(models);
+
+  const removed = await QuestionModel.findOneAndDelete({ _id: questionId, userId });
+  if (!removed) {
+    throw new AppError(404, 'Question not found.', { code: 'QUESTION_NOT_FOUND' });
+  }
+
+  const links = await LinkModel.find({ userId, questionId: removed._id }).lean();
+  const candidateAnswerIds = links.map((l) => l.answerId);
+  await LinkModel.deleteMany({ userId, questionId: removed._id });
+
+  for (const ansId of candidateAnswerIds) {
+    const remaining = await LinkModel.countDocuments({ userId, answerId: ansId });
+    if (remaining === 0) {
+      await AnswerModel.findOneAndDelete({ _id: ansId, userId });
+    }
+  }
+
+  return { deleted: true, id: String(questionId) };
+}
+
+// ---------- OWNER-GATED IDEMPOTENT SEED ----------
+
+// Deduplicates parallel first-load requests and ensures the latest seed version
+// runs additive sync strictly once per userId per process lifecycle.
+const seedInFlightByUser = new Map();
+const seedSyncedVersionByUser = new Map();
+
+/**
+ * Automatically populates / additively syncs the verified owner Personal Answer Library
+ * dataset strictly for `usahu4996@gmail.com`.
  *
- * Never runs for other accounts, never overwrites edits, and never re-inserts records
- * once the owner already has library data.
+ * - Never runs for other accounts.
+ * - Never overwrites manually edited answers (matched by stable `key`) or user-created records.
+ * - Never creates duplicates when re-run.
  */
 export async function ensureOwnerInitialLibrarySeeded(
   { userId, userEmail = '' },
   models = {}
 ) {
   if (!userId) return { seeded: false };
-  const { QuestionModel, AnswerModel, UserModel } = defaultModels(models);
+  const { UserModel } = defaultModels(models);
 
   let effectiveEmail = String(userEmail || '').trim().toLowerCase();
   if (!effectiveEmail && typeof UserModel?.findById === 'function') {
@@ -672,20 +955,17 @@ export async function ensureOwnerInitialLibrarySeeded(
   }
 
   const key = String(userId);
+  if (seedSyncedVersionByUser.get(key) === SEED_DATASET_VERSION) {
+    return { seeded: false, alreadySynced: true };
+  }
   if (seedInFlightByUser.has(key)) {
     return seedInFlightByUser.get(key);
   }
 
   const run = (async () => {
-    const [qCount, aCount] = await Promise.all([
-      QuestionModel.countDocuments({ userId }),
-      AnswerModel.countDocuments({ userId }),
-    ]);
-    if (qCount > 0 || aCount > 0) {
-      return { seeded: false, alreadyPopulated: true };
-    }
     const res = await seedInitialPersonalLibrary({ userId, userEmail: effectiveEmail }, models);
-    return { seeded: true, ...res };
+    seedSyncedVersionByUser.set(key, SEED_DATASET_VERSION);
+    return { seeded: res.questionsCreated > 0 || res.answersCreated > 0, ...res };
   })().finally(() => {
     seedInFlightByUser.delete(key);
   });
@@ -694,11 +974,81 @@ export async function ensureOwnerInitialLibrarySeeded(
   return run;
 }
 
+function isDuplicateKeyError(err) {
+  if (Array.isArray(err?.writeErrors) && err.writeErrors.length > 0) {
+    return err.writeErrors.every((e) => e?.code === 11000);
+  }
+  return err?.code === 11000;
+}
+
+function countSuccessfulBulkInserts(err, batchLength) {
+  if (Number.isInteger(err?.result?.nInserted)) return err.result.nInserted;
+  if (Array.isArray(err?.insertedDocs)) return err.insertedDocs.length;
+  if (Array.isArray(err?.writeErrors)) return Math.max(0, batchLength - err.writeErrors.length);
+  return 0;
+}
+
+async function bulkInsertIgnoringDuplicates(Model, docs = []) {
+  if (!Array.isArray(docs) || docs.length === 0) {
+    return { insertedDocs: [], insertedCount: 0, hadDuplicateKey: false };
+  }
+
+  if (typeof Model.insertMany === 'function') {
+    try {
+      const inserted = await Model.insertMany(docs, { ordered: false });
+      const list = Array.isArray(inserted) ? inserted : [];
+      return { insertedDocs: list, insertedCount: list.length, hadDuplicateKey: false };
+    } catch (err) {
+      if (isDuplicateKeyError(err)) {
+        const list = Array.isArray(err?.insertedDocs) ? err.insertedDocs : [];
+        return {
+          insertedDocs: list,
+          insertedCount: countSuccessfulBulkInserts(err, docs.length),
+          hadDuplicateKey: true,
+        };
+      }
+      // Surface real non-duplicate failures so caller does NOT mark seed version synced.
+      throw err;
+    }
+  }
+
+  // Fallback for minimal test mocks lacking insertMany().
+  const insertedDocs = [];
+  let hadDuplicateKey = false;
+  for (const item of docs) {
+    try {
+      const created = await Model.create(item);
+      if (created) insertedDocs.push(created);
+    } catch (err) {
+      if (err?.code === 11000) {
+        hadDuplicateKey = true;
+        continue;
+      }
+      throw err;
+    }
+  }
+  return { insertedDocs, insertedCount: insertedDocs.length, hadDuplicateKey };
+}
+
+/**
+ * Resets in-memory seed sync cache (strictly for deterministic unit testing).
+ */
+export function __resetPersonalLibrarySeedSyncCacheForTests() {
+  seedInFlightByUser.clear();
+  seedSyncedVersionByUser.clear();
+}
+
 /**
  * Imports the initial curated Personal Answer Library dataset STRICTLY for the
  * authenticated owner account (usahu4996@gmail.com). Refuses to seed other users.
- * Completely idempotent — re-running creates zero duplicates and NEVER overwrites
- * manually edited or approved answers.
+ *
+ * Performance & reliability:
+ * - Uses 3 bulk reads + batched `insertMany({ ordered: false })` (~6 MongoDB round-trips
+ *   instead of ~2,534 sequential queries).
+ * - Completely idempotent: re-running creates zero duplicates and NEVER overwrites or
+ *   deletes existing user edits, custom entries, or existing links.
+ * - Handles concurrent 11000 duplicate-key races safely and re-throws any non-11000 error
+ *   so failed runs are never marked synced and can be retried cleanly.
  */
 export async function seedInitialPersonalLibrary({ userId, userEmail = '' }, models = {}) {
   assertDatabaseConnected();
@@ -706,7 +1056,8 @@ export async function seedInitialPersonalLibrary({ userId, userEmail = '' }, mod
 
   let effectiveEmail = String(userEmail || '').trim().toLowerCase();
   if (!effectiveEmail && typeof UserModel?.findById === 'function') {
-    const u = await UserModel.findById(userId).lean();
+    const q = UserModel.findById(userId);
+    const u = typeof q?.lean === 'function' ? await q.lean() : await q;
     effectiveEmail = String(u?.email || '').trim().toLowerCase();
   }
 
@@ -718,106 +1069,154 @@ export async function seedInitialPersonalLibrary({ userId, userEmail = '' }, mod
     );
   }
 
-  let questionsCreated = 0;
-  let answersCreated = 0;
-  let linksCreated = 0;
+  // 1. Bulk-load existing records for this user in 3 parallel queries.
+  const [existingAnswers, existingQuestions, existingLinks] = await Promise.all([
+    AnswerModel.find({ userId }).lean(),
+    QuestionModel.find({ userId }).lean(),
+    LinkModel.find({ userId }).lean(),
+  ]);
 
+  const answerByKey = new Map();
+  const answerByDedupe = new Map();
+  const indexAnswer = (doc) => {
+    if (!doc?._id) return;
+    const k = String(doc.key || '').trim();
+    if (k && !answerByKey.has(k)) answerByKey.set(k, doc);
+    const dedupe = `${doc.normalizedAnswer || normalizeLibraryText(doc.answerText)}||${doc.category || 'general'}||${doc.context || ''}`;
+    if (!answerByDedupe.has(dedupe)) answerByDedupe.set(dedupe, doc);
+  };
+  for (const doc of existingAnswers || []) indexAnswer(doc);
+
+  const questionByNorm = new Map();
+  const indexQuestion = (doc) => {
+    if (!doc?._id) return;
+    const norm = doc.normalizedQuestion || normalizeLibraryText(doc.questionText);
+    if (norm && !questionByNorm.has(norm)) questionByNorm.set(norm, doc);
+  };
+  for (const doc of existingQuestions || []) indexQuestion(doc);
+
+  const existingLinkSet = new Set();
+  for (const l of existingLinks || []) {
+    if (l?.questionId && l?.answerId) {
+      existingLinkSet.add(`${String(l.questionId)}||${String(l.answerId)}`);
+    }
+  }
+
+  // 2. Plan & bulk-insert missing answers (preserving manually edited answers matched by `key`).
+  const answersToInsert = [];
+  const plannedAnswerKeys = new Set();
+  const plannedAnswerDedupes = new Set();
   for (const group of INITIAL_LIBRARY_ENTRIES) {
-    const answerDocs = [];
     for (const ansDef of group.answers) {
       const normalizedAnswer = normalizeLibraryText(ansDef.answerText);
       const context = ansDef.context || '';
       const stableKey = String(ansDef.key || '').trim();
+      const dedupe = `${normalizedAnswer}||${group.category}||${context}`;
 
-      // Match by stable seed `key` FIRST so manually edited answers are preserved
-      // untouched instead of creating duplicates with the old seed text!
-      let aDoc = stableKey
-        ? await AnswerModel.findOne({ userId, key: stableKey }).lean()
-        : null;
-      if (!aDoc) {
-        aDoc = await AnswerModel.findOne({
-          userId,
-          normalizedAnswer,
-          category: group.category,
-          context,
-        }).lean();
+      if ((stableKey && answerByKey.has(stableKey)) || answerByDedupe.has(dedupe)) {
+        continue;
       }
-
-      if (!aDoc) {
-        try {
-          aDoc = await AnswerModel.create({
-            userId,
-            answerText: ansDef.answerText,
-            normalizedAnswer,
-            category: group.category,
-            answerType: ansDef.answerType || 'text',
-            context,
-            applicableRoles: ansDef.applicableRoles || [],
-            applicableIndustries: ansDef.applicableIndustries || [],
-            priority: ansDef.priority ?? 5,
-            approved: ansDef.approved !== false,
-            active: ansDef.active !== false,
-            notes: ansDef.notes || '',
-            key: stableKey,
-          });
-          answersCreated += 1;
-        } catch (err) {
-          if (err?.code !== 11000) throw err;
-          aDoc = await AnswerModel.findOne({
-            userId,
-            normalizedAnswer,
-            category: group.category,
-            context,
-          }).lean();
-        }
+      if ((stableKey && plannedAnswerKeys.has(stableKey)) || plannedAnswerDedupes.has(dedupe)) {
+        continue;
       }
-      if (aDoc) answerDocs.push(aDoc);
+      if (stableKey) plannedAnswerKeys.add(stableKey);
+      plannedAnswerDedupes.add(dedupe);
+      answersToInsert.push({
+        userId,
+        answerText: ansDef.answerText,
+        normalizedAnswer,
+        category: group.category,
+        answerType: ansDef.answerType || 'text',
+        context,
+        applicableRoles: ansDef.applicableRoles || [],
+        applicableIndustries: ansDef.applicableIndustries || [],
+        priority: ansDef.priority ?? 5,
+        approved: ansDef.approved !== false,
+        active: ansDef.active !== false,
+        notes: ansDef.notes || '',
+        key: stableKey,
+      });
     }
+  }
+
+  const answerInsertRes = await bulkInsertIgnoringDuplicates(AnswerModel, answersToInsert);
+  const answersCreated = answerInsertRes.insertedCount;
+  if (answerInsertRes.hadDuplicateKey) {
+    // Re-read once after concurrent 11000 race so all winning docs have real _id references.
+    const refreshedAnswers = await AnswerModel.find({ userId }).lean();
+    for (const doc of refreshedAnswers || []) indexAnswer(doc);
+  } else {
+    for (const doc of answerInsertRes.insertedDocs) indexAnswer(doc);
+  }
+
+  // 3. Plan & bulk-insert missing questions (preserving existing & custom questions).
+  const questionsToInsert = [];
+  const plannedQuestionNorms = new Set();
+  for (const group of INITIAL_LIBRARY_ENTRIES) {
+    for (const qText of group.questions) {
+      const normalizedQuestion = normalizeLibraryText(qText);
+      if (!normalizedQuestion) continue;
+      if (questionByNorm.has(normalizedQuestion) || plannedQuestionNorms.has(normalizedQuestion)) {
+        continue;
+      }
+      plannedQuestionNorms.add(normalizedQuestion);
+      questionsToInsert.push({
+        userId,
+        questionText: qText,
+        normalizedQuestion,
+        category: group.category,
+        description: group.description || '',
+        active: true,
+      });
+    }
+  }
+
+  const questionInsertRes = await bulkInsertIgnoringDuplicates(QuestionModel, questionsToInsert);
+  const questionsCreated = questionInsertRes.insertedCount;
+  if (questionInsertRes.hadDuplicateKey) {
+    const refreshedQuestions = await QuestionModel.find({ userId }).lean();
+    for (const doc of refreshedQuestions || []) indexQuestion(doc);
+  } else {
+    for (const doc of questionInsertRes.insertedDocs) indexQuestion(doc);
+  }
+
+  // 4. Plan & bulk-insert missing links using real persisted question/answer _ids.
+  const linksToInsert = [];
+  const plannedLinkKeys = new Set();
+  for (const group of INITIAL_LIBRARY_ENTRIES) {
+    const answerDocs = [];
+    for (const ansDef of group.answers) {
+      const stableKey = String(ansDef.key || '').trim();
+      const normalizedAnswer = normalizeLibraryText(ansDef.answerText);
+      const context = ansDef.context || '';
+      const dedupe = `${normalizedAnswer}||${group.category}||${context}`;
+      const aDoc = (stableKey && answerByKey.get(stableKey)) || answerByDedupe.get(dedupe) || null;
+      if (aDoc?._id) answerDocs.push({ doc: aDoc, priority: Number(ansDef.priority ?? aDoc.priority ?? 5) });
+    }
+    if (answerDocs.length === 0) continue;
 
     for (const qText of group.questions) {
       const normalizedQuestion = normalizeLibraryText(qText);
-      let qDoc = await QuestionModel.findOne({ userId, normalizedQuestion }).lean();
-      if (!qDoc) {
-        try {
-          qDoc = await QuestionModel.create({
-            userId,
-            questionText: qText,
-            normalizedQuestion,
-            category: group.category,
-            description: group.description || '',
-            active: true,
-          });
-          questionsCreated += 1;
-        } catch (err) {
-          if (err?.code !== 11000) throw err;
-          qDoc = await QuestionModel.findOne({ userId, normalizedQuestion }).lean();
-        }
-      }
-      if (!qDoc) continue;
+      const qDoc = questionByNorm.get(normalizedQuestion);
+      if (!qDoc?._id) continue;
 
-      for (const aDoc of answerDocs) {
-        const existingLink = await LinkModel.findOne({
+      for (const { doc: aDoc, priority } of answerDocs) {
+        const lk = `${String(qDoc._id)}||${String(aDoc._id)}`;
+        if (existingLinkSet.has(lk) || plannedLinkKeys.has(lk)) continue;
+        plannedLinkKeys.add(lk);
+        linksToInsert.push({
           userId,
           questionId: qDoc._id,
           answerId: aDoc._id,
-        }).lean();
-        if (!existingLink) {
-          try {
-            await LinkModel.create({
-              userId,
-              questionId: qDoc._id,
-              answerId: aDoc._id,
-              priority: Number(aDoc.priority ?? 5),
-              contextOverride: '',
-            });
-            linksCreated += 1;
-          } catch (err) {
-            if (err?.code !== 11000) throw err;
-          }
-        }
+          priority,
+          contextOverride: '',
+        });
       }
     }
   }
+
+  const linkInsertRes = await bulkInsertIgnoringDuplicates(LinkModel, linksToInsert);
+  const linksCreated = linkInsertRes.insertedCount;
 
   return {
     ok: true,

@@ -1,18 +1,22 @@
 import {
   createPersonalAnswer,
+  createPersonalLibraryEntry,
   createPersonalQuestion,
   deletePersonalAnswer,
+  deletePersonalLibraryEntry,
   deletePersonalQuestion,
   getPersonalAnswerDetail,
   getPersonalLibrarySnapshot,
   getPersonalQuestionDetail,
   linkAnswerToQuestion,
   listPersonalAnswers,
+  listPersonalLibraryEntries,
   listPersonalQuestions,
   retrievePersonalLibraryAnswers,
   seedInitialPersonalLibrary,
   unlinkAnswerFromQuestion,
   updatePersonalAnswer,
+  updatePersonalLibraryEntry,
   updatePersonalQuestion,
   updateQuestionAnswerLink,
 } from '../services/personalLibraryService.js';
@@ -231,6 +235,62 @@ export async function handleSeedInitialLibrary(req, res, next) {
       userEmail: getAuthEmail(req),
     });
     res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+}
+
+// ---------- SIMPLE TWO-FIELD ENTRIES (Question + Answer) ----------
+
+export async function handleListEntries(req, res, next) {
+  try {
+    const result = await listPersonalLibraryEntries({
+      userId: req.auth.userId,
+      userEmail: getAuthEmail(req),
+      q: String(req.query?.q || '').trim().slice(0, 120),
+      page: Number(req.query?.page) || 1,
+      limit: Number(req.query?.limit) || 500,
+    });
+    res.status(200).json({ ok: true, ...result });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function handleCreateEntry(req, res, next) {
+  try {
+    const entry = await createPersonalLibraryEntry({
+      userId: req.auth.userId,
+      question: req.body.question,
+      answer: req.body.answer,
+    });
+    res.status(201).json({ ok: true, entry });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function handleUpdateEntry(req, res, next) {
+  try {
+    const entry = await updatePersonalLibraryEntry({
+      userId: req.auth.userId,
+      questionId: req.params.id,
+      question: req.body.question,
+      answer: req.body.answer,
+    });
+    res.status(200).json({ ok: true, entry });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function handleDeleteEntry(req, res, next) {
+  try {
+    const result = await deletePersonalLibraryEntry({
+      userId: req.auth.userId,
+      questionId: req.params.id,
+    });
+    res.status(200).json({ ok: true, ...result });
   } catch (error) {
     next(error);
   }

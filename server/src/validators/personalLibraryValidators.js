@@ -76,3 +76,17 @@ export const retrieveAnswersSchema = z
     limit: z.number().int().min(1).max(20).optional().default(8),
   })
   .strict();
+
+export const createLibraryEntrySchema = z
+  .object({
+    question: z.string().trim().min(1, 'Enter a question.').max(400),
+    answer: z.string().trim().min(1, 'Enter an answer.').max(4000),
+  })
+  .strict();
+
+export const updateLibraryEntrySchema = z
+  .object({
+    question: z.string().trim().min(1, 'Enter a question.').max(400),
+    answer: z.string().trim().min(1, 'Enter an answer.').max(4000),
+  })
+  .strict();

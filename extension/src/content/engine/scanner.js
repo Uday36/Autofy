@@ -406,6 +406,44 @@ function isNodeCssHidden(node, win, { allowZeroOpacity = false } = {}) {
   return false;
 }
 
+function isHiddenFileInputInsideVisibleDropzone(el, win) {
+  if (!el || getNormalizedInputType(el) !== 'file') return false;
+  const parent = el.parentElement;
+  if (!parent) return false;
+  // Walk up to 2 ancestor wrappers looking for a visible upload button/dropzone.
+  let cur = parent;
+  let depth = 0;
+  let foundVisibleZone = false;
+  let zoneText = '';
+  while (cur && depth < 2) {
+    const tag = String(cur.tagName || '').toLowerCase();
+    if (tag === 'body' || tag === 'html' || tag === 'form') break;
+    if (!isNodeCssHidden(cur, win, { allowZeroOpacity: false })) {
+      foundVisibleZone = true;
+      zoneText = `${zoneText} ${cur.textContent || ''}`;
+      break;
+    }
+    cur = cur.parentElement;
+    depth += 1;
+  }
+  if (!foundVisibleZone) return false;
+  // Ensure remaining ancestors above the visible dropzone are also visible.
+  let anc = cur.parentElement;
+  let ancDepth = 0;
+  while (anc && ancDepth < 10) {
+    if (isNodeCssHidden(anc, win, { allowZeroOpacity: false })) return false;
+    anc = anc.parentElement;
+    ancDepth += 1;
+  }
+  const probe = [
+    el.getAttribute?.('name') || '',
+    el.getAttribute?.('id') || '',
+    el.getAttribute?.('aria-label') || '',
+    zoneText,
+  ].join(' ');
+  return /\b(?:resume|cv|curriculum\s*vitae|upload|attach|browse|file)\b/i.test(probe);
+}
+
 function isElementVisible(el, win) {
   if (!el) return false;
 
@@ -414,11 +452,12 @@ function isElementVisible(el, win) {
     return false;
   }
 
-  // Allow file inputs disguised visually inside styled dropzones (common on job boards).
+  // Allow file inputs disguised visually inside styled dropzones (common on Zoho Recruit,
+  // Greenhouse, Lever, Workday — including display:none inputs inside visible upload buttons).
   const isFileInput = inputType === 'file';
 
   if (isNodeCssHidden(el, win, { allowZeroOpacity: isFileInput })) {
-    return false;
+    return isFileInput ? isHiddenFileInputInsideVisibleDropzone(el, win) : false;
   }
 
   // Reject truly zero-size elements (honeypots / collapsed wrappers) when layout metrics exist.
@@ -953,7 +992,7 @@ export function scanDocumentForms({
       inputType === 'radio' || inputType === 'checkbox'
         ? nativeChoiceGroups.get(el) || null
         : null;
-    if (isSensitiveField(el, nativeGroupInfo?.groupLabel ? `${nativeGroupInfo.groupLabel} ${label}` : label, { allowGender: true, allowDob: true })) {
+    if (isSensitiveField(el, nativeGroupInfo?.groupLabel ? `${nativeGroupInfo.groupLabel} ${label}` : label, { allowGender: true, allowDob: true, allowNationality: true, allowPassportStatus: true })) {
       ignoredSensitiveCount += 1;
       continue;
     }

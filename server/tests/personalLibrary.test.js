@@ -9,20 +9,26 @@ import {
   INITIAL_DATASET_OWNER_EMAIL,
 } from '../src/services/personalLibrarySeed.js';
 import {
+  __resetPersonalLibrarySeedSyncCacheForTests,
   createPersonalAnswer,
+  createPersonalLibraryEntry,
   createPersonalQuestion,
   deletePersonalAnswer,
+  deletePersonalLibraryEntry,
   deletePersonalQuestion,
+  ensureOwnerInitialLibrarySeeded,
   getPersonalAnswerDetail,
   getPersonalLibrarySnapshot,
   getPersonalQuestionDetail,
   linkAnswerToQuestion,
   listPersonalAnswers,
+  listPersonalLibraryEntries,
   listPersonalQuestions,
   retrievePersonalLibraryAnswers,
   seedInitialPersonalLibrary,
   unlinkAnswerFromQuestion,
   updatePersonalAnswer,
+  updatePersonalLibraryEntry,
   updatePersonalQuestion,
 } from '../src/services/personalLibraryService.js';
 
@@ -216,17 +222,22 @@ describe('Personal Answer Library — M:N Model, Ownership Isolation & Cleanup',
     assert.ok(allTexts.includes(CONFIRMED_LIVE_URLS.settleUp));
     assert.ok(allTexts.includes(CONFIRMED_LIVE_URLS.iraya));
 
-    // Verify Codentrixx stays unapproved & inactive — never returned by retrieval!
-    const cod = models.AnswerModel.docs.find((a) => a.key === 'codentrixx_pending_review');
-    assert.ok(cod);
-    assert.equal(cod.approved, false);
-    assert.equal(cod.active, false);
-
+    // Verify Codentrixx is confirmed PREVIOUS employment (never current!) and
+    // Current employment status truthfully returns "Currently seeking new opportunities."
     const empHit = await retrievePersonalLibraryAnswers(
       { userId: ownerId, questionText: 'Current employment status?' },
       models
     );
-    assert.equal(empHit.matches.length, 0);
+    assert.equal(empHit.matches[0]?.answer.answerText, 'Currently seeking new opportunities.');
+    const prevHit = await retrievePersonalLibraryAnswers(
+      { userId: ownerId, questionText: 'Previous company' },
+      models
+    );
+    assert.equal(prevHit.matches[0]?.answer.answerText, 'Codentrixx Innovation Solutions Pvt. Ltd.');
+    const vexaroUrl = models.AnswerModel.docs.find((a) => a.key === 'project_vexaro_url_unavailable');
+    assert.ok(vexaroUrl);
+    assert.equal(vexaroUrl.approved, false);
+    assert.equal(vexaroUrl.active, false);
 
     // Exact retrieval works for confirmed Portfolio URL
     const portHit = await retrievePersonalLibraryAnswers(
@@ -320,6 +331,144 @@ describe('Personal Answer Library — M:N Model, Ownership Isolation & Cleanup',
       'https://custom-edited.example.com/'
     );
   }));
+
+  it('supports clean two-field Question/Answer entries with copy-on-write edits and safe cleanup', withConnectedDb(async () => {
+    const models = createLibraryModels();
+    const ownerId = new mongoose.Types.ObjectId();
+
+    const list = await listPersonalLibraryEntries(
+      { userId: ownerId, userEmail: INITIAL_DATASET_OWNER_EMAIL, limit: 1000 },
+      models
+    );
+    assert.ok(list.total >= 250, `Expected >= 250 Question-Answer records, got ${list.total}`);
+    const sample = list.items[0];
+    assert.ok(sample.question && sample.answer);
+    assert.equal('category' in sample, false);
+    assert.equal('description' in sample, false);
+
+    // Edit one question sharing an answer -> copy-on-write preserves all sibling questions!
+    const genderEntries = list.items.filter((e) => e.answer === 'Male');
+    assert.ok(genderEntries.length >= 4);
+    const edited = await updatePersonalLibraryEntry(
+      {
+        userId: ownerId,
+        questionId: genderEntries[0].id,
+        question: genderEntries[0].question,
+        answer: 'Prefer not to say',
+      },
+      models
+    );
+    assert.equal(edited.answer, 'Prefer not to say');
+    const afterList = await listPersonalLibraryEntries(
+      { userId: ownerId, userEmail: INITIAL_DATASET_OWNER_EMAIL, limit: 1000 },
+      models
+    );
+    const siblingUnchanged = afterList.items.find((e) => e.id === genderEntries[1].id);
+    assert.equal(siblingUnchanged.answer, 'Male');
+
+    // Add & delete custom two-field entry
+    const created = await createPersonalLibraryEntry(
+      { userId: ownerId, question: 'Favorite coding editor', answer: 'VS Code' },
+      models
+    );
+    assert.equal(created.question, 'Favorite coding editor');
+    assert.equal(created.answer, 'VS Code');
+    await deletePersonalLibraryEntry({ userId: ownerId, questionId: created.id }, models);
+    const afterDelete = await listPersonalLibraryEntries(
+      { userId: ownerId, userEmail: INITIAL_DATASET_OWNER_EMAIL, q: 'Favorite coding editor' },
+      models
+    );
+    assert.equal(afterDelete.total, 0);
+  }));
+
+  it('uses bulk insertMany, recovers from 11000 races, and retries cleanly after partial non-11000 failure', withConnectedDb(async () => {
+    __resetPersonalLibrarySeedSyncCacheForTests();
+    const ownerId = new mongoose.Types.ObjectId();
+
+    const makeBulkModel = ({ failOnceError = null, simulateDupRace = false } = {}) => {
+      const base = makeInMemoryCollection();
+      let findCalls = 0;
+      let insertManyCalls = 0;
+      let failedOnce = false;
+      let racedOnce = false;
+      return {
+        ...base,
+        getStats: () => ({ findCalls, insertManyCalls }),
+        find(filter) {
+          findCalls += 1;
+          return base.find(filter);
+        },
+        async insertMany(batch) {
+          insertManyCalls += 1;
+          if (failOnceError && !failedOnce) {
+            failedOnce = true;
+            throw failOnceError;
+          }
+          if (simulateDupRace && !racedOnce) {
+            racedOnce = true;
+            const created = [];
+            for (const item of batch) created.push(await base.create(item));
+            const err = new Error('E11000 duplicate key error collection');
+            err.name = 'MongoBulkWriteError';
+            err.writeErrors = [{ code: 11000 }];
+            err.insertedDocs = created.slice(0, -1);
+            throw err;
+          }
+          const out = [];
+          for (const item of batch) out.push(await base.create(item));
+          return out;
+        },
+      };
+    };
+
+    const models = {
+      QuestionModel: makeBulkModel({ simulateDupRace: true }),
+      AnswerModel: makeBulkModel(),
+      LinkModel: makeBulkModel({ failOnceError: Object.assign(new Error('transient write error'), { code: 91 }) }),
+      UserModel: makeInMemoryCollection(),
+    };
+
+    // Preserve a pre-existing custom question & edited answer
+    await models.QuestionModel.create({
+      userId: ownerId,
+      questionText: 'My custom question',
+      normalizedQuestion: 'my custom question',
+      category: 'general',
+      active: true,
+    });
+
+    // First attempt fails on LinkModel -> must throw and NOT mark version synced
+    await assert.rejects(
+      () => ensureOwnerInitialLibrarySeeded({ userId: ownerId, userEmail: INITIAL_DATASET_OWNER_EMAIL }, models),
+      /transient write error/
+    );
+    const answersCountAfterFail = models.AnswerModel.docs.length;
+    const questionsCountAfterFail = models.QuestionModel.docs.length;
+    assert.ok(answersCountAfterFail >= 111);
+    assert.ok(questionsCountAfterFail >= 568);
+    assert.equal(models.LinkModel.docs.length, 0);
+
+    // Retry must succeed without duplicating answers or questions, and preserve custom entry!
+    const retryRes = await ensureOwnerInitialLibrarySeeded(
+      { userId: ownerId, userEmail: INITIAL_DATASET_OWNER_EMAIL },
+      models
+    );
+    assert.equal(retryRes.answersCreated, 0);
+    assert.equal(retryRes.questionsCreated, 0);
+    assert.ok(retryRes.linksCreated >= 580);
+    assert.equal(models.AnswerModel.docs.length, answersCountAfterFail);
+    assert.equal(models.QuestionModel.docs.length, questionsCountAfterFail);
+    assert.ok(models.QuestionModel.docs.some((q) => q.questionText === 'My custom question'));
+
+    // Subsequent call must short-circuit via synced version cache (0 extra insertMany calls!)
+    const prevLinksInsertCalls = models.LinkModel.getStats().insertManyCalls;
+    const thirdRes = await ensureOwnerInitialLibrarySeeded(
+      { userId: ownerId, userEmail: INITIAL_DATASET_OWNER_EMAIL },
+      models
+    );
+    assert.equal(thirdRes.alreadySynced, true);
+    assert.equal(models.LinkModel.getStats().insertManyCalls, prevLinksInsertCalls);
+  }));
 });
 
 describe('Personal Answer Library Routes — Authentication Guards', () => {
@@ -330,6 +479,8 @@ describe('Personal Answer Library Routes — Authentication Guards', () => {
     const base = `http://127.0.0.1:${server.address().port}`;
     try {
       const checks = [
+        ['GET', '/api/personal-library/entries'],
+        ['POST', '/api/personal-library/entries'],
         ['GET', '/api/personal-library/questions'],
         ['POST', '/api/personal-library/questions'],
         ['GET', '/api/personal-library/answers'],

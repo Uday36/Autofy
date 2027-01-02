@@ -16,7 +16,7 @@ const RULES = [
     category: FIELD_CATEGORIES.EMPLOYMENT_QUESTIONS,
     confidence: 0.88,
     test: ({ probe }) =>
-      /\bwork\s*authori[sz]ation\b|\bsponsorship\b|\bvisa\b|\beligible\s*to\s*work\b|\brelocat|\bsalary\b|\bcompensation\b|\bexpected\s*ctc\b|\bnotice\s*period\b|\bstart\s*date\b|\bavailable\s*to\s*start\b|\bhear\s*about\s*(?:us|this)\b|\bveteran\b|\bdisability\b|\beeo\b|\brace\b|\bethnicity\b|\breferral\b/.test(
+      /\bwork\s*authori[sz]ation\b|\bsponsorship\b|\bvisa\b|\beligible\s*to\s*work\b|\brelocat|\bwilling\s+to\s+work\s+abroad\b|\bpreferred\s*location\b|\bsalary\b|\bcompensation\b|\bexpected\s*ctc\b|\bnotice\s*period\b|\bstart\s*date\b|\bavailable\s*to\s*start\b|\bhear\s*about\s*(?:us|this)\b|\bveteran\b|\bdisability\b|\beeo\b|\brace\b|\bethnicity\b|\breferral\b/.test(
         probe
       ),
   },
@@ -59,7 +59,7 @@ const RULES = [
     category: FIELD_CATEGORIES.EDUCATION,
     confidence: 0.88,
     test: ({ probe }) =>
-      /\buniversity\b|\bcollege\b|\bschool\b|\binstitution\b|\bdegree\b|\bdiscipline\b|\bmajor\b|\bfield\s*of\s*study\b|\bgpa\b|\bcgpa\b|\bgraduation\b|\beducation\b/.test(
+      /\buniversity\b|\bcollege\b|\bschool\b|\binstitution\b|\bdegree\b|\bdiscipline\b|\bmajor\b|\bfield\s*of\s*study\b|\bgpa\b|\bcgpa\b|\bgraduation\b|\beducation\b|\bug\b|\bunder\s*grad(?:uate|uation)?\b/.test(
         probe
       ),
   },
@@ -72,7 +72,7 @@ const RULES = [
     category: FIELD_CATEGORIES.EXPERIENCE,
     confidence: 0.86,
     test: ({ probe }) =>
-      /\bcurrent\s*company\b|\bemployer\b|\bcompany\b|\bjob\s*title\b|\brole\b|\bwork\s*experience\b|\byears?\s*of\s*experience\b|\bemployment\b|\bresponsibilities\b|\bnotice\s*period\b|\bprevious\s*company\b/.test(
+      /\bcurrent\s*(?:company|designation)\b|\bpresent\s*designation\b|\bemployer\b|\bcompany\b|\bjob\s*title\b|\brole\b|\bwork\s*experience\b|\byears?\s*of\s*experience\b|\bexperience\s+in\s+years?\b|\brelevant\s+experience\b|\bemployment\b|\bresponsibilities\b|\bnotice\s*period\b|\bprevious\s*company\b/.test(
         probe
       ),
   },

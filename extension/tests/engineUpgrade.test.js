@@ -278,7 +278,7 @@ describe('Validation error detection & bounded single retry', () => {
         expectedType: 'email',
         expectedName: 'email',
         approved: true,
-        value: 'bad',
+        value: 'rejected@invalid-domain.example',
       },
     ]);
     assert.equal(badWrites, 1);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { MATCH_STATUS } from '../src/content/autofill/autofillConstants.js';
-import { buildAutofillPlan } from '../src/content/autofill/fieldMatcher.js';
+import { buildAutofillPlan, prioritizeSkillsForJobDescription } from '../src/content/autofill/fieldMatcher.js';
 import {
   formatDateForField,
   formatPhoneVariant,
@@ -562,5 +562,81 @@ describe('Personal Answer Library Resolver — Regression Fixes (Audit Findings)
     assert.equal(plan[4].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
     assert.equal(plan[5].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
     assert.equal(plan[6].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
+  });
+
+  it('fills approved Nationality & Passport Status while hard-blocking Passport Number & Expiry Date', () => {
+    const snap = {
+      questions: [
+        { id: 'q_nat', questionText: 'Nationality', category: 'personal', active: true },
+        { id: 'q_ps', questionText: 'Passport status', category: 'personal', active: true },
+        { id: 'q_pn', questionText: 'Passport number', category: 'personal', active: true },
+        { id: 'q_pe', questionText: 'Passport expiry date', category: 'personal', active: true },
+        { id: 'q_cd', questionText: 'Current designation', category: 'employment', active: true },
+        { id: 'q_wta', questionText: 'Willing to work abroad', category: 'common', active: true },
+      ],
+      answers: [
+        { id: 'a_nat', key: 'nationality', answerText: 'Indian', answerType: 'select', priority: 10, approved: true, active: true },
+        { id: 'a_ps', key: 'passport_status', answerText: 'No', answerType: 'select', priority: 10, approved: true, active: true },
+        { id: 'a_pn', key: 'passport_no', answerText: 'FAKE1234', answerType: 'text', priority: 10, approved: true, active: true },
+        { id: 'a_pe', key: 'passport_exp', answerText: '2030-01-01', answerType: 'date', priority: 10, approved: true, active: true },
+        { id: 'a_cd', key: 'employment_status_current', answerText: 'Currently seeking new opportunities.', answerType: 'text', priority: 10, approved: true, active: true },
+        { id: 'a_wta', key: 'willing_to_work_abroad', answerText: 'Yes', answerType: 'select', priority: 10, approved: true, active: true },
+      ],
+      links: [
+        { questionId: 'q_nat', answerId: 'a_nat', priority: 10 },
+        { questionId: 'q_ps', answerId: 'a_ps', priority: 10 },
+        { questionId: 'q_pn', answerId: 'a_pn', priority: 10 },
+        { questionId: 'q_pe', answerId: 'a_pe', priority: 10 },
+        { questionId: 'q_cd', answerId: 'a_cd', priority: 10 },
+        { questionId: 'q_wta', answerId: 'a_wta', priority: 10 },
+      ],
+    };
+
+    const plan = buildAutofillPlan({
+      fields: [
+        { id: 'id:nat', label: 'Nationality', type: 'text', name: 'nationality', currentValue: '' },
+        { id: 'id:ps', label: 'Passport Status', type: 'select', name: 'passportStatus', options: [{ label: 'Yes', value: 'Yes' }, { label: 'No', value: 'No' }], currentValue: '' },
+        { id: 'id:pn', label: 'Passport Number', type: 'text', name: 'passportNumber', currentValue: '' },
+        { id: 'id:pe', label: 'Passport Expiry Date', type: 'text', name: 'passportExpiry', currentValue: '' },
+        { id: 'id:cd', label: 'Current Designation', type: 'text', name: 'currentDesignation', currentValue: '' },
+        { id: 'id:wta', label: 'Willing to Work Abroad', type: 'select', name: 'abroad', options: [{ label: 'Yes', value: 'Yes' }, { label: 'No', value: 'No' }], currentValue: '' },
+      ],
+      profile: {},
+      personalLibrary: snap,
+    });
+    assert.equal(plan[0].proposedValue, 'Indian');
+    assert.equal(plan[0].matchSource, 'personal_library');
+    assert.equal(plan[1].proposedValue, 'No');
+    assert.equal(plan[1].matchSource, 'personal_library');
+    assert.equal(plan[2].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
+    assert.equal(plan[3].status, MATCH_STATUS.MANUAL_ACTION_REQUIRED);
+    assert.equal(plan[4].proposedValue, 'Currently seeking new opportunities.');
+    assert.equal(plan[5].proposedValue, 'Yes');
+  });
+
+  it('prioritizes verified JD-matching skills first without inventing unverified skills', () => {
+    const out = prioritizeSkillsForJobDescription({
+      verifiedSkills: ['Java', 'HTML', 'CSS', 'JavaScript', 'React.js', 'Node.js', 'MongoDB', 'Git'],
+      jobDescription: 'We need React, Node.js, MongoDB, Kubernetes, and Rust experience with Git.',
+    });
+    const parts = out.split(', ');
+    assert.deepEqual(parts.slice(0, 4), ['React.js', 'Node.js', 'MongoDB', 'Git']);
+    assert.equal(out.includes('Kubernetes'), false);
+    assert.equal(out.includes('Rust'), false);
+  });
+
+  it('uses Personal Answer Library as Priority 1 ahead of Resume Profile', () => {
+    const lib = {
+      questions: [{ id: 'q_ug', questionText: 'UG', category: 'education', active: true }],
+      answers: [{ id: 'a_ug', key: 'degree_full', answerText: 'Bachelor of Technology', answerType: 'education', priority: 10, approved: true, active: true }],
+      links: [{ questionId: 'q_ug', answerId: 'a_ug', priority: 10 }],
+    };
+    const plan = buildAutofillPlan({
+      fields: [{ id: 'id:ug', label: 'UG', type: 'text', name: 'ug', currentValue: '' }],
+      profile: { education: [{ degree: 'B.Tech' }] },
+      personalLibrary: lib,
+    });
+    assert.equal(plan[0].proposedValue, 'Bachelor of Technology');
+    assert.equal(plan[0].matchSource, 'personal_library');
   });
 });

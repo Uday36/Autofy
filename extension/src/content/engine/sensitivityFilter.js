@@ -95,6 +95,9 @@ export function getNormalizedInputType(el) {
 
 const GENDER_ONLY_REGEX = /\bgender\b/i;
 const DOB_ONLY_REGEX = /\b(?:date\s*of\s*birth|dob|birth\s*date|birthdate|birthday)\b/i;
+const NATIONALITY_ONLY_REGEX = /\b(?:nationality|citizenship)\b/i;
+const PASSPORT_STATUS_ONLY_REGEX = /\bpassport\s*status\b|\bdo\s+you\s+(?:have|hold)\s+a?\s*(?:valid\s+)?passport\b|\bvalid\s+passport\b/i;
+const PASSPORT_BLOCKED_REGEX = /\bpassport\s*(?:number|no\.?|id|expir(?:y|ation)|issue|copy|scan|file|upload)\b/i;
 
 const NON_GENDER_SENSITIVE_TEXT_REGEX = new RegExp(
   SENSITIVE_TEXT_REGEX.source.replace('\\bgender\\b|', ''),
@@ -108,6 +111,11 @@ const NON_DOB_SENSITIVE_TEXT_REGEX = new RegExp(
     .replace('\\bbirth\\s*date\\b|', '')
     .replace('\\bbirthdate\\b|', '')
     .replace('\\bbirthday\\b|', ''),
+  'i'
+);
+
+const NON_NATIONALITY_SENSITIVE_TEXT_REGEX = new RegExp(
+  SENSITIVE_TEXT_REGEX.source.replace('\\bnationality\\b|', ''),
   'i'
 );
 
@@ -161,17 +169,36 @@ export function isDobOnlyField(el, labelText = '') {
   return DOB_ONLY_REGEX.test(probe) && !NON_DOB_SENSITIVE_TEXT_REGEX.test(probe);
 }
 
+export function isNationalityOnlyField(el, labelText = '') {
+  const probe = buildSensitivityProbe(el, labelText);
+  return NATIONALITY_ONLY_REGEX.test(probe) && !NON_NATIONALITY_SENSITIVE_TEXT_REGEX.test(probe);
+}
+
+export function isPassportStatusOnlyField(el, labelText = '') {
+  const probe = buildSensitivityProbe(el, labelText);
+  if (PASSPORT_BLOCKED_REGEX.test(probe)) return false;
+  return PASSPORT_STATUS_ONLY_REGEX.test(probe) && !SENSITIVE_TEXT_REGEX.test(probe);
+}
+
 /**
  * Determines whether an element is a sensitive authentication, secret, payment,
  * government/international ID, demographic, or criminal-history field that
  * Autofy must never inspect, store, or autofill.
  *
- * `allowGender` and `allowDob` are strictly opt-in for approved Personal Answer Library flows only.
+ * `allowGender`, `allowDob`, `allowNationality`, and `allowPassportStatus` are
+ * strictly opt-in for approved Personal Answer Library flows only.
+ * Passport numbers and expiry dates remain strictly blocked always.
  */
 export function isSensitiveField(
   el,
   labelText = '',
-  { allowButtonTag = false, allowGender = false, allowDob = false } = {}
+  {
+    allowButtonTag = false,
+    allowGender = false,
+    allowDob = false,
+    allowNationality = false,
+    allowPassportStatus = false,
+  } = {}
 ) {
   if (!el) {
     return true;
@@ -205,6 +232,23 @@ export function isSensitiveField(
     allowDob &&
     (DOB_ONLY_REGEX.test(probe) || autocomplete.includes('bday')) &&
     !NON_DOB_SENSITIVE_TEXT_REGEX.test(probe)
+  ) {
+    return false;
+  }
+
+  if (
+    allowNationality &&
+    NATIONALITY_ONLY_REGEX.test(probe) &&
+    !NON_NATIONALITY_SENSITIVE_TEXT_REGEX.test(probe)
+  ) {
+    return false;
+  }
+
+  if (
+    allowPassportStatus &&
+    !PASSPORT_BLOCKED_REGEX.test(probe) &&
+    PASSPORT_STATUS_ONLY_REGEX.test(probe) &&
+    !SENSITIVE_TEXT_REGEX.test(probe)
   ) {
     return false;
   }

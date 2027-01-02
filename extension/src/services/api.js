@@ -87,6 +87,22 @@ export async function requestWith429Retry(
   return lastResult;
 }
 
+function isLocalApiUrl(url = '') {
+  try {
+    const host = new URL(String(url || '')).hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  } catch {
+    return /localhost|127\.0\.0\.1/i.test(String(url || ''));
+  }
+}
+
+function getTimeoutErrorMessage(url = '') {
+  if (isLocalApiUrl(url)) {
+    return 'Request to local Autofy backend timed out. Check local backend logs and retry.';
+  }
+  return 'Waking up Autofy backend timed out. Free hosting may be waking up—please retry in a few seconds.';
+}
+
 async function requestJson(
   path,
   { method = 'GET', body, accessToken, timeoutMs = REQUEST_TIMEOUT_MS, _retriedWakeup = false } = {}
@@ -220,7 +236,7 @@ async function requestJson(
       code: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
       retryable: !isTimeout,
       error: isTimeout
-        ? 'Waking up Autofy backend timed out. Free hosting may be waking up—please retry in a few seconds.'
+        ? getTimeoutErrorMessage(extensionConfig.apiBaseUrl)
         : 'Unable to reach the Autofy backend. Check your internet connection and try again.',
     };
   } finally {
@@ -1170,7 +1186,7 @@ export function unlinkLibraryAnswer(questionId, answerId) {
 export function fetchPersonalLibrarySnapshot() {
   return authenticatedRequestJson(API_PATHS.PERSONAL_LIBRARY_SNAPSHOT, {
     method: 'GET',
-    timeoutMs: 6000,
+    timeoutMs: 12000,
   });
 }
 
@@ -1187,6 +1203,40 @@ export function seedInitialPersonalLibrary() {
     method: 'POST',
     body: {},
     timeoutMs: 25000,
+  });
+}
+
+export function fetchLibraryEntries({ q = '', page = 1, limit = 500 } = {}) {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  params.set('page', String(page));
+  params.set('limit', String(limit));
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_ENTRIES}?${params.toString()}`, {
+    method: 'GET',
+    timeoutMs: 15000,
+  });
+}
+
+export function createLibraryEntry({ question, answer }) {
+  return authenticatedRequestJson(API_PATHS.PERSONAL_LIBRARY_ENTRIES, {
+    method: 'POST',
+    body: { question, answer },
+    timeoutMs: 12000,
+  });
+}
+
+export function updateLibraryEntry(id, { question, answer }) {
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_ENTRIES}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: { question, answer },
+    timeoutMs: 12000,
+  });
+}
+
+export function deleteLibraryEntry(id) {
+  return authenticatedRequestJson(`${API_PATHS.PERSONAL_LIBRARY_ENTRIES}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    timeoutMs: 12000,
   });
 }
 

@@ -12,13 +12,14 @@
  */
 
 import { formatPhoneForElement, parsePhoneParts } from './phoneHelper.js';
+import { validateValueForField } from './valueValidator.js';
 
 const STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'your', 'you', 'this', 'that', 'are', 'our', 'about',
   'what', 'why', 'how', 'please', 'enter', 'provide', 'share', 'write', 'select',
   'choose', 'give', 'have', 'from', 'into', 'would', 'will', 'can', 'does', 'here',
   'tell', 'describe', 'explain', 'list',
-  'is', 'was', 'were', 'do', 'did', 'my', 'in', 'on', 'at', 'to', 'of', 'as', 'an',
+  'is', 'was', 'were', 'do', 'did', 'my', 'in', 'on', 'at', 'to', 'of', 'as', 'an', 'many',
 ]);
 
 const FULL_ADDRESS_INTENT_RE =
@@ -664,9 +665,18 @@ export function resolveFieldFromPersonalLibrary({
       if (bSel !== aSel) return bSel - aSel;
     }
 
-    // Prefer short/medium variants for compact single-line inputs or tight maxLength.
-    const wantShort = field.type === 'text' || (maxLen > 0 && maxLen <= 220);
-    if (wantShort) {
+    // Prefer short/skills variants for Key Skills / compact single-line inputs or tight maxLength.
+    // Prevents `<textarea>` Key Skills fields (e.g. Zoho Recruit) from selecting a long bio paragraph.
+    const asksSkillsList =
+      /\b(?:key\s*skills?|technical\s*skills?|skill\s*set|primary\s*skills?|core\s*skills?|skills?|tech\s*stack|technologies)\b/.test(
+        probe
+      ) && !/\b(?:describe|explain|why|how|tell\s+us)\b/.test(probe);
+    const wantShort = field.type === 'text' || asksSkillsList || (maxLen > 0 && maxLen <= 220);
+    if (asksSkillsList) {
+      const aSk = a.answer.answerType === 'skills' ? 2 : a.answer.answerType === 'short' ? 1 : 0;
+      const bSk = b.answer.answerType === 'skills' ? 2 : b.answer.answerType === 'short' ? 1 : 0;
+      if (bSk !== aSk) return bSk - aSk;
+    } else if (wantShort) {
       const aShort = a.answer.answerType === 'short' ? 1 : 0;
       const bShort = b.answer.answerType === 'short' ? 1 : 0;
       if (bShort !== aShort) return bShort - aShort;
@@ -770,17 +780,23 @@ export function resolveFieldFromPersonalLibrary({
     return null;
   }
 
-  const chosen = filteredAnswers[0].answer;
-  const finalValue = clampToMaxLength(chosen.answerText, maxLen);
-  if (!finalValue || containsPlaceholder(finalValue)) return null;
-
-  return {
-    value: finalValue,
-    confidence: Number(Math.min(0.95, best.similarity).toFixed(2)),
-    source: 'personal_library',
-    answerId: chosen.id,
-    matchedQuestion: best.question.questionText,
-    matchType: best.similarity === 1 ? 'exact' : 'semantic',
-    reason: 'Reused from your approved Personal Answer Library.',
-  };
+  // Pick the first candidate that passes strict semantic value-vs-field validation.
+  // Prevents wrong types (e.g., email in Name, phone in Email, prose paragraph in Key Skills).
+  for (const entry of filteredAnswers) {
+    const candidate = entry.answer;
+    const rawValue = clampToMaxLength(candidate.answerText, maxLen);
+    if (!rawValue || containsPlaceholder(rawValue)) continue;
+    const check = validateValueForField({ field, value: rawValue, matchSource: 'personal_library' });
+    if (!check.valid) continue;
+    return {
+      value: check.normalizedValue,
+      confidence: Number(Math.min(0.95, best.similarity).toFixed(2)),
+      source: 'personal_library',
+      answerId: candidate.id,
+      matchedQuestion: best.question.questionText,
+      matchType: best.similarity === 1 ? 'exact' : 'semantic',
+      reason: 'Reused from your approved Personal Answer Library.',
+    };
+  }
+  return null;
 }

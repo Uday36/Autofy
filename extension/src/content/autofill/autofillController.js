@@ -17,6 +17,7 @@ import {
   checkPhoneCountryCodeMatch,
   isPhoneField,
 } from './phoneHelper.js';
+import { validateValueForField } from './valueValidator.js';
 
 function normalizeOptionMatchText(value) {
   return String(value ?? '')
@@ -500,6 +501,8 @@ export function createAutofillController({
             isSensitiveField(el, label, {
               allowGender: item.matchSource === 'personal_library',
               allowDob: item.matchSource === 'personal_library',
+              allowNationality: item.matchSource === 'personal_library',
+              allowPassportStatus: item.matchSource === 'personal_library',
             }) ||
             !isEditableLiveElement(el)
           ) {
@@ -539,7 +542,7 @@ export function createAutofillController({
             continue;
           }
 
-          const desiredValue = String(item.value ?? '').trim();
+          let desiredValue = String(item.value ?? '').trim();
           if (!desiredValue) {
             summary.skipped += 1;
             processedCount += 1;
@@ -554,6 +557,36 @@ export function createAutofillController({
             });
             emitProgress(snapshotProgress('filling', item));
             continue;
+          }
+
+          // Final semantic safety barrier right before writing to the live DOM.
+          if (!isCustomGroup && inputType !== 'checkbox' && inputType !== 'radio' && inputType !== 'select') {
+            const liveCheck = validateValueForField({
+              field: {
+                type: inputType,
+                label: label || item.label,
+                name: el.getAttribute?.('name') || '',
+                id: el.getAttribute?.('id') || '',
+              },
+              value: desiredValue,
+              matchSource: item.matchSource || '',
+            });
+            if (!liveCheck.valid) {
+              summary.manualActionRequired += 1;
+              processedCount += 1;
+              setTileStatus(item.fieldId, 'needs_input');
+              results.push({
+                fieldId: item.fieldId,
+                label: label || item.label,
+                matchSource: item.matchSource || null,
+                outcome: FILL_OUTCOME.MANUAL_ACTION_REQUIRED,
+                verified: false,
+                reason: liveCheck.reason,
+              });
+              emitProgress(snapshotProgress('filling', item));
+              continue;
+            }
+            desiredValue = liveCheck.normalizedValue;
           }
 
           const countryCodeInfo = inspectCountryCodeSibling(el);

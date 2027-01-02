@@ -10,10 +10,12 @@ import {
 } from './autofillConstants.js';
 import { findBestSavedAnswerMatch, isBlockedFromLocalMemory } from '../../services/userAnswersStore.js';
 import { resolveFieldFromPersonalLibrary, matchOptionForLibraryAnswer } from './personalLibraryResolver.js';
-import { isDobOnlyField, isGenderOnlyField } from '../engine/sensitivityFilter.js';
+import { isDobOnlyField, isGenderOnlyField, isNationalityOnlyField, isPassportStatusOnlyField } from '../engine/sensitivityFilter.js';
 
 // Regulated demographic, legal, criminal, and gov-ID attributes that remain strictly
 // manual-only even when Personal Answer Library contains text.
+// NOTE: Nationality and Passport Status (Yes/No ONLY — never number/expiry!) are handled
+// explicitly via approved Personal Answer Library answers only.
 const HARD_BLOCKED_LIBRARY_PATTERNS = new RegExp(
   [
     '\\bsex\\b',
@@ -30,7 +32,6 @@ const HARD_BLOCKED_LIBRARY_PATTERNS = new RegExp(
     '\\bdisability\\b',
     '\\beeo\\b',
     '\\bdemographic\\b',
-    '\\bnationality\\b',
     '\\bnational\\s*(?:id|identifier|insurance|number)\\b',
     '\\btax\\s*(?:id|identification|number)\\b',
     '\\btin\\b',
@@ -40,7 +41,7 @@ const HARD_BLOCKED_LIBRARY_PATTERNS = new RegExp(
     '\\bssn\\b',
     '\\baadhaar\\b',
     '\\bpan\\s*(?:card|number|no|id)\\b',
-    '\\bpassport\\b',
+    '\\bpassport\\s*(?:number|no\\.?|id|expir(?:y|ation)|issue|copy|scan|file|upload)\\b',
     '\\bbvn\\b',
     '\\bnin\\b',
     '\\bcriminal\\b',
@@ -51,8 +52,88 @@ const HARD_BLOCKED_LIBRARY_PATTERNS = new RegExp(
   ].join('|'),
   'i'
 );
+
+const SKILL_ALIAS_GROUPS = [
+  ['javascript', 'js', 'ecmascript'],
+  ['typescript', 'ts'],
+  ['react.js', 'reactjs', 'react'],
+  ['next.js', 'nextjs'],
+  ['node.js', 'nodejs', 'node'],
+  ['express.js', 'expressjs', 'express'],
+  ['tailwind css', 'tailwindcss', 'tailwind'],
+  ['restful api development', 'rest api', 'rest apis', 'restful api', 'restful apis', 'api development'],
+  ['jwt authentication', 'jwt', 'json web token'],
+  ['data structures and algorithms', 'dsa', 'data structures'],
+  ['spring boot', 'springboot'],
+  ['react native', 'reactnative'],
+  ['socket.io', 'socketio'],
+  ['mongodb', 'mongo'],
+  ['mysql', 'my sql'],
+  ['sql', 'structured query language'],
+  ['responsive web design', 'responsive design'],
+  ['reusable components', 'component architecture'],
+  ['crud operations', 'crud'],
+  ['agile workflows', 'agile', 'scrum'],
+];
+
+function skillMatchesJobDescription(skill, jdLower) {
+  const sLow = String(skill || '').trim().toLowerCase();
+  if (!sLow || !jdLower) return false;
+  const candidates = new Set([sLow]);
+  for (const group of SKILL_ALIAS_GROUPS) {
+    if (group.includes(sLow)) {
+      for (const alias of group) candidates.add(alias);
+    }
+  }
+  for (const cand of candidates) {
+    const escaped = cand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // Require non-dot prefix so ".js" inside "Node.js"/"React.js" never falsely matches "JavaScript".
+    const re = new RegExp(`(?:^|[^a-z0-9.])${escaped}(?:$|[^a-z0-9])`, 'i');
+    if (re.test(jdLower)) return true;
+  }
+  return false;
+}
+
+/**
+ * Prioritizes verified skills matching the active Job Description first, followed
+ * by other relevant verified skills. NEVER invents unverified JD skills.
+ */
+export function prioritizeSkillsForJobDescription({
+  verifiedSkills = [],
+  jobDescription = '',
+  maxCount = 25,
+} = {}) {
+  const unique = [];
+  const seen = new Set();
+  for (const raw of verifiedSkills) {
+    const clean = String(raw || '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(clean);
+  }
+  if (unique.length === 0) return '';
+
+  const jdLower = String(jobDescription || '').trim().toLowerCase();
+  if (!jdLower) {
+    return unique.slice(0, maxCount).join(', ');
+  }
+
+  const jdMatched = [];
+  const rest = [];
+  for (const skill of unique) {
+    if (skillMatchesJobDescription(skill, jdLower)) {
+      jdMatched.push(skill);
+    } else {
+      rest.push(skill);
+    }
+  }
+  return [...jdMatched, ...rest].slice(0, maxCount).join(', ');
+}
 import { buildProfileValueMap } from './valueResolver.js';
 import { arePhoneValuesEquivalent, formatPhoneForElement } from './phoneHelper.js';
+import { validateValueForField } from './valueValidator.js';
 
 const SENSITIVE_AUTOCOMPLETE_PATTERN = /^(?:bday|sex|cc-|one-time-code|current-password|new-password)/i;
 
@@ -227,7 +308,9 @@ const MATCH_RULES = [
     source: 'personal.location',
     confidence: 0.86,
     test: (probe) =>
-      isCandidateContactProbe(probe) && /\blocation\b|\bcurrent\s*address\b|\baddress\b/.test(probe),
+      isCandidateContactProbe(probe) &&
+      !/\b(?:preferred|desired)\s*location\b/.test(probe) &&
+      /\blocation\b|\bcurrent\s*address\b|\baddress\b/.test(probe),
     getValue: (v) => v.location,
   },
   {
@@ -275,7 +358,8 @@ const MATCH_RULES = [
     confidence: 0.86,
     test: (probe, field) =>
       isPrimaryRepeatableProbe(probe, field?.sectionHeading) &&
-      /\bdegree\b|\bhighest\s*qualification\b|\bqualification\b/.test(probe),
+      !/\b(?:pg|p\.g\.|post\s*grad(?:uate|uation)?|masters?)\b/.test(probe) &&
+      /\bdegree\b|\bhighest\s*qualification\b|\bqualification\b|\bug\b|\bunder\s*grad(?:uate|uation)?\b/.test(probe),
     getValue: (v) => v.educationDegree,
   },
   {
@@ -433,8 +517,10 @@ export function buildAutofillPlan({
     if (field.options?.length && !optionListMatchesValue(field.options, savedVal)) {
       return null;
     }
+    const check = validateValueForField({ field, value: savedVal, matchSource: hit.entry.source || 'answer_memory' });
+    if (!check.valid) return null;
     return {
-      value: savedVal,
+      value: check.normalizedValue,
       confidence: hit.exact ? 0.94 : 0.88,
       source: hit.entry.source === 'local_memory' ? 'local_memory' : 'answer_memory',
       exact: hit.exact,
@@ -839,14 +925,18 @@ export function buildAutofillPlan({
       Boolean(acMatch?.sensitive)
     ) {
       // Explicit user policy: allow approved, active Personal Answer Library answers for
-      // Gender, DOB, and user-saved employment/preference fields (salary expectations,
-      // notice period, availability, relocation, work authorization, sponsorship, etc.).
-      // Regulated demographics (race, ethnicity, disability, veteran, biological sex,
-      // marital status, criminal history, nationality) and gov IDs remain strictly manual-only,
-      // and NO value is ever invented by AI or filled without an approved saved answer.
+      // Gender, DOB, Nationality, Passport Status (Yes/No ONLY — never number/expiry!), and
+      // user-saved employment/preference fields (notice period, availability, relocation,
+      // willing to work abroad, preferred location, etc.).
+      // Regulated demographics, salary (when unsaved), passport number/expiry, and gov IDs
+      // remain strictly manual-only, and NO value is ever invented by AI or filled without an approved saved answer.
       const isLibraryEligibleRestricted =
         !HARD_BLOCKED_LIBRARY_PATTERNS.test(probe) &&
-        (!acMatch?.sensitive || isDobOnlyField(field, probe) || isGenderOnlyField(field, probe));
+        (!acMatch?.sensitive ||
+          isDobOnlyField(field, probe) ||
+          isGenderOnlyField(field, probe) ||
+          isNationalityOnlyField(field, probe) ||
+          isPassportStatusOnlyField(field, probe));
       if (isLibraryEligibleRestricted && personalLibrary) {
         const libHit = resolveFieldFromPersonalLibrary({
           field,
@@ -926,15 +1016,81 @@ export function buildAutofillPlan({
         confidence: 0,
         approved: false,
         allowOverwrite: false,
-        reason: 'Autofy does not guess employment, salary, work-auth, or demographic answers.',
+        reason: /\b(?:experience\s+in\s+years?|years?\s+of\s+(?:relevant\s+|total\s+)?experience|total\s+experience)\b/.test(probe)
+          ? 'No verified years-of-experience value found. Add it to your Personal Answer Library or fill manually — Autofy does not invent experience duration.'
+          : /\b(?:preferred|desired)\s*location\b/.test(probe)
+            ? 'No preferred location saved. Add it to your Personal Answer Library or fill manually.'
+            : 'Autofy does not guess employment, salary, work-auth, or demographic answers.',
       });
       continue;
     }
 
-    // 3a. Shared Personal Answer Library lookup (approved, active, field-aware formatted answers).
+    // 3a. Shared Personal Answer Library lookup (PRIORITY 1 — approved, active, field-aware formatted answers).
     // Strictly optional: skipped safely when library is null/empty or no confident match exists.
-    // Never runs on regulated demographics, gov IDs, legal, payment, or password fields.
-    if (personalLibrary && !HARD_BLOCKED_LIBRARY_PATTERNS.test(probe)) {
+    // Never runs on regulated demographics, gov IDs, passport number/expiry, legal, payment, or password fields.
+    const isNationalityField = /\b(?:nationality|citizenship)\b/.test(probe) && !HARD_BLOCKED_LIBRARY_PATTERNS.test(probe);
+    const isPassportStatusField = isPassportStatusOnlyField(field, probe);
+    const isHardBlocked = HARD_BLOCKED_LIBRARY_PATTERNS.test(probe);
+
+    // Special Key Skills JD-First rule: prioritize verified JD-matching skills FIRST, then
+    // remaining verified skills from Personal Library + Resume Profile. Never invent skills
+    // or insert a career summary paragraph.
+    const isKeySkillsField =
+      (field.type === 'text' || field.type === 'textarea') &&
+      /\b(?:key\s*skills?|technical\s*skills?|skill\s*set|primary\s*skills?|core\s*skills?|skills?|tech\s*stack|technologies)\b/.test(
+        probe
+      ) &&
+      !/\b(?:describe|explain|why|how|tell\s+us)\b/.test(probe) &&
+      isCandidateContactProbe(probe);
+    if (isKeySkillsField && jobContext?.jobDescription) {
+      const libSkills = [];
+      if (personalLibrary?.answers) {
+        for (const a of personalLibrary.answers) {
+          if (a?.active !== false && a?.approved !== false && (a.answerType === 'skills' || a.category === 'skills') && a.answerText) {
+            for (const tok of String(a.answerText).split(/[,;\n|•]+/)) {
+              const t = tok.trim();
+              if (t && t.length <= 45) libSkills.push(t);
+            }
+          }
+        }
+      }
+      const combinedSkills = [...libSkills, ...(valueMap.skillsList || [])];
+      const prioritized = prioritizeSkillsForJobDescription({
+        verifiedSkills: combinedSkills,
+        jobDescription: jobContext.jobDescription,
+      });
+      if (prioritized) {
+        const currentValue = String(field.currentValue || '').trim();
+        const isSame = currentValue && currentValue.toLowerCase() === prioritized.toLowerCase();
+        items.push({
+          fieldId: field.id,
+          label: field.label,
+          type: field.type,
+          category: field.category,
+          required: Boolean(field.required),
+          ...identityMeta,
+          status: isSame
+            ? MATCH_STATUS.ALREADY_POPULATED
+            : currentValue
+              ? MATCH_STATUS.CONFLICT_EXISTING
+              : MATCH_STATUS.READY,
+          proposedValue: prioritized,
+          currentValue,
+          matchSource: libSkills.length > 0 ? 'personal_library' : 'skills',
+          confidence: 0.94,
+          approved: !currentValue,
+          allowOverwrite: false,
+          reason: isSame
+            ? 'Field already contains your JD-prioritized verified skills.'
+            : currentValue
+              ? 'Already contains a different value. Approve explicitly to overwrite.'
+              : 'Prioritized verified skills matching this Job Description first.',
+        });
+        continue;
+      }
+    }
+
+    if (personalLibrary && !isHardBlocked) {
       const libHit = resolveFieldFromPersonalLibrary({
         field,
         librarySnapshot: personalLibrary,
@@ -1005,8 +1161,13 @@ export function buildAutofillPlan({
       }
     }
 
-    // 3a-guard. Hard-block regulated demographics, criminal history, and gov IDs even if bypassed earlier.
-    if (HARD_BLOCKED_LIBRARY_PATTERNS.test(probe)) {
+    // 3a-guard. Hard-block regulated demographics, criminal history, gov IDs, and unapproved
+    // nationality / passport fields even if bypassed earlier.
+    if (
+      isHardBlocked ||
+      isNationalityField ||
+      /\bpassport\b/.test(probe)
+    ) {
       items.push({
         fieldId: field.id,
         label: field.label,
@@ -1021,7 +1182,9 @@ export function buildAutofillPlan({
         confidence: 0,
         approved: false,
         allowOverwrite: false,
-        reason: 'Protected demographic, government ID, or criminal-history field must be completed manually.',
+        reason: isNationalityField || isPassportStatusField
+          ? 'No approved Personal Answer Library answer found for this field. Fill manually or save an answer in your Personal Answer Library.'
+          : 'Protected demographic, government ID, passport, or criminal-history field must be completed manually.',
       });
       continue;
     }
@@ -1123,6 +1286,65 @@ export function buildAutofillPlan({
 
     const rawValue = matchedRule.getValue(valueMap);
     let proposedValue = typeof rawValue === 'string' ? rawValue.trim() : '';
+
+    // When a <select> / custom dropdown asks for Location (e.g., "Current Location")
+    // and lists single cities ("Bhopal"), fall back to parsed city if full string
+    // does NOT exactly match any option (never rely on comma-splitting optionListMatchesValue).
+    if (
+      proposedValue &&
+      matchedRule.source === 'personal.location' &&
+      (field.type === 'select' || field.type === 'custom-select') &&
+      Array.isArray(field.options) &&
+      field.options.length > 0 &&
+      valueMap.city
+    ) {
+      const fullLow = proposedValue.toLowerCase();
+      const hasExactFullMatch = field.options.some((opt) => {
+        const lbl = String(opt?.label || '').trim().toLowerCase();
+        const val = String(opt?.value || '').trim().toLowerCase();
+        return lbl === fullLow || val === fullLow;
+      });
+      if (!hasExactFullMatch) {
+        const cityLow = valueMap.city.toLowerCase();
+        const hasExactCityMatch = field.options.some((opt) => {
+          const lbl = String(opt?.label || '').trim().toLowerCase();
+          const val = String(opt?.value || '').trim().toLowerCase();
+          return lbl === cityLow || val === cityLow;
+        });
+        if (hasExactCityMatch) {
+          proposedValue = valueMap.city;
+        }
+      }
+    }
+
+    // Strict semantic value-vs-field guard before accepting any matched profile value.
+    if (proposedValue) {
+      const semanticCheck = validateValueForField({
+        field,
+        value: proposedValue,
+        matchSource: matchedRule.source,
+      });
+      if (!semanticCheck.valid) {
+        items.push({
+          fieldId: field.id,
+          label: field.label,
+          type: field.type,
+          category: field.category,
+          required: Boolean(field.required),
+          ...identityMeta,
+          status: MATCH_STATUS.MANUAL_ACTION_REQUIRED,
+          proposedValue: '',
+          currentValue: String(field.currentValue || '').trim(),
+          matchSource: matchedRule.source,
+          confidence: 0,
+          approved: false,
+          allowOverwrite: false,
+          reason: semanticCheck.reason,
+        });
+        continue;
+      }
+      proposedValue = semanticCheck.normalizedValue;
+    }
 
     // Respect field constraints (maxLength, inputMode, pattern) for profile phone fallback.
     // When a separate country-code sibling dropdown exists, keep the dial code in proposedValue

@@ -1,19 +1,23 @@
 import { Router } from 'express';
 import {
   handleCreateAnswer,
+  handleCreateEntry,
   handleCreateQuestion,
   handleDeleteAnswer,
+  handleDeleteEntry,
   handleDeleteQuestion,
   handleGetAnswerDetail,
   handleGetQuestionDetail,
   handleGetSnapshot,
   handleLinkAnswer,
   handleListAnswers,
+  handleListEntries,
   handleListQuestions,
   handleRetrieveAnswers,
   handleSeedInitialLibrary,
   handleUnlinkAnswer,
   handleUpdateAnswer,
+  handleUpdateEntry,
   handleUpdateLink,
   handleUpdateQuestion,
 } from '../controllers/personalLibraryController.js';
@@ -21,10 +25,12 @@ import { requireAuth } from '../middleware/auth.js';
 import { applicationAnswerLimiter } from '../middleware/rateLimiter.js';
 import { validateBody } from '../middleware/validate.js';
 import {
+  createLibraryEntrySchema,
   createLinkSchema,
   createPersonalAnswerSchema,
   createPersonalQuestionSchema,
   retrieveAnswersSchema,
+  updateLibraryEntrySchema,
   updateLinkSchema,
   updatePersonalAnswerSchema,
   updatePersonalQuestionSchema,
@@ -51,6 +57,12 @@ router.delete('/answers/:id', handleDeleteAnswer);
 router.post('/links', validateBody(createLinkSchema), handleLinkAnswer);
 router.put('/links/:linkId', validateBody(updateLinkSchema), handleUpdateLink);
 router.delete('/links/:questionId/:answerId', handleUnlinkAnswer);
+
+// Simple two-field entries (Question + Answer)
+router.get('/entries', handleListEntries);
+router.post('/entries', validateBody(createLibraryEntrySchema), handleCreateEntry);
+router.put('/entries/:id', validateBody(updateLibraryEntrySchema), handleUpdateEntry);
+router.delete('/entries/:id', handleDeleteEntry);
 
 // AI retrieval, snapshot & owner-only initial dataset seed
 router.post('/retrieve', applicationAnswerLimiter, validateBody(retrieveAnswersSchema), handleRetrieveAnswers);

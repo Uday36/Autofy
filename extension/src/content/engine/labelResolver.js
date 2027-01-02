@@ -119,51 +119,144 @@ const GENERIC_PLACEHOLDER_REGEX =
 
 const NEARBY_STOP_TAGS = new Set(['form', 'main', 'body', 'html', 'fieldset', 'section']);
 
-function findNearbyText(el) {
-  // Check immediate previous sibling (common in React/Tailwind form rows).
-  const prev = el.previousElementSibling;
-  if (prev) {
-    const tag = String(prev.tagName || '').toLowerCase();
-    if (['label', 'span', 'div', 'p', 'strong', 'legend'].includes(tag)) {
-      const nestedLabel = tag !== 'label' ? prev.querySelector?.('label') : null;
-      const text = getLabelTextFromElement(nestedLabel || prev);
-      if (text && text.length <= 120 && !GENERIC_PLACEHOLDER_REGEX.test(text)) {
-        return text;
+const LABEL_CONTAINER_TAGS = new Set(['label', 'span', 'div', 'p', 'strong', 'legend', 'td', 'th', 'h2', 'h3', 'h4']);
+
+const TINY_HELPER_TEXT_RE = /^[*✱:\s\-–—•]+$/;
+
+function isFormControlNode(node) {
+  const tag = String(node?.tagName || '').toLowerCase();
+  if (tag === 'select' || tag === 'textarea') return true;
+  if (tag === 'input') {
+    const type = String(node.getAttribute?.('type') || node.type || 'text').toLowerCase();
+    return type !== 'hidden';
+  }
+  return false;
+}
+
+/**
+ * Returns true if `node` itself is or contains a visible form control.
+ * Prevents off-by-one label shifts where `previousElementSibling` points to
+ * the previous field's row wrapper (common in Zoho Recruit & stacked ATS forms).
+ */
+function containsFormControl(node) {
+  if (!node) return false;
+  if (isFormControlNode(node)) return true;
+  if (typeof node.querySelector === 'function') {
+    try {
+      if (node.querySelector('input:not([type="hidden"]), select, textarea')) {
+        return true;
+      }
+    } catch {
+      try {
+        if (node.querySelector('input, select, textarea')) return true;
+      } catch {
+        return false;
       }
     }
   }
+  return false;
+}
 
-  // Walk up to 3 compact wrapper levels (handles Lever .application-question > .text + .field > textarea
-  // and WordPress/CF7 wrappers without crossing form/fieldset boundaries).
+function hasMultipleFormControls(node) {
+  if (!node) return false;
+  let count = 0;
+  const kids = node.children;
+  if (kids && kids.length > 0) {
+    const stack = Array.from(kids);
+    let visited = 0;
+    while (stack.length > 0 && visited < 64) {
+      const cur = stack.pop();
+      visited += 1;
+      if (isFormControlNode(cur)) {
+        count += 1;
+        if (count >= 2) return true;
+        continue;
+      }
+      if (cur?.children && cur.children.length > 0) {
+        for (let i = 0; i < cur.children.length && stack.length < 64; i += 1) {
+          stack.push(cur.children[i]);
+        }
+      }
+    }
+    return count >= 2;
+  }
+  if (typeof node.querySelectorAll === 'function') {
+    try {
+      return node.querySelectorAll('input:not([type="hidden"]), select, textarea').length >= 2;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function extractStandaloneSiblingLabel(sib, maxLen = 120) {
+  if (!sib || containsFormControl(sib)) return '';
+  const tag = String(sib.tagName || '').toLowerCase();
+  if (!LABEL_CONTAINER_TAGS.has(tag)) return '';
+  const nestedLabel = tag !== 'label' ? sib.querySelector?.('label') : null;
+  const text = getLabelTextFromElement(nestedLabel || sib);
+  if (!text || text.length > maxLen || GENERIC_PLACEHOLDER_REGEX.test(text) || TINY_HELPER_TEXT_RE.test(text)) {
+    return '';
+  }
+  return text;
+}
+
+function findNearbyText(el) {
+  // Check immediate previous sibling (skipping at most 2 tiny punctuation/asterisk nodes,
+  // and NEVER crossing into a previous form control or another field's wrapper row).
+  let prev = el.previousElementSibling;
+  let hops = 0;
+  while (prev && hops < 2) {
+    if (containsFormControl(prev)) break;
+    const rawSiblingText = cleanText(prev.textContent || '', 120);
+    if (rawSiblingText && TINY_HELPER_TEXT_RE.test(rawSiblingText)) {
+      prev = prev.previousElementSibling;
+      hops += 1;
+      continue;
+    }
+    const text = extractStandaloneSiblingLabel(prev, 120);
+    if (text) return text;
+    break;
+  }
+
+  // Walk up to 3 compact wrapper levels (handles Lever .application-question > .text + .field > textarea,
+  // Zoho Recruit <div>/<table> rows, and WordPress/CF7 wrappers without crossing form/fieldset/row boundaries).
   let current = el.parentElement;
   let depth = 0;
   while (current && depth < 3) {
     const curTag = String(current.tagName || '').toLowerCase();
     if (depth > 0 && NEARBY_STOP_TAGS.has(curTag)) break;
 
+    const multipleControlsInCurrent = hasMultipleFormControls(current);
+
     const legend = current.querySelector?.(':scope > legend');
-    if (legend) {
+    if (legend && (curTag === 'fieldset' || !multipleControlsInCurrent)) {
       const text = getLabelTextFromElement(legend);
       if (text) return text;
     }
 
-    const directLabel = current.querySelector?.(':scope > label');
-    if (directLabel) {
-      const text = getLabelTextFromElement(directLabel);
-      if (text && text.length <= 120 && !GENERIC_PLACEHOLDER_REGEX.test(text)) return text;
-    }
-
-    const parentPrev = current.previousElementSibling;
-    if (parentPrev) {
-      const tag = String(parentPrev.tagName || '').toLowerCase();
-      if (['label', 'span', 'div', 'p', 'h2', 'h3', 'h4', 'legend'].includes(tag)) {
-        const nestedLabel = tag !== 'label' ? parentPrev.querySelector?.('label') : null;
-        const text = getLabelTextFromElement(nestedLabel || parentPrev);
-        if (text && text.length <= 160 && !GENERIC_PLACEHOLDER_REGEX.test(text)) {
-          return text;
-        }
+    // Only read `:scope > label` when this wrapper owns at most 1 control;
+    // otherwise stacked containers with [label1, input1, label2, input2] would
+    // falsely assign label1 to input2, input3, ...
+    if (!multipleControlsInCurrent) {
+      const directLabel = current.querySelector?.(':scope > label');
+      if (directLabel) {
+        const text = getLabelTextFromElement(directLabel);
+        if (text && text.length <= 120 && !GENERIC_PLACEHOLDER_REGEX.test(text)) return text;
       }
     }
+
+    // Never grab a previous sibling wrapper that contains another field's input
+    // (fixes off-by-one shift across stacked rows & <tr><td>Label</td><td><input></td></tr>).
+    const parentPrev = current.previousElementSibling;
+    if (parentPrev && !containsFormControl(parentPrev)) {
+      const text = extractStandaloneSiblingLabel(parentPrev, 160);
+      if (text) return text;
+    }
+
+    // Stop walking past a single-row table cell boundary after checking its sibling cell.
+    if (curTag === 'tr') break;
 
     current = current.parentElement;
     depth += 1;

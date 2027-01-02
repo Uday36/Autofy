@@ -19,6 +19,7 @@ import {
   createAutofillController,
   findElementByFieldId,
 } from './autofill/autofillController.js';
+import { createDynamicFieldMonitor } from './autofill/dynamicFieldMonitor.js';
 import { attachAndVerifyFileOnInput } from './autofill/fileUploader.js';
 import { highlightFieldElement } from './autofill/fieldFiller.js';
 import { createFormObserver } from './engine/observerManager.js';
@@ -161,13 +162,15 @@ import { createAgentTabProgressOverlay } from './ui/agentProgressOverlay.js';
   };
 
   let autofillController = null;
+  let dynamicMonitor = null;
   const progressOverlay = createProgressOverlay({
     doc: globalThis.document,
     onStop: () => {
       transitionCancelRequested = true;
       repeatableStopRequested = true;
       autofillController?.requestStop();
-      emitAutofillProgress({ stage: 'stopped', stoppedEarly: true });
+      dynamicMonitor?.stop({ byUser: true });
+      emitAutofillProgress({ stage: 'stopped', stoppedEarly: true, monitoring: false });
     },
   });
 
@@ -209,6 +212,7 @@ import { createAgentTabProgressOverlay } from './ui/agentProgressOverlay.js';
   const notifyDetectionUpdate = () => {
     lastKnownHref = globalThis.location?.href || '';
     const { result, transitionDetected, previousStepFingerprint } = runScan();
+    dynamicMonitor?.notifyDomChange();
     try {
       const p = chrome.runtime?.sendMessage?.({
         type: EXTENSION_MESSAGES.DETECTION_UPDATED,
@@ -363,16 +367,22 @@ import { createAgentTabProgressOverlay } from './ui/agentProgressOverlay.js';
         ok: true,
         result: lastResult,
         observing: Boolean(observer?.isActive()),
+        monitoring: Boolean(dynamicMonitor?.isActive()),
+        monitorStoppedByUser: Boolean(dynamicMonitor?.isStoppedByUser()),
+        monitorRefillCount: dynamicMonitor?.getRefillCount?.() || 0,
+        monitorDynamicFillCount: dynamicMonitor?.getDynamicFillCount?.() || 0,
       });
       return false;
     }
 
     if (type === EXTENSION_MESSAGES.DETECTION_STOP) {
       transitionCancelRequested = true;
+      dynamicMonitor?.stop({ byUser: true });
       stopWatching();
       sendResponse({
         ok: true,
         observing: false,
+        monitoring: false,
       });
       return false;
     }
@@ -415,9 +425,42 @@ import { createAgentTabProgressOverlay } from './ui/agentProgressOverlay.js';
 
     if (type === EXTENSION_MESSAGES.AUTOFILL_EXECUTE) {
       const items = Array.isArray(message?.items) ? message.items : [];
+      const monitorContext = message?.monitorContext || null;
+      if (!dynamicMonitor) {
+        dynamicMonitor = createDynamicFieldMonitor({
+          doc: globalThis.document,
+          EventImpl: globalThis.Event,
+          MutationObserverImpl: globalThis.MutationObserver,
+          scanFn: () => runScan().result,
+          onFieldRefilled: (el) => progressOverlay.flashField(el),
+          onFieldAdded: (el) => progressOverlay.flashField(el),
+          onStateChange: (state) => {
+            emitAutofillProgress({
+              stage: state.active ? 'monitoring' : state.stoppedByUser ? 'stopped' : 'idle',
+              monitoring: state.active,
+              monitorStoppedByUser: state.stoppedByUser,
+              refillCount: state.refillCount,
+              dynamicFillCount: state.dynamicFillCount,
+            });
+          },
+        });
+      }
       autofillController
         .execute(items)
-        .then((result) => sendResponse(result))
+        .then((result) => {
+          if (result?.ok && !result.summary?.stoppedEarly) {
+            dynamicMonitor.start({
+              items,
+              results: result.results || [],
+              monitorContext,
+            });
+            startWatching();
+            result.monitoring = true;
+          } else {
+            result.monitoring = Boolean(dynamicMonitor?.isActive());
+          }
+          sendResponse(result);
+        })
         .catch(() => {
           progressOverlay.hide();
           sendResponse({
@@ -503,20 +546,28 @@ import { createAgentTabProgressOverlay } from './ui/agentProgressOverlay.js';
       transitionCancelRequested = true;
       repeatableStopRequested = true;
       autofillController.requestStop();
+      dynamicMonitor?.stop({ byUser: true });
       progressOverlay.update({ stage: 'stopped', stoppedEarly: true });
-      emitAutofillProgress({ stage: 'stopped', stoppedEarly: true });
-      sendResponse({ ok: true });
+      emitAutofillProgress({ stage: 'stopped', stoppedEarly: true, monitoring: false, monitorStoppedByUser: true });
+      sendResponse({ ok: true, monitoring: false, monitorStoppedByUser: true });
       return false;
     }
 
     if (type === EXTENSION_MESSAGES.AUTOFILL_FOCUS_FIELD) {
+      if (message?.stopMonitoring) {
+        transitionCancelRequested = true;
+        repeatableStopRequested = true;
+        autofillController.requestStop();
+        dynamicMonitor?.stop({ byUser: true });
+        emitAutofillProgress({ stage: 'stopped', stoppedEarly: true, monitoring: false, monitorStoppedByUser: true });
+      }
       const el = findElementByFieldId(message?.fieldId, globalThis.document);
       const focused = message?.attention
         ? progressOverlay.showAttentionField(el, {
             chipLabel: message?.chipLabel || 'Answer it',
           })
         : highlightFieldElement(el);
-      sendResponse({ ok: focused });
+      sendResponse({ ok: focused, monitoring: Boolean(dynamicMonitor?.isActive()) });
       return false;
     }
 

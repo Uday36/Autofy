@@ -21,6 +21,7 @@ import { sanitizeStepUrl } from '../../../content/multipage/stepDetector.js';
 import {
   analyzeJobDescription,
   createAnswerMemory,
+  createLibraryEntry,
   downloadCoverLetterPdf,
   downloadOptimizedResumePdf,
   downloadResumeFile,
@@ -79,7 +80,10 @@ import {
   loadTabState,
   saveTabState,
 } from '../../../services/tabStateStore.js';
-import { loadPersonalLibrarySafe } from '../../../services/personalLibraryClient.js';
+import {
+  invalidatePersonalLibraryCache,
+  loadPersonalLibrarySafe,
+} from '../../../services/personalLibraryClient.js';
 import {
   findDocumentFields,
   runContextCoverLetterAutomation,
@@ -1280,7 +1284,19 @@ export default function FillScreen({
         skipped: 0,
         pending: payload.length,
       });
-      const res = await executeAutofillOnTab(targetTabId, payload);
+      const res = await executeAutofillOnTab(targetTabId, payload, {
+        monitorContext: {
+          profile,
+          answerMemories: null,
+          personalLibrary: null,
+          jobContext: {
+            jobTitle: jobMeta?.jobTitle || fillContext?.job?.title || currentDetection?.jobTitle || '',
+            companyName: jobMeta?.companyName || fillContext?.job?.company || currentDetection?.companyName || '',
+            jobDescription: fillContext?.extractedJd || fillContext?.job?.jobDescription || '',
+          },
+          hasUploadedResume: hasResume,
+        },
+      });
       if (!res.ok) {
         if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
           chrome.runtime
@@ -1482,7 +1498,19 @@ export default function FillScreen({
         allowOverwrite: false,
         reason: 'Reused from your previous application (user confirmed).',
       }));
-      const res = await executeAutofillOnTab(targetTabId, payload);
+      const res = await executeAutofillOnTab(targetTabId, payload, {
+        monitorContext: {
+          profile,
+          answerMemories: null,
+          personalLibrary: null,
+          jobContext: {
+            jobTitle: jobMeta?.jobTitle || fillContext?.job?.title || detection?.jobTitle || '',
+            companyName: jobMeta?.companyName || fillContext?.job?.company || detection?.companyName || '',
+            jobDescription: fillContext?.extractedJd || fillContext?.job?.jobDescription || '',
+          },
+          hasUploadedResume: hasResume,
+        },
+      });
       if (!res.ok) {
         setErrorMessage(res.error || 'Could not apply reusable fields.');
         return;
@@ -1551,7 +1579,19 @@ export default function FillScreen({
         reason: item.reason,
       }));
 
-      const res = await executeAutofillOnTab(targetTabId, payload);
+      const res = await executeAutofillOnTab(targetTabId, payload, {
+        monitorContext: {
+          profile,
+          answerMemories: null,
+          personalLibrary: null,
+          jobContext: {
+            jobTitle: jobMeta?.jobTitle || fillContext?.job?.title || detection?.jobTitle || '',
+            companyName: jobMeta?.companyName || fillContext?.job?.company || detection?.companyName || '',
+            jobDescription: fillContext?.extractedJd || fillContext?.job?.jobDescription || '',
+          },
+          hasUploadedResume: hasResume,
+        },
+      });
       if (!res.ok) {
         setErrorMessage(res.error || 'Autofill failed.');
         return;
@@ -1691,8 +1731,15 @@ export default function FillScreen({
       }
 
       if (remoteRes?.ok) {
+        // Also persist cleanly into Personal Answer Library (Question + Answer pair)
+        // without blocking or failing if the question already exists (409).
+        createLibraryEntry({ question: item.label, answer: value })
+          .then((libRes) => {
+            if (libRes?.ok) invalidatePersonalLibraryCache(userId);
+          })
+          .catch(() => {});
         await refreshSavedMemories();
-        setInfoMessage('Filled, verified, and saved to Answer Memory.');
+        setInfoMessage('Filled, verified, and saved to Personal Answer Library.');
         return { ok: true, memorySaved: true };
       }
 
@@ -1718,10 +1765,21 @@ export default function FillScreen({
     return { ok: true };
   };
 
-  const handleHighlightField = async (fieldId, { attention = false, chipLabel = 'Answer it' } = {}) => {
+  const handleHighlightField = async (
+    fieldId,
+    { attention = false, chipLabel = 'Answer it', stopMonitoring = false } = {}
+  ) => {
     const targetTabId = activeTabIdRef.current;
     if (!targetTabId) return;
-    const res = await focusFieldOnTab(targetTabId, fieldId, { attention, chipLabel });
+    const res = await focusFieldOnTab(targetTabId, fieldId, {
+      attention,
+      chipLabel,
+      stopMonitoring,
+    });
+    if (stopMonitoring) {
+      setTabLifecycleState(FILL_LIFECYCLE_STATES.PAUSED);
+      setObserving(false);
+    }
     if (!res.ok) {
       setErrorMessage('Could not locate that field on the page. Try opening the form step again.');
     }
@@ -1736,12 +1794,20 @@ export default function FillScreen({
   const handleJumpToNextTarget = async (nextItem) => {
     const targetTabId = activeTabIdRef.current;
     if (!targetTabId) return;
+    // Take Me There hands control cleanly back to the user: stop monitoring & filling first.
+    await stopAutofillOnTab(targetTabId);
+    setTabLifecycleState(FILL_LIFECYCLE_STATES.PAUSED);
+    setObserving(false);
     if (nextItem?.fieldId && !nextItem.isUnsupportedWidget) {
       const chipLabel =
         nextItem.attentionKind === 'resume_upload' || nextItem.type === 'file'
           ? 'Upload file'
           : 'Answer it';
-      await handleHighlightField(nextItem.fieldId, { attention: true, chipLabel });
+      await handleHighlightField(nextItem.fieldId, {
+        attention: true,
+        chipLabel,
+        stopMonitoring: true,
+      });
       return;
     }
     await handleTakeMeThere();

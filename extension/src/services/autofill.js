@@ -101,7 +101,7 @@ export async function prepareFormScanOnTab(tabId) {
   }
 }
 
-export async function executeAutofillOnTab(tabId, approvedItems) {
+export async function executeAutofillOnTab(tabId, approvedItems, { monitorContext = null } = {}) {
   const chromeApi = getChromeApi();
   if (!chromeApi?.tabs || !tabId) {
     return {
@@ -119,6 +119,7 @@ export async function executeAutofillOnTab(tabId, approvedItems) {
     const response = await chromeApi.tabs.sendMessage(tabId, {
       type: EXTENSION_MESSAGES.AUTOFILL_EXECUTE,
       items: approvedItems,
+      ...(monitorContext ? { monitorContext } : {}),
     });
 
     if (!response?.ok) {
@@ -132,6 +133,7 @@ export async function executeAutofillOnTab(tabId, approvedItems) {
       ok: true,
       summary: response.summary,
       results: response.results || [],
+      monitoring: Boolean(response.monitoring),
     };
   } catch {
     return {
@@ -228,7 +230,11 @@ export async function stopAutofillOnTab(tabId) {
   return { ok: true };
 }
 
-export async function focusFieldOnTab(tabId, fieldId, { attention = false, chipLabel = 'Answer it' } = {}) {
+export async function focusFieldOnTab(
+  tabId,
+  fieldId,
+  { attention = false, chipLabel = 'Answer it', stopMonitoring = false } = {}
+) {
   const chromeApi = getChromeApi();
   if (!chromeApi?.tabs || !tabId || !fieldId) {
     return { ok: false };
@@ -240,8 +246,9 @@ export async function focusFieldOnTab(tabId, fieldId, { attention = false, chipL
       fieldId,
       attention,
       chipLabel,
+      stopMonitoring,
     });
-    return { ok: Boolean(response?.ok) };
+    return { ok: Boolean(response?.ok), monitoring: Boolean(response?.monitoring) };
   } catch {
     return { ok: false };
   }
